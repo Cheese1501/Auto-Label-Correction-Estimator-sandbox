@@ -1,50 +1,84 @@
 # Nhật ký tuần 01 · dd/mm – dd/mm/yyyy
 
-> **File ví dụ** — tên, số liệu và link đều là giả. Tuần mới thì copy
-> [`_mau-tuan.md`](_mau-tuan.md) thành `tuan-02.md`.
+> Bổ sung ngày bắt đầu/kết thúc tuần và link CVAT thật trước khi gửi báo cáo.
 
-**Lead tuần này:** @thanh-vien-a
-**Dữ liệu / task CVAT:** Ảnh giao thông đô thị — [task 12](https://cvat.example.com/tasks/12)
+**Lead tuần này:** Hoàng Kim Chi
+**Dữ liệu / task CVAT:**
+- Bbox: [task 41](https://cvat.edufun.ai/tasks/41)
+- Seg: [task 180](https://cvat.edufun.ai/tasks/180)
 
 ## Thành viên và phân công
 
 | Thành viên | Vị trí | Phân công tuần này |
 |---|---|---|
-| Nguyễn Văn A (@thanh-vien-a) | Lead | Chia job, chốt edge case, review xác suất 10% mọi job |
-| Trần Thị B (@thanh-vien-b) | Annotator | Job 101, 102 |
-| Lê Văn C (@thanh-vien-c) | Annotator | Job 103, 104 |
-| Phạm Thị D (@thanh-vien-d) | Reviewer · Annotator | Review job 101–104; gán job 105 |
+| Hoàng Kim Chi | Lead · Annotator | Bbox job 52; Seg job 750 |
+| Đặng Trung Hiếu | Annotator · Reviewer | Bbox job 54; reviewer chưa được phân công cho từng job |
+| Lê Quang Khải | Annotator | Bbox job 55 |
+| Dương Quốc Huy | Annotator | Bbox job 56 |
+| Nguyễn Đức Anh | Lead Seg · Annotator | Bbox job 53; Seg job 752 |
 
-Phạm Thị D vừa review vừa gán, nên job 105 do Lead review.
+Theo phân công job, có 5 người đang làm bbox (Chi kiêm Lead và Annotator). Hiếu có vai trò Reviewer,
+nhưng chưa có job nào được phân công review và chưa có ảnh nào được review.
 
 ## Công việc
 
-| # | Nội dung công việc | Annotator | Reviewer | Hoàn thành | Ghi chú |
-|---|---|---|---|---|---|
-| 1 | Job 101 — 250 ảnh, bbox `xe_may` / `o_to` / `nguoi` | @thanh-vien-b | @thanh-vien-d | ✅ 100% | Review trả lại 12 ảnh, đã sửa xong |
-| 2 | Job 102 — 250 ảnh, cùng nhãn | @thanh-vien-b | @thanh-vien-d | 🟡 70% |  |
-| 3 | Job 103 — 250 ảnh, cùng nhãn | @thanh-vien-c | @thanh-vien-d | ⛔ 30% | Dừng, chờ chốt [P-002](../problem-backlog.md#p-002) |
-| 4 | Job 104 — 250 ảnh, cùng nhãn | @thanh-vien-c | @thanh-vien-d | ⬜ 0% | Làm sau job 103 |
-| 5 | Job 105 — 250 ảnh, cùng nhãn | @thanh-vien-d | @thanh-vien-a | 🟡 40% |  |
-| 6 | Đọc lại guideline §3, gom các ca chưa rõ | @thanh-vien-a | — | ✅ 100% | Ra P-001, P-002 |
-| 7 | Rà lại job 101 theo QĐ-001 | @thanh-vien-b | @thanh-vien-d | ✅ 100% | Sửa 37 ảnh người ngồi sau |
+### Bbox
 
-Mức hoàn thành: ✅ xong **và đã qua review** · 🟡 đang làm (ghi %) · ⛔ bị chặn (ghi lý do) · ⬜ chưa bắt đầu
+Các nhãn được cung cấp: `pedestrian`, `rider`, `car`, `truck`, `bus`, `train`,
+`motorcycle`, `bicycle`, `trafic light`, `trafic sign`, ... (đối chiếu tên nhãn với cấu hình CVAT).
+
+| # | Nội dung công việc | Annotator | Reviewer | Tiến độ / trạng thái | Ghi chú |
+|---|---|---|---|---|---|
+| 1 | Job 52 — 20 ảnh | Hoàng Kim Chi | Chưa phân công | Đang làm; chưa có % riêng |  |
+| 2 | Job 53 — 20 ảnh | Nguyễn Đức Anh | Chưa phân công | Đã gán 20/20 ảnh; chờ review | Chưa review |
+| 3 | Job 54 — 20 ảnh | Đặng Trung Hiếu | Chưa phân công | Đã gán 20/20 ảnh; chờ review | Hiếu không thể tự review job mình |
+| 4 | Job 55 — 20 ảnh | Lê Quang Khải | Chưa phân công | Đang làm; chưa có % riêng |  |
+| 5 | Job 56 — 20 ảnh | Dương Quốc Huy | Chưa phân công | Đang làm; chưa có % riêng |  |
+
+**Tổng bbox:** đã gán 40/100 ảnh (40%); 2/5 job đã gán xong (job 53 và 54);
+đã review 0 ảnh. Ba job còn lại chưa có số liệu tiến độ riêng.
+
+### Seg
+
+Mỗi job có 20 ảnh; tổng cộng 5 job / 100 ảnh. Chưa có reviewer được phân công.
+
+| # | Nội dung công việc | Annotator | Reviewer | Tiến độ / trạng thái | Ghi chú |
+|---|---|---|---|---|---|
+| 1 | Job 750 — 20 ảnh | Hoàng Kim Chi | Chưa phân công | Đã gán 20/20 ảnh; chờ review | Chưa có số liệu review |
+| 2 | Job 752 — 20 ảnh | Nguyễn Đức Anh | Chưa phân công | Đã gán 20/20 ảnh; chờ review | Chưa có số liệu review |
+| 3 | Job 754 — 20 ảnh | Đặng Trung Hiếu | Chưa phân công | Đã gán 20/20 ảnh; chờ review | Chưa có số liệu review |
+| 4 | Job 756 — 20 ảnh | Lê Quang Khải | Chưa phân công | Đang làm; chưa có số ảnh/% cụ thể |  |
+| 5 | Job 758 — 20 ảnh | Dương Quốc Huy | Chưa phân công | Đang làm; chưa có số ảnh/% cụ thể |  |
+
+**Tổng Seg:** 3/5 job đã hoàn thành phần gán (60 ảnh); 2 job đang làm.
+Chưa thể chốt tổng số ảnh đã gán hoặc tỷ lệ tiến độ chính xác vì chưa có số ảnh đã làm
+ở job 756 và 758. Chưa có thông tin về review.
 
 ## Tổng kết
 
-- Đã gán: 425 / 1.250 ảnh (34%)
-- Qua review lần đầu: 88% (trả lại 51 ảnh)
-- Edge case mới: P-001, P-002, P-003 — đã chốt P-001 thành [QĐ-001](../so-quyet-dinh.md#qđ-001)
+- **Bbox:** đã gán 40/100 ảnh (40%); đã review 0 ảnh.
+- **Seg:** 3/5 job hoàn thành phần gán (60 ảnh); 2 job đang làm, chưa có số ảnh cụ thể;
+  chưa có reviewer được phân công.
+- **Review lần đầu:** Bbox đã review 0 ảnh; Seg chưa có kết quả review được cung cấp.
+- **Chất lượng / lỗi thường gặp:** chưa thể thống kê vì chưa có kết quả review.
+- **Edge case:** hiện chưa có thông tin edge case cụ thể để ghi nhận. Nếu gặp trường hợp guideline
+  chưa trả lời được, tạo mục P-xxx trong [problem-backlog.md](../problem-backlog.md) kèm mục guideline
+  và link CVAT tới job/frame liên quan.
 
 ## Vướng mắc
 
-- P-002 (xe bị che khuất) chưa chốt nên job 103 phải dừng. Lead đã gửi câu hỏi lên BTC.
-- P-003: vẽ lại box y hệt qua các frame liên tiếp mất ~40% thời gian job 105.
-  Đang cân nhắc làm tool trong [`source-tool/`](../source-tool/).
+- Chưa phân công reviewer cho các job bbox. Hiếu có thể review job của thành viên khác, nhưng job 54
+  cần một reviewer khác Hiếu.
+- Chưa phân công reviewer cho các job Seg.
+- Cần cập nhật số ảnh đã làm cụ thể ở Seg job 756 và 758 để tính tiến độ chính xác.
+- Chưa có ngày báo cáo; bổ sung trước khi gửi.
 
 ## Kế hoạch tuần 02
 
-- Chốt P-002, mở lại job 103.
-- Xong job 102, 104, 105.
-- Quyết định có làm tool cho P-003 hay dùng chế độ Track sẵn có của CVAT.
+- Tiếp tục các job bbox 52–56 và cập nhật tiến độ theo từng job.
+- Phân công reviewer cho từng job; bảo đảm không ai review job do chính mình gán.
+- Review các job bbox đã gán xong (53 và 54) sau khi chốt người review.
+- Tiếp tục Seg job 756 và 758; cập nhật số ảnh đã làm.
+- Phân công reviewer cho Seg và review các job 750, 752, 754 đã gán xong.
+- Ghi edge case vào [problem-backlog.md](../problem-backlog.md) khi phát sinh; ghi quyết định đã chốt vào
+  [so-quyet-dinh.md](../so-quyet-dinh.md).
