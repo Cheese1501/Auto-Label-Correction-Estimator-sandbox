@@ -1,65 +1,116 @@
 # Sổ quyết định
 
-Ghi lại những gì đội đã chốt, và **vì sao**. Ba tuần sau không ai còn nhớ vì sao box lại vẽ
-kiểu này — người mới vào đội lại càng không.
+Ghi các quy tắc nhóm đã thống nhất và lý do. Không ghi câu trả lời của mentor khi chưa nhận
+được xác nhận. Nếu có quyết định mới thay đổi quy tắc cũ, thêm QĐ mới và cập nhật trạng thái
+QĐ cũ để giữ lịch sử.
 
-**Quyết định đã ghi thì không sửa nội dung.** Đổi ý thì ghi một quyết định mới, và chuyển
-trạng thái quyết định cũ thành *Bị thay bởi QĐ-xxx*. Nhờ vậy vẫn truy được vì sao các job
-cũ được gán theo cách cũ.
-
-> Các mục bên dưới là **ví dụ**. Mẫu trống để copy nằm cuối file.
+> Ngày chốt cụ thể của các quyết định dưới đây chưa có trong cập nhật tuần 01. Bổ sung ngày và
+> người tham gia khi đối chiếu được biên bản; không suy đoán ngày Issue được tạo hoặc đóng.
 
 ## Danh sách
 
 | Mã | Quyết định | Ngày | Xuất phát từ | Trạng thái |
 |---|---|---|---|---|
-| [QĐ-001](#qđ-001) | Người ngồi sau xe máy có box `nguoi` riêng | dd/mm/yyyy | [P-001](problem-backlog.md#p-001) | Hiệu lực |
-| [QĐ-002](#qđ-002) | Reviewer trả nguyên job khi mẫu kiểm có trên 10% ảnh sai | dd/mm/yyyy | Họp tuần 01 | Hiệu lực |
+| [QĐ-001](#qđ-001) | Phân biệt `area/direct` và `area/alternative` theo hướng di chuyển | Chưa ghi nhận | Trao đổi guideline Task 41 | Hiệu lực theo cập nhật nhóm |
+| [QĐ-002](#qđ-002) | Gán BBox cho xe bị che nếu còn đủ căn cứ nhận diện | Chưa ghi nhận | Review Task 41, job 56 | Hiệu lực theo cập nhật nhóm |
+| [QĐ-003](#qđ-003) | Không tạo nhãn Polyline vạch đường trong Task 180 | Chưa ghi nhận | Task 180 · #3287, #3288 | Hiệu lực; chờ xác nhận đóng Issue |
+| [QĐ-004](#qđ-004) | Không mask vật thể ngoài 19 class của Task 180 | Chưa ghi nhận | Task 180 · #3197 | Hiệu lực; chờ xác nhận đóng Issue |
 
-**Trạng thái:** Hiệu lực · Bị thay bởi QĐ-xxx · Huỷ (ghi lý do)
+**Trạng thái:** Hiệu lực · Bị thay bởi QĐ-xxx · Huỷ (ghi lý do).
+“Hiệu lực” của quy tắc không đồng nghĩa Issue liên quan đã đóng hoặc job đã được nghiệm thu.
 
 ---
 
 ## QĐ-001
 
-**Người ngồi sau xe máy có box `nguoi` riêng**
+**Phân biệt `area/direct` và `area/alternative` theo hướng di chuyển**
 
-- **Ngày:** dd/mm/yyyy
-- **Người tham gia:** @thanh-vien-a (chốt), @thanh-vien-b, @thanh-vien-c, @thanh-vien-d
-- **Xuất phát từ:** [P-001](problem-backlog.md#p-001)
-- **Bối cảnh:** §3.2 của guideline nói mỗi người một box, nhưng hình minh hoạ lại vẽ chung một box.
-  Hai annotator đang làm theo hai cách khác nhau.
+- **Ngày:** 15/11
+- **Người tham gia:** Hoàng Kim Chi (Lead Task 41, đã giải thích); người tham gia khác chưa ghi nhận.
+- **Xuất phát từ:** Trao đổi review Task 41, job 52 và 54
+- **Bối cảnh:** Reviewer và annotator hiểu khác nhau về vùng đường trực tiếp và vùng đường thay thế.
 - **Các phương án đã cân nhắc:**
-  1. *Gộp chung một box với xe* — nhanh hơn, nhưng mất số người trên xe, trong khi dữ liệu dùng để
-     đếm người tham gia giao thông. Loại.
-  2. *Box `nguoi` riêng cho từng người* — đúng câu chữ §3.2 và giữ được số người. **Chọn.**
-- **Quyết định:** Mỗi người trên xe máy, kể cả người ngồi sau chỉ lộ đầu, có một box `nguoi` riêng.
-  Box xe máy vẫn vẽ như bình thường.
+  1. Gán theo chất liệu/hình dạng mặt đường — không thể hiện được hướng tiếp tục di chuyển.
+  2. Gán theo quan hệ với hướng đi — phù hợp với ý nghĩa hai class. **Chọn.**
+- **Quyết định:** `area/direct` là vùng xe có thể tiếp tục đi trực tiếp; `area/alternative` là làn
+  cùng chiều cần chuyển làn để đi vào. Không gán vùng đường ngược chiều vào hai class này.
 - **Việc phải làm theo:**
-  - [x] Rà lại job 101, sửa 37 ảnh đã gộp (@thanh-vien-b)
-  - [x] Báo cả đội, ghim trong kênh chat của đội
-- **Trạng thái:** Hiệu lực
+  - [ ] Reviewer và annotator áp dụng thống nhất khi rà job 52–54.
+  - [ ] Bổ sung link tới Issue/frame CVAT cụ thể nếu cần truy vết.
+- **Trạng thái:** Hiệu lực theo cập nhật nhóm; ngày chốt và trạng thái acceptance của các job cần cập nhật riêng.
 
 ## QĐ-002
 
-**Reviewer trả nguyên job khi mẫu kiểm có trên 10% ảnh sai**
+**Gán BBox cho xe bị che nếu còn đủ căn cứ nhận diện**
 
-- **Ngày:** dd/mm/yyyy
-- **Người tham gia:** @thanh-vien-a (chốt), @thanh-vien-d
-- **Xuất phát từ:** Họp tổng kết tuần 01 — không phải từ backlog
-- **Bối cảnh:** Job 101 bị sửa rải rác từng ảnh qua ba vòng review, tốn thời gian của cả hai bên.
+- **Ngày:** 15/11
+- **Người tham gia:** Nhóm Task 41; người chốt và người tham gia cụ thể chưa ghi nhận.
+- **Xuất phát từ:** Review Task 41, job 56
+- **Bối cảnh:** Có ý kiến khác nhau về xe bị che khuất một phần nhưng vẫn nhận diện được.
 - **Các phương án đã cân nhắc:**
-  1. *Sửa từng ảnh như cũ* — ổn khi lỗi lẻ tẻ, nhưng khi lỗi có hệ thống thì reviewer đang làm hộ
-     annotator. Loại.
-  2. *Kiểm mẫu 20%, trên 10% sai thì trả nguyên job* — annotator tự rà cả job theo lỗi đã chỉ ra.
-     **Chọn.**
-- **Quyết định:** Reviewer kiểm ngẫu nhiên 20% ảnh của mỗi job. Trên 10% số ảnh kiểm bị sai thì trả
-  nguyên job kèm danh sách lỗi mẫu; từ 10% trở xuống thì sửa từng ảnh.
+  1. Bỏ qua mọi xe bị che — bỏ sót đối tượng vẫn nhận diện được.
+  2. Gán khi đủ bằng chứng nhận diện, đánh dấu `occluded=true` nếu bị che — giữ được đối tượng
+     quan sát được mà vẫn ghi nhận tình trạng che khuất. **Chọn theo cập nhật nhóm.**
+- **Quyết định:** Gán BBox khi còn đủ căn cứ nhận diện class; đặt `occluded=true` khi xe bị vật
+  khác che khuất. Không đặt ngưỡng phần trăm nhìn thấy vì chưa có ngưỡng nào được cung cấp.
 - **Việc phải làm theo:**
-  - [ ] Áp dụng từ job 106 trở đi (@thanh-vien-d)
-- **Trạng thái:** Hiệu lực
+  - [ ] Dùng cùng cách xử lý khi hoàn tất review job 56.
+  - [ ] Hỏi mentor nếu gặp ảnh không đủ căn cứ nhận diện.
+- **Trạng thái:** Hiệu lực theo cập nhật nhóm; chưa có xác nhận acceptance của job 56.
+
+## QĐ-003
+
+**Không tạo nhãn Polyline vạch đường trong Task 180**
+
+- **Ngày:** 15/11
+- **Người tham gia:** Nguyễn Đức Anh (Lead Task 180 cần xác nhận); reviewer/annotator liên quan chưa ghi nhận.
+- **Xuất phát từ:** Task 180 · Issues #3287 và #3288
+- **Bối cảnh:** Nhận xét về vạch đôi vàng/vạch đường có thể đã áp dụng nhầm yêu cầu lane marking
+  của Task 41 sang Semantic Segmentation.
+- **Các phương án đã cân nhắc:**
+  1. Thêm Polyline/class `lane` vào Task 180 — không có trong danh sách class của task.
+  2. Không thêm nhãn ngoài schema; kiểm tra mask `road` theo guideline Task 180. **Chọn.**
+- **Quyết định:** Task 180 không yêu cầu nhãn Polyline `lane/single` hoặc `lane/double`; không
+  thêm nhãn lane riêng. Reviewer/lead kiểm tra mask `road` theo guideline Segmentation hiện hành.
+  Quyết định này không tự kết luận pixel vạch sơn phải được xử lý thế nào nếu guideline mask `road`
+  chưa nói rõ.
+- **Việc phải làm theo:**
+  - [ ] Nguyễn Đức Anh xác nhận kết luận và cập nhật phản hồi cho Issues #3287/#3288.
+  - [ ] Xác nhận từng Issue đã được xử lý/đóng trên CVAT.
+- **Trạng thái:** Quy tắc theo phạm vi task đã được phổ biến; chờ lead xác nhận việc đóng Issue.
+
+## QĐ-004
+
+**Không mask vật thể ngoài 19 class của Task 180**
+
+- **Ngày:** 15/11
+- **Người tham gia:** Nguyễn Đức Anh (Lead Task 180 cần xác nhận); Dương Quốc Huy (annotator đã sửa theo cập nhật).
+- **Xuất phát từ:** Task 180 · Issue #3197
+- **Bối cảnh:** Có mask được tạo cho một vật thể không thuộc tập 19 class của bài.
+- **Các phương án đã cân nhắc:**
+  1. Giữ mask cho mọi vật thể nhìn thấy — tạo nhãn ngoài phạm vi dữ liệu.
+  2. Chỉ mask class thuộc danh sách 19 class; xóa mask ngoài phạm vi. **Chọn.**
+- **Quyết định:** Chỉ tạo mask cho đối tượng thuộc một trong 19 class được quy định trong Task 180.
+  Nếu đối tượng thuộc class hợp lệ nhưng gán sai class, sửa class; nếu không thuộc class nào thì
+  xóa mask.
+- **Việc phải làm theo:**
+  - [x] Annotator đã sửa theo cập nhật nhóm.
+  - [ ] Lead xác nhận mask cuối cùng và đóng Issue #3197 trên CVAT.
+- **Trạng thái:** Hiệu lực; Issue CVAT chưa được xác nhận đã đóng.
 
 ---
+
+## Mục còn chờ, chưa phải quyết định
+
+- **Task 41 · Issue #3185:** Mentor cần xác nhận vạch đôi dùng một hay hai Polyline, crosswalk dùng
+  một Polyline đại diện hay từng vạch, và quy tắc số điểm. Theo dõi tại
+  [P-001](problem-backlog.md#p-001).
+- **Task 180 · Issue #3282:** Chưa chốt thanh chắn cụ thể là `wall` hay `fence`; cần xem mask/ảnh
+  gốc và hỏi mentor nếu chưa đủ bằng chứng. Theo dõi tại
+  [P-002](problem-backlog.md#p-002).
+- **Task 180 · Issue #3196:** Hướng đề xuất là chỉ mask phần `building` nhìn thấy, không tô xuyên
+  qua cây; cần xác nhận trường hợp ảnh cụ thể. Theo dõi tại
+  [P-003](problem-backlog.md#p-003).
 
 ## Mẫu để copy
 
@@ -68,9 +119,9 @@ cũ được gán theo cách cũ.
 
 **Quyết định trong một dòng**
 
-- **Ngày:** dd/mm/yyyy
+- **Ngày:** (ngày chốt; không suy đoán)
 - **Người tham gia:** @ (chốt), @, @
-- **Xuất phát từ:** [P-NNN](problem-backlog.md#p-nnn) | Họp tuần NN | …
+- **Xuất phát từ:** [P-NNN](problem-backlog.md#p-nnn) | Họp tuần NN | Issue CVAT
 - **Bối cảnh:** vì sao phải quyết định
 - **Các phương án đã cân nhắc:**
   1. *Phương án* — ưu / nhược. Loại hoặc **Chọn.**
@@ -80,5 +131,3 @@ cũ được gán theo cách cũ.
   - [ ] việc (@người phụ trách)
 - **Trạng thái:** Hiệu lực
 ```
-
-Nhớ thêm một dòng vào bảng **Danh sách** ở đầu file, và đóng mục P-xxx tương ứng trong backlog.
