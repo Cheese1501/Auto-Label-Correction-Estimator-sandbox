@@ -9,8 +9,8 @@
 > Báo cáo ghi nhận tiến độ giữa tuần theo cập nhật của hai Lead. Annotation, review và acceptance được theo dõi riêng; kết quả cuối cùng sẽ cập nhật khi tổng kết tuần.
 
 **Dữ liệu / task CVAT:**
-- [Task 355 — Human Pose](https://cvat.edufun.ai/tasks/355): 5 job × 30 ảnh = 150 ảnh; skeleton/person với 17 keypoint theo guideline HumanPose-17.
-- [Task 427 — Face Landmark](https://cvat.edufun.ai/tasks/427): 5 job × 30 frame = 150 frame; Lead mô tả gán box cho chi tiết khuôn mặt. Cần đối chiếu taxonomy/shape thực tế trên CVAT với guideline Facial Landmark-50 trước khi nghiệm thu.
+- [Task 355 — Human Pose]: 5 job × 30 ảnh = 150 ảnh; skeleton/person với 17 keypoint theo guideline HumanPose-17.
+- [Task 427 — Face Landmark]: 5 job × 30 frame = 150 frame; sử dụng 50 keypoint thuộc 7 nhóm skeleton.
 
 ## Thành viên và phân công
 
@@ -45,8 +45,8 @@
 | 1 | [Job 1743 — 30 frame] | Hoàng Kim Chi | Chưa xác nhận | 🟡 30/30 (100%); chờ review | |
 | 2 | [Job 1744 — 30 frame] | Nguyễn Đức Anh | Chưa xác nhận | 🟡 15/30 (50%) | |
 | 3 | [Job 1745 — 30 frame] | Đặng Trung Hiếu | Chưa xác nhận | 🟡 30/30 (100%); chờ review | |
-| 4 | [Job 1746 — 30 frame] | Lê Quang Khải | Chưa xác nhận | 🟡 21/30 (70%) | Cần rà độ ôm sát box |
-| 5 | [Job 1747 — 30 frame] | Dương Quốc Huy | Chưa xác nhận | 🟡 24/30 (80%) | Một số box chưa ôm sát chi tiết |
+| 4 | [Job 1746 — 30 frame] | Lê Quang Khải | Chưa xác nhận | 🟡 21/30 (70%) | |
+| 5 | [Job 1747 — 30 frame] | Dương Quốc Huy | Chưa xác nhận | 🟡 24/30 (80%) | |
 
 **Tổng Task 427:** 120/150 frame (80%); 2/5 job xong annotation; còn 30 frame; chưa có kết quả review được xác nhận.
 
@@ -70,8 +70,7 @@
 
 **Đang thực hiện:**
 - Tiếp tục 6 job chưa hoàn thành, còn 80 ảnh/frame.
-- Rà vị trí/trạng thái keypoint Pose; kiểm tra độ ôm sát box Face, đặc biệt #1746 và #1747.
-- Xác nhận reviewer và taxonomy/shape Task 427 trước khi review/acceptance.
+- Rà vị trí/trạng thái keypoint Pose & Face, đặc biệt #1746 và #1747.
 
 **Qua review lần đầu:** Chưa có số liệu review chính thức được hai Lead xác nhận; chưa ghi nhận job nào đạt Acceptance.
 
@@ -80,8 +79,7 @@
 ## Vướng mắc
 
 - Chưa xác nhận đầy đủ reviewer thực tế trên CVAT và chưa có kết quả review chính thức.
-- Task 427 cần đối chiếu taxonomy/shape thực tế với guideline Facial Landmark-50; không kết luận sai schema khi chưa kiểm tra.
-- Một số keypoint Pose cần rà vị trí/trạng thái; một số box Face chưa ôm sát chi tiết.
+- Một số keypoint Pose & Face cần rà vị trí/trạng thái
 - Chưa có danh sách lỗi kèm link job/frame, Issue hoặc số liệu Acceptance để tổng hợp QC.
 
 ## Kế hoạch những ngày còn lại của tuần 02

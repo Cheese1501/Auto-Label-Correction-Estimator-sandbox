@@ -20,7 +20,7 @@ Trong tuần 02, nhóm có hai Lead phụ trách riêng Task 355 và Task 427; L
 | 01 | [Task 41 — BBox, Polygon, Polyline] | Hoàng Kim Chi | Nhóm báo cáo đã hoàn thành sau review chéo lần 2; kiểm tra Acceptance CVAT riêng |
 | 01 | [Task 180 — Semantic Segmentation] | Nguyễn Đức Anh | Chờ cập nhật kết quả tổng kết review/Acceptance từ Lead task |
 | 02 | [Task 355 — Human Pose] | Đặng Trung Hiếu | Đã gán 100/150 ảnh theo báo cáo giữa tuần |
-| 02 | [Task 427 — Face Landmark] | Lê Quang Khải | Đã gán 120/150 frame theo báo cáo giữa tuần; cần xác nhận taxonomy/shape |
+| 02 | [Task 427 — Face Landmark] | Lê Quang Khải | Đã gán 120/150 frame theo báo cáo giữa tuần |
 
 ## Tài liệu trong repo
 
