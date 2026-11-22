@@ -13,6 +13,16 @@ trạng thái đóng/mở của Issue trên CVAT phải được theo dõi riên
 | [P-003](#p-003) | Phần `building` bị cây che khuất | Task 180 · #3196 | Guideline chưa nói tới | 🗣️ Đang bàn | Hướng xử lý là chỉ mask phần nhìn thấy; cần đối chiếu ảnh và chốt áp dụng |
 | [P-004](#p-004) | Mask vật thể không thuộc 19 class | Task 180 · #3197 | Guideline / phạm vi class | ✅ Đã chốt | Không gán vật thể ngoài danh sách class; annotator đã sửa, cần xác nhận Issue đóng |
 | [P-005](#p-005) | Reviewer yêu cầu gán vạch đường trong Segmentation | Task 180 · #3287, #3288 | Nhầm phạm vi task | ✅ Đã chốt | Task 180 không có class lane marking/Polyline; rà lại mask `road`, không thêm nhãn riêng |
+| [P-006](#p-006) | Reviewer hiểu khác guideline về ngưỡng che khuất và skeleton bị che | Task 427 · #14044, #14050, #14080 | Áp dụng sai guideline | 🗣️ Đang bàn | Hướng xử lý là áp dụng đúng §3.1/§4; chờ Lead Task 427 thống nhất với reviewer |
+
+> **Cập nhật tuần 02 (16/11–22/11):**
+> - **Task 355 — Human Pose:** không phát sinh mục mới. Hai lỗi chính (keypoint sai vị trí, thiếu
+>   trạng thái keypoint) đã có quy tắc rõ ở §2, §3 guideline HumanPose-17 và đã sửa xong; task đã
+>   nghiệm thu.
+> - **Task 427 — Face Landmark:** thêm P-006. Lỗi thao tác (nhóm nhãn trùng/thiếu, frame chưa có
+>   shape) chỉ theo dõi bằng Issue CVAT và báo cáo tuần, không đưa vào backlog.
+> - **P-001 → P-005 (Task 41, Task 180):** hai task đã kết thúc ở tuần 01, nhưng chưa nhận được kết quả
+>   mentor và xác nhận đóng Issue. Giữ nguyên trạng thái, chờ Lead liên quan cập nhật.
 
 **Loại**
 
@@ -22,6 +32,7 @@ trạng thái đóng/mở của Issue trên CVAT phải được theo dõi riên
 | Guideline mơ hồ | Có từ hai cách hiểu hợp lý trở lên |
 | Guideline / phạm vi class | Cần xác định đối tượng có thuộc tập nhãn được phép hay không |
 | Nhầm phạm vi task | Áp dụng nhầm quy tắc hoặc loại nhãn của task khác |
+| Áp dụng sai guideline | Guideline đã có quy tắc rõ nhưng reviewer/annotator hiểu hoặc ghi nhận xét khác đi, gây mâu thuẫn khi sửa |
 
 **Trạng thái:** 🔴 Mở · 🗣️ Đang bàn · ↗️ Chờ lead/mentor · ✅ Đã chốt (trỏ sang QĐ nếu có) · ⚪ Bỏ (ghi lý do).
 Trạng thái này không đồng nghĩa Issue đã đóng trên CVAT.
@@ -120,6 +131,37 @@ Trạng thái này không đồng nghĩa Issue đã đóng trên CVAT.
 - **Kết quả:** ✅ Đã chốt theo [QĐ-003](so-quyet-dinh.md#qđ-003). Cần lead xác nhận các Issue
   #3287/#3288 đã được xử lý/đóng trên CVAT.
 
+## P-006
+
+**Reviewer hiểu khác guideline về ngưỡng che khuất và cách xử lý skeleton bị che (Task 427)**
+
+- **Task / Issue CVAT:** Task 427 · Job [#1746](https://cvat.edufun.ai/tasks/427/jobs/1746):
+  [frame 91](https://cvat.edufun.ai/tasks/427/jobs/1746?frame=91) (Issue #14044),
+  [frame 92](https://cvat.edufun.ai/tasks/427/jobs/1746?frame=92) (Issue #14050),
+  [frame 96](https://cvat.edufun.ai/tasks/427/jobs/1746?frame=96) (Issue #14080); liên quan frame 97–98.
+- **Loại:** Áp dụng sai guideline. Guideline đã có quy tắc, nhưng nhận xét review được viết theo
+  một cách hiểu khác.
+- **Mục guideline:** Face Landmark-50 §3, §3.1 (ngưỡng thấy điểm), §4 (nhắm mắt/đóng miệng)
+- **Người phát hiện:** Lê Quang Khải (Lead Task 427), khi tổng hợp issue/comment ngày 22/11/2026
+- **Mô tả:** Reviewer ghi ba nhận xét:
+  - "lông mày thấy đủ điểm mới đánh" (#14080);
+  - "không thấy không phải đánh" (#14044);
+  - "không đánh nha" (#14050).
+
+  Nếu annotator làm theo đúng câu chữ, họ có thể xóa skeleton bị che hoặc bỏ nhóm nhãn. Cách làm đó
+  trái với §3.1: lông mày thấy từ 3/5 điểm vẫn đặt đủ 5, mắt từ 4/8, môi ngoài từ 6/12, môi trong từ
+  4/8, sống mũi từ 2/4; dưới ngưỡng thì Outside cả skeleton chứ không xóa. Một số comment còn quá ngắn
+  ("complete", "can u guess?") nên không xác định được điểm cần sửa.
+- **Các cách hiểu:**
+  1. Xóa skeleton hoặc bỏ nhóm khi không thấy đủ điểm: trái §3.1 và §6 (phải đủ 7 skeleton/50 điểm).
+  2. Giữ đủ skeleton. Trên ngưỡng thì điểm bị che chọn Occluded; dưới ngưỡng mà không đủ bằng chứng
+     thì Outside cả skeleton. Ảnh nhắm mắt/đóng miệng vẫn đặt đủ contour (§4). Cách này đúng guideline.
+- **Xử lý tạm trong lúc chờ:** Annotator làm theo cách hiểu 2 và không xóa skeleton chỉ vì bị che.
+  Khải xác nhận lại ý của reviewer ở từng Issue. Reviewer viết lại comment, ghi rõ label/point ID và
+  trạng thái cần sửa.
+- **Kết quả:** 🗣️ Đang bàn. Chờ Lead Task 427 thống nhất với nhóm; khi chốt thì tạo QĐ-005 trong
+  [so-quyet-dinh.md](so-quyet-dinh.md).
+
 ---
 
 ## Mẫu để copy
@@ -130,7 +172,7 @@ Trạng thái này không đồng nghĩa Issue đã đóng trên CVAT.
 **Tóm tắt một dòng**
 
 - **Task / Issue CVAT:** (ghi số Issue và link task/job/frame nếu có)
-- **Loại:** Guideline chưa nói tới | Guideline mơ hồ | Guideline / phạm vi class | Nhầm phạm vi task
+- **Loại:** Guideline chưa nói tới | Guideline mơ hồ | Guideline / phạm vi class | Nhầm phạm vi task | Áp dụng sai guideline
 - **Mục guideline:** (ghi mục hoặc nói rõ chưa xác định)
 - **Người phát hiện:** (ghi tên/handle và ngày nếu có)
 - **Mô tả:**

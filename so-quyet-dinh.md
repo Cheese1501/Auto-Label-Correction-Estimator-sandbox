@@ -19,6 +19,13 @@ QĐ cũ để giữ lịch sử.
 **Trạng thái:** Hiệu lực · Bị thay bởi QĐ-xxx · Huỷ (ghi lý do).
 “Hiệu lực” của quy tắc không đồng nghĩa Issue liên quan đã đóng hoặc job đã được nghiệm thu.
 
+> **Cập nhật tuần 02 (16/11–22/11):** không có quyết định mới.
+> - **Task 355 — Human Pose:** các lỗi trong tuần đều xử lý theo quy tắc sẵn có của guideline
+>   HumanPose-17 (§2 vị trí tâm khớp, §3 trạng thái Visible/Occluded/Outside); không có case cần
+>   majority voting hoặc đẩy lên mentor. Task đã nghiệm thu.
+> - **Task 427 — Face Landmark:** vấn đề cách hiểu ngưỡng che khuất đang theo dõi tại
+>   [P-006](problem-backlog.md#p-006). Chỉ tạo QĐ-005 khi Lead Task 427 và nhóm đã thống nhất.
+
 ---
 
 ## QĐ-001
@@ -111,6 +118,12 @@ QĐ cũ để giữ lịch sử.
 - **Task 180 · Issue #3196:** Hướng đề xuất là chỉ mask phần `building` nhìn thấy, không tô xuyên
   qua cây; cần xác nhận trường hợp ảnh cụ thể. Theo dõi tại
   [P-003](problem-backlog.md#p-003).
+- **Task 427 · Issues #14044, #14050, #14080:** cần thống nhất với reviewer:
+  - áp dụng đúng ngưỡng thấy điểm ở §3.1;
+  - không xóa skeleton bị che, dùng Occluded/Outside;
+  - ảnh nhắm mắt/đóng miệng vẫn đặt đủ contour (§4).
+
+  Theo dõi tại [P-006](problem-backlog.md#p-006).
 
 ## Mẫu để copy
 
