@@ -21,7 +21,7 @@ Trong tuần 02, nhóm có hai Lead phụ trách riêng Task 355 và Task 427; L
 | 01 | [Task 180 — Semantic Segmentation] | Nguyễn Đức Anh | Chờ cập nhật kết quả tổng kết review/Acceptance từ Lead task |
 | 02 | [Task 355 — Human Pose] | Đặng Trung Hiếu | Đã gán 100/150 ảnh theo báo cáo giữa tuần |
 | 02 | [Task 427 — Face Landmark] | Lê Quang Khải | Đã gán 120/150 frame theo báo cáo giữa tuần |
-| 03 | [Task 601 — 3D Cuboid] | Chưa xác nhận | Bắt đầu tìm hiểu guideline, LiDAR/Point Cloud và quy trình gán nhãn 3D trên CVAT |
+| 03 | [Task 601 — 3D Cuboid] | Dương Quốc Huy | 5 job × 40 frame = 200 frame, không có pre-label |
 
 ## Tài liệu trong repo
 
@@ -30,6 +30,7 @@ Trong tuần 02, nhóm có hai Lead phụ trách riêng Task 355 và Task 427; L
 | [`nhat-ky-tuan/`](nhat-ky-tuan/) | Phân công, tiến độ từng job, review, tổng kết tuần | Đầu và cuối tuần; khi tiến độ thay đổi |
 | [`nhat-ky-tuan/tuan-02-1.md`](nhat-ky-tuan/tuan-02-1.md) | Báo cáo tiến độ giữa tuần 02 của Task 355 và Task 427 | Tại mốc báo cáo giữa tuần; tổng kết cuối tuần cập nhật riêng |
 | [`nhat-ky-tuan/tuan-03-1.md`](nhat-ky-tuan/tuan-03-1.md) | Báo cáo tiến độ giữa tuần 03 của Task 601 – 3D Cuboid | Tại mốc báo cáo giữa tuần |
+| [`nhat-ky-tuan/tuan-03-2.md`](nhat-ky-tuan/tuan-03-2.md) | Báo cáo cuối tuần 03 của Task 601 – 3D Cuboid | Cuối tuần 03 |
 | [`problem-backlog.md`](problem-backlog.md) | Edge case guideline chưa rõ, kèm link CVAT đến job/frame | Ngay khi phát sinh |
 | [`so-quyet-dinh.md`](so-quyet-dinh.md) | Quy tắc nhóm đã chốt và lý do | Khi có quyết định được xác nhận |
 | [`source-tool/`](source-tool/) | Công cụ tự viết giải quyết pain point lặp lại, nếu có | Chỉ khi đủ điều kiện theo README riêng |
