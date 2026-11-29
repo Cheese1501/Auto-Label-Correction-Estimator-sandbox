@@ -27,7 +27,7 @@
 
 | Task | Annotation | Review | Sửa theo review | Nghiệm thu |
 |---|---|---|---|---|
-| 601 — 3D Cuboid | ✅ 200/200 frame | ✅ 5/5 job đã review chéo: 37 ERROR, 219 WARN | ✅ Đã sửa hết 37 ERROR, 219 WARN | ⬜ Chờ Lead nghiệm thu |
+| 601 — 3D Cuboid | ✅ 200/200 frame | ✅ 5/5 job đã review chéo: 37 ERROR, 219 WARN | ✅ Đã sửa hết 37 ERROR, 219 WARN | ✅ Lead đã nghiệm thu |
 
 ## Thành viên và phân công
 
