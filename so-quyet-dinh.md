@@ -15,6 +15,7 @@ QĐ cũ để giữ lịch sử.
 | [QĐ-002](#qđ-002) | Gán BBox cho xe bị che nếu còn đủ căn cứ nhận diện | Chưa ghi nhận | Review Task 41, job 56 | Hiệu lực theo cập nhật nhóm |
 | [QĐ-003](#qđ-003) | Không tạo nhãn Polyline vạch đường trong Task 180 | Chưa ghi nhận | Task 180 · #3287, #3288 | Hiệu lực; chờ xác nhận đóng Issue |
 | [QĐ-004](#qđ-004) | Không mask vật thể ngoài 19 class của Task 180 | Chưa ghi nhận | Task 180 · #3197 | Hiệu lực; chờ xác nhận đóng Issue |
+| [QĐ-005](#qđ-005) | Xe tải: `Truck` cho đầu xe, `Trailer` cho thân xe | 29/11/2026 | Vướng mắc tuần 03 · Task 601 | Hiệu lực |
 
 **Trạng thái:** Hiệu lực · Bị thay bởi QĐ-xxx · Huỷ (ghi lý do).
 “Hiệu lực” của quy tắc không đồng nghĩa Issue liên quan đã đóng hoặc job đã được nghiệm thu.
@@ -24,7 +25,9 @@ QĐ cũ để giữ lịch sử.
 >   HumanPose-17 (§2 vị trí tâm khớp, §3 trạng thái Visible/Occluded/Outside); không có case cần
 >   majority voting hoặc đẩy lên mentor. Task đã nghiệm thu.
 > - **Task 427 — Face Landmark:** vấn đề cách hiểu ngưỡng che khuất đang theo dõi tại
->   [P-006](problem-backlog.md#p-006). Chỉ tạo QĐ-005 khi Lead Task 427 và nhóm đã thống nhất.
+>   [P-006](problem-backlog.md#p-006). Chỉ tạo QĐ mới khi Lead Task 427 và nhóm đã thống nhất.
+
+> **Cập nhật tuần 03 (23/11–29/11):** thêm [QĐ-005](#qđ-005) cho Task 601 — 3D Cuboid.
 
 ---
 
@@ -104,6 +107,28 @@ QĐ cũ để giữ lịch sử.
   - [x] Annotator đã sửa theo cập nhật nhóm.
   - [ ] Lead xác nhận mask cuối cùng và đóng Issue #3197 trên CVAT.
 - **Trạng thái:** Hiệu lực; Issue CVAT chưa được xác nhận đã đóng.
+
+## QĐ-005
+
+**Xe tải: `Truck` cho đầu xe, `Trailer` cho thân xe**
+
+- **Ngày:** 29/11/2026
+- **Người tham gia:** Dương Quốc Huy (Lead Task 601, chốt); nhóm Task 601.
+- **Xuất phát từ:** Vướng mắc báo cáo cuối tuần 03 ([tuan-03-2.md](nhat-ky-tuan/tuan-03-2.md#vướng-mắc)) · Task 601
+- **Bối cảnh:** Khi gặp xe tải kéo thùng/rơ-moóc, nhóm chưa thống nhất nên vẽ 2 cuboid riêng
+  (`Truck` + `Trailer`) hay gộp thành 1 cuboid `Truck`, dẫn tới các job làm không giống nhau.
+- **Các phương án đã cân nhắc:**
+  1. Gộp cả xe thành 1 cuboid `Truck` — đơn giản hơn, nhưng box dài bao cả phần được kéo, không
+     khớp taxonomy §2.1 và khó giữ yaw khi xe rẽ (đầu và thân lệch góc nhau). Loại.
+  2. Tách 2 cuboid: `Truck` cho đầu xe, `Trailer` cho thân xe — khớp §2.1 (đầu kéo thuộc `Truck`,
+     phần được kéo thuộc `Trailer`) và §3 (mỗi object một cuboid). **Chọn.**
+- **Quyết định:** Với xe tải, gán **`Truck` cho đầu xe** và **`Trailer` cho thân xe** (thùng/rơ-moóc
+  phía sau). Mỗi phần là một cuboid và một track riêng: kích thước khóa riêng (§4.1), yaw theo hướng
+  của từng phần, mũi tên đỏ cùng chỉ về phía đầu xe.
+- **Việc phải làm theo:**
+  - [ ] Annotator rà lại các xe tải trong job của mình (#2497–#2501) và tách cuboid theo quyết định này.
+  - [ ] Lead Task 601 kiểm tra áp dụng thống nhất khi review 5 job.
+- **Trạng thái:** Hiệu lực
 
 ---
 
