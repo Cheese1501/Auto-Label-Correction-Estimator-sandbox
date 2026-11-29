@@ -27,20 +27,20 @@
 
 | Task | Annotation | Review | Sửa theo review | Nghiệm thu |
 |---|---|---|---|---|
-| 601 — 3D Cuboid | ✅ 200/200 frame | 🟡 5/5 job đang review chéo | ⬜ Chờ kết quả review | ⬜ Chưa job nào ở stage `acceptance` |
+| 601 — 3D Cuboid | ✅ 200/200 frame | 🟡 5/5 job đang được Lead review | ⬜ Chờ kết quả review | ⬜ Chưa job nào ở stage `acceptance` |
 
 ## Thành viên và phân công
 
 | Thành viên | Vị trí | Task 601 — 3D Cuboid |
 |---|---|---|
-| Hoàng Kim Chi (`2A202603172`) | Lead chung · Annotator · Reviewer | Annotate #2497; review #2499; tổng hợp báo cáo |
-| Nguyễn Đức Anh (`2A202604049`) | Annotator · Reviewer | Annotate #2498; review #2497 |
-| Đặng Trung Hiếu (`2A202603248`) | Annotator · Reviewer | Annotate #2499; review #2498 |
-| Lê Quang Khải (`2A202603237`) | Annotator · Reviewer | Annotate #2500; review #2501 |
-| Dương Quốc Huy (`2A202603311`) | Lead Task 601 · Annotator · Reviewer | Annotate #2501; review #2500; chia job, phân công review, giải đáp guideline, nghiệm thu |
+| Hoàng Kim Chi (`2A202603172`) | Lead chung · Annotator | Annotate #2497; tổng hợp báo cáo |
+| Nguyễn Đức Anh (`2A202604049`) | Annotator | Annotate #2498 |
+| Đặng Trung Hiếu (`2A202603248`) | Annotator | Annotate #2499 |
+| Lê Quang Khải (`2A202603237`) | Annotator | Annotate #2500 |
+| Dương Quốc Huy (`2A202603311`) | Lead Task 601 · Annotator · Reviewer | Annotate #2501; review toàn bộ 5 job (#2497–#2501); chia job, phân công review, giải đáp guideline, nghiệm thu |
 
-> **Nguyên tắc phân công review:** reviewer được chia ngẫu nhiên, mỗi người review 1 job, không ai
-> review job do chính mình gán. Assignee trên CVAT phải khớp với bảng trên.
+> **Phân công review:** Lead Task 601 (Dương Quốc Huy) review toàn bộ 5 job, không chia review cho
+> thành viên. Assignee trên CVAT phải khớp với bảng trên.
 
 ## Công việc
 
@@ -51,11 +51,11 @@
 
 | # | Nội dung công việc | Annotator | Reviewer | Tiến độ ghi nhận | Ghi chú |
 |---|---|---|---|---|---|
-| 1 | [Job 2497 — frame 0–39](https://cvat.edufun.ai/tasks/601/jobs/2497) | Hoàng Kim Chi | Nguyễn Đức Anh | 🟡 40/40 frame; đang review chéo |  |
-| 2 | [Job 2498 — frame 40–79](https://cvat.edufun.ai/tasks/601/jobs/2498) | Nguyễn Đức Anh | Đặng Trung Hiếu | 🟡 40/40 frame; đang review chéo |  |
-| 3 | [Job 2499 — frame 80–119](https://cvat.edufun.ai/tasks/601/jobs/2499) | Đặng Trung Hiếu | Hoàng Kim Chi | 🟡 40/40 frame; đang review chéo |  |
-| 4 | [Job 2500 — frame 120–159](https://cvat.edufun.ai/tasks/601/jobs/2500) | Lê Quang Khải | Dương Quốc Huy | 🟡 40/40 frame; đang review chéo |  |
-| 5 | [Job 2501 — frame 160–199](https://cvat.edufun.ai/tasks/601/jobs/2501) | Dương Quốc Huy | Lê Quang Khải | 🟡 40/40 frame; đang review chéo |  |
+| 1 | [Job 2497 — frame 0–39](https://cvat.edufun.ai/tasks/601/jobs/2497) | Hoàng Kim Chi | Dương Quốc Huy | 🟡 40/40 frame; Lead đang review |  |
+| 2 | [Job 2498 — frame 40–79](https://cvat.edufun.ai/tasks/601/jobs/2498) | Nguyễn Đức Anh | Dương Quốc Huy | 🟡 40/40 frame; Lead đang review |  |
+| 3 | [Job 2499 — frame 80–119](https://cvat.edufun.ai/tasks/601/jobs/2499) | Đặng Trung Hiếu | Dương Quốc Huy | 🟡 40/40 frame; Lead đang review |  |
+| 4 | [Job 2500 — frame 120–159](https://cvat.edufun.ai/tasks/601/jobs/2500) | Lê Quang Khải | Dương Quốc Huy | 🟡 40/40 frame; Lead đang review |  |
+| 5 | [Job 2501 — frame 160–199](https://cvat.edufun.ai/tasks/601/jobs/2501) | Dương Quốc Huy | Dương Quốc Huy | 🟡 40/40 frame; Lead đang review |  |
 
 **Tổng Task 601:**
 - 200/200 frame có annotation đã lưu (100%).
@@ -101,15 +101,15 @@ Bảng dưới tóm tắt quy tắc trong guideline để annotator tự kiểm 
 
 - **So với báo cáo giữa tuần ([tuan-03-1.md](tuan-03-1.md)):** nhóm đã tiếp nhận Task 601, tìm hiểu
   LiDAR, Point Cloud, hệ tọa độ 3D và quy trình 3D Cuboid trên CVAT. Đến cuối tuần đã xác nhận Lead
-  Task 601 (Dương Quốc Huy), chia 5 job cho 5 thành viên và chia reviewer chéo.
+  Task 601 (Dương Quốc Huy), chia 5 job cho 5 thành viên; Lead Task 601 review toàn bộ.
 - **Đã làm:**
   - Đọc guideline 3D Cuboid V1; Lead Task 601 chia mỗi thành viên 1 job (#2497–#2501).
   - Hoàn thành gán nhãn dạng Track 200/200 frame (5/5 job) với 8 class; gán thủ công trên CVAT, có
     dùng thêm một số tool chia sẻ trên Discord để làm nhanh hơn.
 - **Đang làm:**
-  - Review chéo 5/5 job theo bảng phân công, kiểm theo tiêu chí §7 của guideline.
+  - Lead Task 601 review 5/5 job, kiểm theo tiêu chí §7 của guideline.
   - Sau review, annotator sửa theo issue; Lead Task 601 nghiệm thu khi review đạt.
-- **Qua review lần đầu:** đang review chéo, chưa có kết quả.
+- **Qua review lần đầu:** Lead đang review, chưa có kết quả.
 - **Edge case mới / đã chốt:** chưa chốt. Hai case đang vướng ghi ở mục dưới, cần nhóm majority
   voting trước khi ghi vào `problem-backlog.md`.
 
@@ -128,23 +128,23 @@ Bảng dưới tóm tắt quy tắc trong guideline để annotator tự kiểm 
   - Vật đi ra gần ngưỡng khoảng cách (Vehicle 50 m, Pedestrian/Two_wheels 40 m, Barrier 30 m) nhưng vẫn
     còn điểm LiDAR.
   - Vật vừa bị che vừa rời phạm vi: guideline không cho bật cùng lúc `Occluded` và `Outside` (§6).
-- Review chéo chưa xong nên chưa có số issue và chưa có job nào được nghiệm thu.
+- Lead chưa review xong nên chưa có số issue và chưa có job nào được nghiệm thu.
 
 ## Câu hỏi cho mentor
 
-Hiện tại nhóm chưa có câu hỏi cụ thể cho mentor. Nếu sau khi review chéo và majority voting vẫn chưa
+Hiện tại nhóm chưa có câu hỏi cụ thể cho mentor. Nếu sau khi Lead review và majority voting vẫn chưa
 thống nhất được hai case ở mục Vướng mắc, nhóm sẽ tạo issue theo §5 (`UNCERTAIN_CLASS`,
 `ATTRIBUTE_CHECK`) và gửi mentor.
 
 ## Kế hoạch tuần sau
 
-- Hoàn tất annotation dạng Track cho 5 job (#2497–#2501) và review theo bảng phân công.
+- Hoàn tất annotation dạng Track cho 5 job (#2497–#2501) và Lead review toàn bộ 5 job.
 - Annotator tự kiểm theo checklist §6 trước khi submit: đúng 8 class; cuboid bao trọn điểm, đáy chạm
   đất, mũi tên đỏ chỉ đầu xe; `Occluded`/`Outside` không cùng bật; kích thước khóa ±5%; track_id không
   tái sử dụng; kiểm tra lại toàn bộ 2 lần.
-- Reviewer kiểm theo tiêu chí §7: taxonomy và độ đầy đủ, độ chính xác cuboid, heading/yaw, độ ổn
+- Lead kiểm theo tiêu chí §7: taxonomy và độ đầy đủ, độ chính xác cuboid, heading/yaw, độ ổn
   định kích thước, track ID và nội suy, tính nhất quán giữa các thành viên.
-- Annotator sửa theo issue; reviewer kiểm tra lại rồi mới đánh dấu resolved. Lead chỉ nghiệm thu khi
+- Annotator sửa theo issue; Lead kiểm tra lại rồi mới đánh dấu resolved. Lead chỉ nghiệm thu khi
   review đạt và mọi tồn đọng đã xử lý.
 - Case chưa rõ: majority voting, ghi vào `problem-backlog.md` kèm link job/frame và loại issue §5,
   gửi mentor. Quyết định đã chốt ghi vào `so-quyet-dinh.md`.
