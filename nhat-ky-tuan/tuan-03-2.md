@@ -27,7 +27,7 @@
 
 | Task | Annotation | Review | Sửa theo review | Nghiệm thu |
 |---|---|---|---|---|
-| 601 — 3D Cuboid | ✅ 200/200 frame | ✅ 5/5 job đã review chéo: 37 ERROR, 219 WARN | 🟡 Annotator đang sửa | ⬜ 0/5 job, chờ sửa xong |
+| 601 — 3D Cuboid | ✅ 200/200 frame | ✅ 5/5 job đã review chéo: 37 ERROR, 219 WARN | ✅ Đã sửa hết 37 ERROR, 219 WARN | ⬜ Chờ Lead nghiệm thu |
 
 ## Thành viên và phân công
 
@@ -51,44 +51,44 @@
 
 | # | Nội dung công việc | Annotator | Reviewer | Tiến độ ghi nhận | Ghi chú |
 |---|---|---|---|---|---|
-| 1 | [Job 2497 — frame 0–39](https://cvat.edufun.ai/tasks/601/jobs/2497) | Hoàng Kim Chi | Nguyễn Đức Anh | 🟡 40/40 frame; đã review, đang sửa | QA: 2 ERROR · 64 WARN |
-| 2 | [Job 2498 — frame 40–79](https://cvat.edufun.ai/tasks/601/jobs/2498) | Nguyễn Đức Anh | Đặng Trung Hiếu | 🟡 40/40 frame; đã review, đang sửa | QA: 0 ERROR · 22 WARN |
-| 3 | [Job 2499 — frame 80–119](https://cvat.edufun.ai/tasks/601/jobs/2499) | Đặng Trung Hiếu | Hoàng Kim Chi | 🟡 40/40 frame; đã review, đang sửa | QA: 3 ERROR · 39 WARN |
-| 4 | [Job 2500 — frame 120–159](https://cvat.edufun.ai/tasks/601/jobs/2500) | Lê Quang Khải | Dương Quốc Huy | 🟡 40/40 frame; đã review, đang sửa | QA: **32 ERROR** · 70 WARN — ưu tiên sửa |
-| 5 | [Job 2501 — frame 160–199](https://cvat.edufun.ai/tasks/601/jobs/2501) | Dương Quốc Huy | Lê Quang Khải | 🟡 40/40 frame; đã review, đang sửa | QA: 0 ERROR · 24 WARN |
+| 1 | [Job 2497 — frame 0–39](https://cvat.edufun.ai/tasks/601/jobs/2497) | Hoàng Kim Chi | Nguyễn Đức Anh | ✅ 40/40 frame; đã review, đã sửa hết | QA: 2 ERROR · 64 WARN |
+| 2 | [Job 2498 — frame 40–79](https://cvat.edufun.ai/tasks/601/jobs/2498) | Nguyễn Đức Anh | Đặng Trung Hiếu | ✅ 40/40 frame; đã review, đã sửa hết | QA: 0 ERROR · 22 WARN |
+| 3 | [Job 2499 — frame 80–119](https://cvat.edufun.ai/tasks/601/jobs/2499) | Đặng Trung Hiếu | Hoàng Kim Chi | ✅ 40/40 frame; đã review, đã sửa hết | QA: 3 ERROR · 39 WARN |
+| 4 | [Job 2500 — frame 120–159](https://cvat.edufun.ai/tasks/601/jobs/2500) | Lê Quang Khải | Dương Quốc Huy | ✅ 40/40 frame; đã review, đã sửa hết | QA: **32 ERROR** · 70 WARN |
+| 5 | [Job 2501 — frame 160–199](https://cvat.edufun.ai/tasks/601/jobs/2501) | Dương Quốc Huy | Lê Quang Khải | ✅ 40/40 frame; đã review, đã sửa hết | QA: 0 ERROR · 24 WARN |
 
 **Tổng Task 601:**
 - 200/200 frame có annotation đã lưu (100%).
-- Review chéo xong 5/5 job: **37 ERROR, 219 WARN** (chi tiết ở mục dưới). Annotator đang sửa.
-- 0/5 job ở stage `acceptance`; Lead Task 601 nghiệm thu sau khi sửa xong và reviewer kiểm lại.
+- Review chéo xong 5/5 job: **37 ERROR, 219 WARN** (chi tiết ở mục dưới). Annotator **đã sửa hết**.
+- Chờ Lead Task 601 nghiệm thu trên CVAT.
 
 ### Kết quả review chéo
 
 Reviewer dùng tool QA để rà toàn bộ job theo tiêu chí §7. **ERROR** là vi phạm rule rõ ràng, bắt
-buộc sửa. **WARN** là nghi vấn, annotator mở lại frame/camera để kiểm, đúng lỗi thì sửa.
+buộc sửa. **WARN** là nghi vấn, annotator mở lại frame/camera để kiểm, đúng lỗi thì sửa. Bảng dưới
+giữ nguyên kết quả review lần đầu; **toàn bộ ERROR và WARN đã được sửa**.
 
-| Job | ERROR — bắt buộc sửa | WARN chính — cần kiểm lại |
-|---|---|---|
-| #2497 (Chi) | 2 track `Car` lệch chiều cao 9–11% ở frame 0, vượt ±5% (§4.1) | 14 box chưa bao hết điểm; 11 vật bị che chưa bật `occluded`; 5 box lơ lửng/chìm; 21 vật rất thưa điểm (§3); 3 cụm điểm chưa có box |
-| #2498 (Đức Anh) | — | 10 vật rất thưa điểm (§3); 5 kích thước ngoài bảng §4.3; 3 box đáy chìm; 2 box dư; 1 box chưa bao hết điểm; 1 `Trailer` có thể bị đứt ID với track #41751 (§4.2) |
-| #2499 (Hiếu) | 2 `Car` đứng yên đổi yaw > 15° (frame 116–119); 1 `Truck` bật cùng lúc `occluded` và `outside` (frame 90) | 8 box lơ lửng/chìm; 6 vật bị che chưa bật `occluded`; 9 kích thước ngoài bảng §4.3; 4 cụm điểm chưa có box |
-| #2500 (Khải) | 21 track không khóa kích thước, lệch > ±5% (§4.1); 6 lỗi hướng: mũi tên đỏ ngược, yaw lật 180°, Bus yaw nhảy > 45°; 3 box vượt 50 m chưa switch `outside`; 1 keyframe bật cả `occluded` và `outside`; Bus #29176 vắt qua 2 scene, cần tách 2 track (§4.2) | 11 box dư; 11 box lơ lửng/chìm; 7 yaw lệch hướng chuyển động; 21 kích thước ngoài bảng §4.3 |
-| #2501 (Huy) | — | 9 vật rất thưa điểm; 6 kích thước ngoài bảng §4.3; 5 lỗi cuboid nhỏ; 2 yaw; 1 cụm điểm chưa có box |
+| Job | ERROR | WARN chính | Sau sửa |
+|---|---|---|---|
+| #2497 (Chi) | 2 track `Car` lệch chiều cao 9–11% ở frame 0, vượt ±5% (§4.1) | 14 box chưa bao hết điểm; 11 vật bị che chưa bật `occluded`; 5 box lơ lửng/chìm; 21 vật rất thưa điểm (§3); 3 cụm điểm chưa có box | ✅ Đã sửa hết |
+| #2498 (Đức Anh) | — | 10 vật rất thưa điểm (§3); 5 kích thước ngoài bảng §4.3; 3 box đáy chìm; 2 box dư; 1 box chưa bao hết điểm; 1 `Trailer` có thể bị đứt ID với track #41751 (§4.2) | ✅ Đã sửa hết |
+| #2499 (Hiếu) | 2 `Car` đứng yên đổi yaw > 15° (frame 116–119); 1 `Truck` bật cùng lúc `occluded` và `outside` (frame 90) | 8 box lơ lửng/chìm; 6 vật bị che chưa bật `occluded`; 9 kích thước ngoài bảng §4.3; 4 cụm điểm chưa có box | ✅ Đã sửa hết |
+| #2500 (Khải) | 21 track không khóa kích thước, lệch > ±5% (§4.1); 6 lỗi hướng: mũi tên đỏ ngược, yaw lật 180°, Bus yaw nhảy > 45°; 3 box vượt 50 m chưa switch `outside`; 1 keyframe bật cả `occluded` và `outside`; Bus #29176 vắt qua 2 scene, cần tách 2 track (§4.2) | 11 box dư; 11 box lơ lửng/chìm; 7 yaw lệch hướng chuyển động; 21 kích thước ngoài bảng §4.3 | ✅ Đã sửa hết |
+| #2501 (Huy) | — | 9 vật rất thưa điểm; 6 kích thước ngoài bảng §4.3; 5 lỗi cuboid nhỏ; 2 yaw; 1 cụm điểm chưa có box | ✅ Đã sửa hết |
 
 **Lỗi chung nhiều job:** đáy box lơ lửng/chìm, vật bị che chưa bật `occluded`, bỏ sót object trong
-phạm vi, kích thước lệch bảng §4.3. Riêng #2500: kích thước tool đề xuất có chỗ W > L (box có thể bị
-xoay ~90°), cần sửa yaw trước rồi đo lại, không áp nguyên.
+phạm vi, kích thước lệch bảng §4.3.
 
 ### Tổng hợp theo thành viên
 
-| Thành viên | 3D Cuboid (frame có annotation) | Lỗi review (ERROR / WARN) | Đã nghiệm thu |
-|---|---:|---:|---:|
-| Hoàng Kim Chi | 40/40 | 2 / 64 | 0/40 |
-| Nguyễn Đức Anh | 40/40 | 0 / 22 | 0/40 |
-| Đặng Trung Hiếu | 40/40 | 3 / 39 | 0/40 |
-| Lê Quang Khải | 40/40 | 32 / 70 | 0/40 |
-| Dương Quốc Huy | 40/40 | 0 / 24 | 0/40 |
-| **Tổng** | **200/200** | **37 / 219** | **0/200** |
+| Thành viên | 3D Cuboid (frame có annotation) | Lỗi review (ERROR / WARN) | Sửa theo review |
+|---|---:|---:|:-:|
+| Hoàng Kim Chi | 40/40 | 2 / 64 | ✅ |
+| Nguyễn Đức Anh | 40/40 | 0 / 22 | ✅ |
+| Đặng Trung Hiếu | 40/40 | 3 / 39 | ✅ |
+| Lê Quang Khải | 40/40 | 32 / 70 | ✅ |
+| Dương Quốc Huy | 40/40 | 0 / 24 | ✅ |
+| **Tổng** | **200/200** | **37 / 219** | ✅ 5/5 job |
 
 ## Giải đáp guideline
 
@@ -118,19 +118,17 @@ cho đầu xe, `Trailer` cho thân xe (2 cuboid, 2 track riêng). Case `Occluded
 
 - **So với báo cáo giữa tuần ([tuan-03-1.md](tuan-03-1.md)):** nhóm đã tiếp nhận Task 601, tìm hiểu
   LiDAR, Point Cloud, hệ tọa độ 3D và quy trình 3D Cuboid trên CVAT. Đến cuối tuần đã xác nhận Lead
-  Task 601 (Dương Quốc Huy), gán xong 200/200 frame và review chéo xong 5/5 job.
+  Task 601 (Dương Quốc Huy), gán xong 200/200 frame, review chéo xong 5/5 job và sửa hết lỗi review.
 - **Đã làm:**
   - Đọc guideline 3D Cuboid V1; Lead Task 601 chia mỗi thành viên 1 job (#2497–#2501).
   - Hoàn thành gán nhãn dạng Track 200/200 frame (5/5 job) với 8 class; gán thủ công trên CVAT, có
     dùng thêm một số tool chia sẻ trên Discord để làm nhanh hơn.
   - Review chéo xong 5/5 job (có dùng tool QA hỗ trợ): 37 ERROR, 219 WARN.
+  - Annotator sửa hết toàn bộ ERROR và WARN theo kết quả review.
   - Chốt [QĐ-005](../so-quyet-dinh.md#qđ-005) cho xe tải kéo thùng.
 - **Đang làm:**
-  - Annotator sửa theo kết quả review: ERROR bắt buộc sửa trước, WARN mở lại frame/camera để kiểm.
-  - Ưu tiên #2500 (32 ERROR: kích thước không khóa trong track, mũi tên ngược hướng, box vượt 50 m chưa
-    switch outside), sau đó #2499 và #2497.
-  - Sau khi sửa, reviewer kiểm lại; Lead Task 601 nghiệm thu khi review đạt.
-- **Qua review lần đầu:** đã review 5/5 job; chưa job nào đạt (còn 37 ERROR phải sửa, 32 ở #2500).
+  - Lead Task 601 nghiệm thu 5 job trên CVAT.
+- **Qua review lần đầu:** chưa job nào đạt ngay (37 ERROR, 219 WARN; 32 ERROR ở #2500). Đã sửa hết.
 - **Edge case mới / đã chốt:** chốt [QĐ-005](../so-quyet-dinh.md#qđ-005) cho case xe tải kéo thùng.
   Case `Occluded`/`Outside` chưa chốt, cần nhóm majority voting.
 
@@ -150,7 +148,7 @@ cho đầu xe, `Trailer` cho thân xe (2 cuboid, 2 track riêng). Case `Occluded
   - Vật đi ra gần ngưỡng khoảng cách (Vehicle 50 m, Pedestrian/Two_wheels 40 m, Barrier 30 m) nhưng vẫn
     còn điểm LiDAR.
   - Vật vừa bị che vừa rời phạm vi: guideline không cho bật cùng lúc `Occluded` và `Outside` (§6).
-- Review xong nhưng còn 37 ERROR cần sửa (32 ở #2500), nên chưa có job nào được nghiệm thu.
+- Lỗi review đã sửa hết; còn chờ Lead nghiệm thu trên CVAT.
 
 ## Câu hỏi cho mentor
 
