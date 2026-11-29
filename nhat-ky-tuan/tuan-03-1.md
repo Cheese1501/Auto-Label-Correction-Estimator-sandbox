@@ -4,7 +4,7 @@
 
 **Lead chung:** Hoàng Kim Chi (`2A202603172`)
 
-**Lead Task 601:** Chưa xác nhận trên CVAT.
+**Lead Task 601:** Dương Quốc Huy (`2A202603311`).
 
 **Dữ liệu / task CVAT:**
 - Task 601 – 3D Cuboid; hiện chưa có số liệu job cụ thể hoặc link frame được xác nhận.
@@ -21,7 +21,7 @@
 | Nguyễn Đức Anh (`2A202604049`) | Thành viên | Chưa xác nhận job cụ thể |
 | Đặng Trung Hiếu (`2A202603248`) | Thành viên | Chưa xác nhận job cụ thể |
 | Lê Quang Khải (`2A202603237`) | Thành viên | Chưa xác nhận job cụ thể |
-| Dương Quốc Huy (`2A202603311`) | Thành viên | Chưa xác nhận job cụ thể |
+| Dương Quốc Huy (`2A202603311`) | Lead task 601 | Chưa xác nhận job cụ thể |
 
 > Bảng phân công chính xác từng job sẽ bổ sung khi Lead xác nhận assignee và reviewer trên CVAT.
 
