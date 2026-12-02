@@ -57,9 +57,6 @@ Tổng quan: chưa có module nào chạy được; chưa có số liệu mô h�
 - Chạy thử YOLO trên khoảng 200 ảnh để chọn phiên bản.
 - Mỗi thành viên mở nhánh riêng trên GitHub cho module của mình.
 
-**Qua review lần đầu:** chưa có sản phẩm nào để review.
-
-**Edge case mới / đã chốt:** chưa có.
 
 ## Vướng mắc
 
@@ -67,11 +64,11 @@ Tổng quan: chưa có module nào chạy được; chưa có số liệu mô h�
 - Chưa có số liệu thực nghiệm; các con số trong kế hoạch (kích thước tập dữ liệu, thời gian sửa mỗi ảnh) mới là giả định.
 - Chưa thống nhất định dạng dữ liệu giữa các module nên chưa thể code song song.
 
-## Câu hỏi cho mentor (kỹ thuật)
+## Câu hỏi cho mentor 
 
-1. **Đo thời gian:** CVAT chỉ cho thời gian làm việc theo job. Để có thời gian theo từng ảnh, nhóm định tạo mỗi job chỉ chứa 1 ảnh, hoặc tách từ log sự kiện. Mentor thấy cách nào ổn hơn, hay còn cách nào khác?
+1. **Đo thời gian:** CVAT chỉ cho thời gian làm việc theo job. Để có thời gian theo từng ảnh, nhóm định tạo mỗi job chỉ chứa 1 ảnh, hoặc tách từ log sự kiện. Anh thấy cách nào ổn hơn, hay còn cách nào khác?
 2. **Ghép box để phân tích lỗi:** nhóm ghép prediction với Ground Truth theo vị trí (IoU, Hungarian), không xét class, để lỗi sai class không bị đếm thành FP + FN. Cách này có hợp lý không?
-3. **Tránh rò rỉ nhãn:** mô hình dự đoán chất lượng và thời gian chỉ dùng đặc trưng từ pre-label (confidence, kích thước box, số box, độ chồng lấn), không dùng Ground Truth. Mentor thấy còn nguy cơ rò rỉ nào nên kiểm tra không?
+3. **Tránh rò rỉ nhãn:** mô hình dự đoán chất lượng và thời gian chỉ dùng đặc trưng từ pre-label (confidence, kích thước box, số box, độ chồng lấn), không dùng Ground Truth. Anh thấy còn nguy cơ rò rỉ nào nên kiểm tra không?
 4. **Dữ liệu ít:** thời gian sửa chỉ thu được khoảng 300–600 ảnh. Dùng Random Forest/XGBoost trên log(thời gian) và kiểm định chéo 5 phần có đủ không, hay nên dùng mô hình đơn giản hơn?
 
 ## Kế hoạch giữa–cuối tuần
@@ -82,6 +79,5 @@ Tổng quan: chưa có module nào chạy được; chưa có số liệu mô h�
 - Hiếu: viết nhóm đặc trưng confidence và số lượng, chạy thử trên predictions tạm.
 - Khải: dựng CVAT, nạp thử 5 ảnh kèm box, sửa và xuất lại, kiểm tra log.
 - Đức Anh: tạo khung repo, lược đồ SQLite, khung Streamlit.
-- Ghi edge case có link frame vào `problem-backlog.md` khi phát sinh.
 
 Link repo: https://github.com/AI20K-Build-Phase-Cohort-5/A-002
