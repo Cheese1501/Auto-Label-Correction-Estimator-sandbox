@@ -44,7 +44,7 @@ Tổng quan: chưa có module nào chạy được; chưa có số liệu mô h�
 ## Tổng kết
 
 **Đã làm:**
-- Hoàn thành research và kế hoạch nghiên cứu 21 ngày.
+- Hoàn thành research và kế hoạch nghiên cứu.
 - Chia module cho 5 thành viên, mỗi người có sản phẩm bàn giao rõ.
 
 **Đang làm:**
