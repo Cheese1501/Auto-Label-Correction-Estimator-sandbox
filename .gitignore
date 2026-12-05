@@ -20,12 +20,13 @@ htmlcov/
 kaggle.json
 
 # --- Data / weights / cache: never commit (PROJECT_PLAN §12) ---
-data/
-datasets/
-outputs/
-runs/
-mlruns/
-mlartifacts/
+# Anchored to repo root: an unanchored "data/" would also hide src/alce/data/.
+/data/
+/datasets/
+/outputs/
+/runs/
+/mlruns/
+/mlartifacts/
 *.pt
 *.pth
 *.onnx
