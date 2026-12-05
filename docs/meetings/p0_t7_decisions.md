@@ -1,5 +1,7 @@
 # Họp P0-T7 — chốt guideline CVAT + giá trị mục 3
 
+> **ĐÃ CHỐT 2026-12-06 (lead).** Toàn bộ đề xuất ở mục 1 và 2 được chấp nhận, trừ 2.1 (vật bị che: box ôm **toàn bộ vật**, đã kiểm BDD) và 2.2 (pickup = **truck**). Mục 3: giữ nguyên các dòng "Giữ"; 3.7–3.9 chờ spike (hạn 13/12); π_max chốt trước P5-T3. Chi tiết: `PROJECT_PLAN.md` mục 13.
+
 > Người đọc: cả nhóm (5 người). Thời lượng gợi ý: 60–75 phút.
 > Cách dùng: đọc trước buổi họp. Trong họp, điền cột **Chốt** (để trống = giữ đề xuất). Họp xong, gửi lại file này để cập nhật `PROJECT_PLAN.md` mục 3 và 13 và `docs/cvat_guideline.md`.
 > Sau khi chốt, guideline + giao thức đo là **bất biến I9**: đo rồi thì không đổi được nữa.

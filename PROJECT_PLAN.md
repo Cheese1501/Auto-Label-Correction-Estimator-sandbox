@@ -58,7 +58,7 @@ Student là mạng nhỏ (~3–5M tham số) chạy trên đặc trưng **đóng
 | Backbone phụ | DINOv3 ViT-S/16, ảnh 640×352 → 880 patch, đóng băng | Thay SigLIP 2 / DINOv2 nếu license/thời gian buộc |
 | VLM teacher | Qwen3-VL-8B-Instruct 4-bit (chính), InternVL3.5-8B (phụ, tập con) | Có |
 | Matching IoU | khớp ≥ 0.5; lệch vị trí nếu 0.5 ≤ IoU < 0.75 | Có (ghi vào mục 13) |
-| Pilot | lấy mẫu **1000 ảnh** trong `splits.json`, đo **một đợt** theo thứ tự ngẫu nhiên, tối thiểu 600 ảnh đo xong; 70/30, 15% làm đôi, 10% làm cả 2 nhánh | Chốt ở P1-T4, sau đó không đổi (I1) |
+| Pilot | lấy mẫu **1000 ảnh** trong `splits.json`, đo **một đợt** theo thứ tự ngẫu nhiên, tối thiểu 600 ảnh đo xong; pilot_train/pilot_test 70/30; nhánh **Correct 75% / Manual 25%**; 15% làm đôi, 10% làm cả 2 nhánh (Manual do người khác làm); **5 người đo**, chia đều | Tập ảnh chốt ở P1-T4 (I1); giao thức chốt ở P0-T7 (I9) |
 | Pre-label | head **o2o** (one-to-one, top-k, không NMS) của YOLO26, conf ≥ τ_pre; head o2m chỉ lưu làm đặc trưng | Xem I5 |
 | Đo CVAT | **50 ảnh/job** (`segment_size=50`); thời gian **từng ảnh** tách bằng sự kiện `change:frame` trong log CVAT (đổi từ 1 ảnh/job ngày 2026-12-06, xem mục 13) | Chốt ở P3-T1 (I9) |
 | α, π_max | α = 0.02; π_max = 0.10 cho pedestrian/rider | Có, qua config |
@@ -273,7 +273,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [ ] **P0-T4** (TV3) Spike S2, S3.
 - [x] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
 - [ ] **P0-T6** (TV5) Spike S5.
-- [ ] **P0-T7** (cả nhóm) Họp chốt guideline + giá trị mục 3. Cập nhật mục 13.
+- [x] **P0-T7** (cả nhóm) Họp chốt guideline + giá trị mục 3. Cập nhật mục 13. — chốt với lead 2026-12-06, `docs/meetings/p0_t7_decisions.md`; DINOv3 / VLM / latency / π_max chờ S2, S3, S5
 
 ### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
 
@@ -292,7 +292,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ### Phase 3 — Pilot CVAT (Tuần 3–8)
 
-- [ ] **P3-T1** (TV2) Chốt guideline + giao thức đo (I9): 50 ảnh/job, thời gian từng ảnh theo `change:frame`, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
+- [ ] **P3-T1** (TV2) Hoàn thiện guideline (quy tắc đã chốt ở P0-T7: thêm ảnh ví dụ từ nhãn BDD + vòng gán thử chung 20 ảnh ngoài pilot cho cả 5 người) rồi **khóa** guideline + giao thức đo (I9): 50 ảnh/job, thời gian từng ảnh theo `change:frame`, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
 - [ ] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=50`, ảnh sắp theo thứ tự ngẫu nhiên của `pilot_manifest.csv` (`sorting_method=predefined`), import nhãn YOLO (chỉ nhánh correct), gán job; kiểm tra CVAT đúng bản 2.74.1 + có analytics trước khi tạo. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
 - [x] ~~**P3-T3** (TV2) `next_job_app.py`~~ — **bỏ** (2026-12-06): job 50 ảnh, người gán nhãn chuyển ảnh bằng phím F trong CVAT.
 - [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet` (thời gian từng ảnh theo `change:frame`, gắn cờ `excluded` cho ảnh bị lướt qua: không có thao tác hoặc thời gian quá ngắn). **Xong khi:** so với đồng hồ bấm tay trên 10 ảnh, lệch ≤ 10%.
@@ -416,14 +416,16 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P0-T5 | Mỗi thành viên chạy **CVAT local riêng** (Docker, bản **2.74.1**, bật analytics); `cvat-sdk==2.74.1`. Lead chia việc bằng `pilot_manifest.csv`, mỗi người tự tạo task trên máy mình (P3-T2) và tự xuất thời gian, lead gộp (P3-T4/T6). Thông tin đăng nhập CVAT đọc từ `.env` (gitignore), dùng access token **không** read-only | Nhóm đã có sẵn 5 CVAT local | Trưởng nhóm |
 | 2026-12-06 | P0-T5 | S4: `segment_size=1`, import pre-label, gán assignee bằng `cvat-sdk` đều chạy; log sự kiện theo job xuất được, và CVAT tự tính `working_time`. 4 job thử: 3 cách đo lệch nhau 1–15 s (chủ yếu sau khi bấm Finish). Bỏ phương án dự phòng "bấm giờ bằng next_job_app" | `docs/spikes/cvat_time_logging.md` | Claude Code (P0-T5) |
 | 2026-12-06 | P0-T5 | **Giao thức đo đổi từ 1 ảnh/job sang 50 ảnh/job.** Thời gian từng ảnh = tổng khoảng giữa các sự kiện client khi ảnh đó đang hiện (ranh giới ảnh lấy từ `change:frame` {from, to}), bỏ khoảng > 60 s, quay lại ảnh thì cộng dồn. Thử 1 job 10 ảnh: tổng theo ảnh = tổng job = `working_time` CVAT (501,6 s). **Bỏ P3-T3** (`next_job_app`). Mục tiêu đo không đổi: số giây làm việc thật cho **từng ảnh** | 1 ảnh/job thao tác phiền (Save → Finish → mở job mới mỗi ảnh) và cộng thêm thời gian thao tác công cụ vào ảnh; làm liên tục nhiều ảnh giống gán nhãn thật hơn | Trưởng nhóm |
+| 2026-12-06 | P0-T7 | **Giao thức đo (I9)**: 50 ảnh/job; nhánh Correct 75% / Manual 25%; 15% làm đôi; 10% cả 2 nhánh, Manual do người khác; 5 người đo chia đều; bỏ khoảng không thao tác > 60 s; phiên ≤ 60 phút nghỉ ≥ 10 phút; loại ảnh < 3 s và không thao tác; 20 ảnh khởi động **giống nhau cho cả 5 người, lấy ngoài pilot (stage1_ids)**, làm vòng gán thử chung, không tính | Plan chưa có tỷ lệ nhánh; khởi động chung giúp thống nhất cách làm trước khi khóa guideline | Trưởng nhóm |
+| 2026-12-06 | P0-T7 | **Quy tắc vẽ**: box ôm **toàn bộ vật kể cả phần bị che** (đã kiểm trên ảnh fixture: BDD vẽ như vậy); pickup = `truck`; không gán occluded/truncated; chỉ sửa box lệch thấy rõ ở zoom vừa khung (≈ IoU < 0.75); vật < 10 px bỏ qua, box YOLO trên đó để nguyên. Mục 3 giữ nguyên (YOLO26-s, τ_pre 0.25, o2o, IoU 0.5/0.75, α 0.02, AGPL); DINOv3, VLM, latency chờ S2/S3/S5 (hạn 13/12); π_max chốt trước P5-T3 | Guideline phải khớp cách BDD vẽ GT, nếu không người sửa sẽ "sửa" box đúng | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
 - [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_neck_and_head_hooks.md`
 - [x] CVAT bản nào, log thời gian theo job lấy thế nào (S4): **2.74.1** + analytics; `POST /api/events/export` → CSV có `job_id` + timestamp; CVAT tự tính `send:working_time` — `docs/spikes/cvat_time_logging.md`
-- [ ] Ngưỡng loại ảnh "bị lướt qua" trong job 50 ảnh (không có thao tác nào? thời gian < bao nhiêu giây?) — chốt ở P3-T1, kiểm bằng đồng hồ ở P3-T4
+- [x] Ngưỡng loại ảnh "bị lướt qua" — chốt ở P0-T7: < 3 s **và** không có thao tác; kiểm lại ở P3-T4
 - [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
-- [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)
+- [x] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không — chốt **không** (người khác làm) ở P0-T7
 - [ ] Máy chủ production sau giai đoạn đồ án
 
 Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:

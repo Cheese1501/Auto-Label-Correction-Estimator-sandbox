@@ -1,7 +1,7 @@
-# Hướng dẫn gán nhãn CVAT cho pilot — BẢN NHÁP (P0-T5)
+# Hướng dẫn gán nhãn CVAT cho pilot — v1 (chốt P0-T7, 2026-12-06)
 
-> Trạng thái: **nháp**. Chốt ở P0-T7 / P3-T1 (I9). Sau khi chốt, mọi thay đổi phải ghi mục 13 của `PROJECT_PLAN.md`, và ảnh đã đo trước thay đổi **không** được trộn với ảnh đo sau.
-> Các chỗ đánh dấu ⚠ là điểm nhóm cần quyết.
+> Trạng thái: **quy tắc đã chốt** ở P0-T7. P3-T1 chỉ bổ sung **ảnh ví dụ** và kết quả **vòng gán thử chung**, rồi khóa guideline (I9).
+> Sau khi khóa, mọi thay đổi phải ghi mục 13 của `PROJECT_PLAN.md`, và ảnh đo trước thay đổi **không** được trộn với ảnh đo sau.
 
 ## 1. Mục đích
 
@@ -16,14 +16,16 @@ Pilot đo **mất bao nhiêu giây để người sửa xong một ảnh**. Số
 | Đơn vị đo | **50 ảnh/job**. Thời gian **từng ảnh** lấy từ log sự kiện CVAT: tính từ lúc chuyển tới ảnh đó tới lúc chuyển đi (sự kiện `change:frame`) |
 | Thứ tự | Ảnh trong job đã xếp sẵn theo thứ tự ngẫu nhiên của `pilot_manifest.csv`. Làm **lần lượt từ ảnh đầu**, chuyển ảnh bằng phím **F** (sau) / **D** (trước); không nhảy cóc, không bỏ qua ảnh |
 | Lưu | **Ctrl+S** sau mỗi ảnh (hoặc vài ảnh). Hết 50 ảnh: Save → Menu → **Finish the job** |
-| Khởi động | 20 ảnh đầu tiên của mỗi người **không tính** (làm quen công cụ) |
+| Khởi động = vòng gán thử chung | 20 ảnh **giống nhau cho cả 5 người**, lấy ngoài pilot (từ `stage1_ids`), làm trước khi đo; **không tính** vào dữ liệu. Dùng để so cách làm giữa các người và bổ sung guideline trước khi khóa |
 | Khoảng nghỉ | Khoảng không có sự kiện > 60 s bị loại khỏi thời gian làm việc |
-| Phiên | ≤ 60 phút, sau đó nghỉ ≥ 10 phút ⚠ |
-| Hai nhánh | **Correct**: có sẵn pre-label YOLO, sửa lại cho đúng. **Manual**: ảnh trống, vẽ từ đầu |
-| Ảnh "cả 2 nhánh" | Người làm nhánh Manual **chưa từng thấy** ảnh đó ở nhánh Correct (phân người khác) ⚠ chốt ở P3-T1 |
+| Phiên | ≤ 60 phút, sau đó nghỉ ≥ 10 phút |
+| Hai nhánh | **Correct** (75% ảnh): có sẵn pre-label YOLO, sửa lại cho đúng. **Manual** (25% ảnh): ảnh trống, vẽ từ đầu |
+| Người đo | Cả 5 thành viên, chia đều |
+| Ảnh "cả 2 nhánh" (10%) | Người làm nhánh Manual **khác** người làm nhánh Correct (không nhớ ảnh) |
 | Ảnh làm đôi (15%) | Hai người làm độc lập cùng một ảnh cùng nhánh, dùng để đo nhiễu giữa người |
 | Quay lại ảnh trước | Được phép nếu nhớ ra còn sót; thời gian được cộng dồn đúng vào ảnh đó |
 | Nghỉ | Làm **xong ảnh đang mở** rồi mới nghỉ. Nếu lỡ nghỉ giữa chừng, khoảng > 60 s không có thao tác sẽ tự bị loại |
+| Ảnh bị lướt qua | Ảnh có thời gian < 3 s **và** không có thao tác nào bị loại khỏi dữ liệu (kiểm lại ngưỡng ở P3-T4) |
 
 Mỗi người chạy CVAT trên máy của mình (localhost). Mọi người phải dùng **cùng phiên bản CVAT (2.74.1)** và **bật analytics**, nếu không sẽ không có log thời gian.
 
@@ -35,7 +37,7 @@ Mỗi người chạy CVAT trên máy của mình (localhost). Mọi người ph
 |---|---|
 | pedestrian | Người đi bộ, đứng, ngồi (không ngồi trên xe) |
 | rider | Người **đang ngồi trên** xe đạp hoặc xe máy. Vẽ **2 box riêng**: `rider` cho người, `bicycle`/`motorcycle` cho xe. YOLO không có lớp rider nên sẽ gán người đó là `pedestrian`: phải **đổi lớp** sang `rider` |
-| car / truck / bus / train | Theo cách hiểu thông thường. Xe bán tải (pickup) = `car` ⚠ theo quy ước BDD |
+| car / truck / bus / train | Theo cách hiểu thông thường. **Xe bán tải (pickup) = `truck`** (giống COCO/YOLO); SUV, van chở người = `car` |
 | motorcycle / bicycle | Cả xe đang dựng (không có người) |
 | traffic light | Cả cụm đèn, kể cả đèn nhìn từ phía sau |
 | traffic sign | Mọi biển báo giao thông. YOLO chỉ nhận biển *stop*, nên phần lớn biển báo phải **vẽ thêm** |
@@ -47,9 +49,9 @@ Không gán nhãn: lane, vùng đi được, đối tượng khác (cây, cột,
 1. **Ngưỡng kích thước (I6)**: đối tượng có **cạnh ngắn < 10 px** trên ảnh gốc 1280×720 là vùng bỏ qua.
    - Không vẽ box mới cho nó.
    - Nếu pre-label đã có box nằm trên nó thì **để nguyên**, không xóa, không sửa.
-   - Mẹo: 10 px gần bằng bề rộng một chữ số trên thanh trạng thái CVAT ở zoom 100% ⚠ cần tìm cách ước lượng dễ hơn.
-2. **Box bao sát phần nhìn thấy** của đối tượng ⚠ VERIFY: nhãn BDD 2018 vẽ theo phần nhìn thấy hay cả phần bị che?
-3. **Bị che / bị cắt ở mép ảnh**: vẫn vẽ nếu phần nhìn thấy đạt ngưỡng 10 px. Không cần gán thuộc tính occluded/truncated.
+   - Ảnh ví dụ vật đúng 10 px: bổ sung ở P3-T1.
+2. **Box ôm TOÀN BỘ vật, kể cả phần bị che** (ước lượng chỗ vật kết thúc phía sau vật che). Đây là cách BDD vẽ: đã kiểm trên ảnh fixture, ví dụ xe đậu sau xe khác có box kéo ra sau xe che, xe sau đống tuyết có box xuống tới bánh xe bị che. Box YOLO thường chỉ ôm phần nhìn thấy, nên vật bị che nhiều thường phải **nới box ra**.
+3. **Bị cắt ở mép ảnh**: box dừng ở mép ảnh. Vật bị che vẫn vẽ nếu nhận ra được nó là gì. **Không** gán thuộc tính occluded/truncated.
 4. **Đám đông** (nhiều người hoặc xe chồng lên nhau): vẽ từng đối tượng, không vẽ một box cho cả nhóm.
 
 ## 5. Nhánh Correct — sửa pre-label
@@ -60,7 +62,7 @@ Pre-label là box của YOLO26 (head o2o, conf ≥ 0.25). Box thuộc lớp COCO
 |---|---|
 | Box không có đối tượng (FP) hoặc box trùng lặp | Xóa |
 | Đối tượng chưa có box (FN) | Vẽ mới, chọn đúng lớp |
-| Box đúng đối tượng nhưng lệch hoặc rộng/hẹp rõ rệt | Kéo lại cạnh. Ngưỡng: lệch nhìn thấy được ở zoom 100% (≈ IoU < 0.75) ⚠ |
+| Box đúng đối tượng nhưng lệch hoặc rộng/hẹp rõ rệt | Kéo lại cạnh. Ngưỡng: lệch **nhìn thấy rõ ở zoom vừa khung** (≈ IoU < 0.75). Ảnh ví dụ: bổ sung ở P3-T1 |
 | Box đúng vị trí nhưng sai lớp | Đổi lớp (vd person → rider) |
 | Box gần đúng (lệch vài px) | **Để nguyên**, không mất thời gian chỉnh pixel |
 
@@ -70,13 +72,8 @@ Trình tự gợi ý: nhìn toàn ảnh ở zoom vừa khung, xóa/sửa box sai
 
 Ảnh không có box nào. Vẽ mọi đối tượng thuộc 10 lớp theo mục 3–4, cùng trình tự quét như trên.
 
-## 7. Câu hỏi còn mở (chốt ở P0-T7 / P3-T1)
+## 7. Việc còn lại trước khi khóa (P3-T1)
 
-- [ ] Phiên ≤ 60 phút và nghỉ bao lâu giữa các phiên
-- [ ] BDD vẽ box theo phần nhìn thấy hay toàn bộ đối tượng (đọc tài liệu BDD và xem 20 ảnh fixture)
-- [ ] Quy ước pickup/van/SUV thuộc `car` hay `truck` (theo BDD)
-- [ ] Cách người gán nhãn ước lượng ngưỡng 10 px nhanh và nhất quán
-- [ ] Ngưỡng "lệch rõ rệt" cần sửa: mô tả bằng ví dụ ảnh
-- [ ] Ảnh "cả 2 nhánh": phân công để người làm Manual chưa thấy ảnh (mục 14)
-- [ ] Mỗi người một CVAT local: kiểm tra mọi máy cùng phiên bản và có bật analytics (spike S4)
-- [ ] Ngưỡng coi một ảnh là "bị lướt qua" (không thao tác, hoặc thời gian quá ngắn) để loại khỏi dữ liệu
+- [ ] Ảnh ví dụ lấy từ nhãn BDD: vật bị che, vật 10 px, rider + xe, pickup, box lệch cần sửa / không cần sửa
+- [ ] Vòng gán thử chung 20 ảnh: so kết quả giữa 5 người, bổ sung guideline chỗ làm khác nhau
+- [ ] Mỗi người kiểm CVAT local: bản 2.74.1, analytics chạy (`docker ps` có `cvat_clickhouse`, `cvat_vector`)
