@@ -1,0 +1,23 @@
+# Data / target parameters (PROJECT_PLAN §3, §8).
+# Class map COCO→BDD lives in src/alce/data/classmap.py (I6: one source of truth).
+detector:
+  model: yolo26s          # ⚠ VERIFY exact weight name + hash in S1 (I4)
+  imgsz: 640
+  rect: true
+
+conf_store: 0.05          # boxes kept as features
+tau_pre: 0.25             # I5: pre-label threshold; changing it = recompute all targets
+
+matching:
+  iou_match: 0.5          # pair accepted
+  iou_loc: 0.75           # 0.5 <= IoU < 0.75 -> loc error
+
+min_side_px: 10           # I6: short side on original 1280x720 image
+
+t_proxy_prior:            # seconds; replaced by fit in P3-T6
+  t0: 10
+  a_fp: 3
+  b_loc: 6
+  c_cls: 4
+  d_fn: 25
+  e_tp: 2

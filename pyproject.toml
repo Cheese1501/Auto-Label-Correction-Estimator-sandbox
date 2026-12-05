@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "alce"
+version = "0.1.0"
+description = "Auto-Label Correction Estimator: predict pre-label quality and human correction time for BDD100K"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+# Core stays light: Kaggle already ships torch, so heavy deps live in extras.
+# Versions get pinned after spikes S1–S5 (PROJECT_PLAN §5).
+dependencies = [
+    "pyyaml>=6",
+    "pydantic>=2",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+data = ["numpy", "pandas", "pyarrow", "scipy"]
+vision = ["torch", "torchvision", "ultralytics", "transformers", "accelerate", "zarr"]
+vlm = ["transformers", "accelerate", "bitsandbytes"]
+train = ["lightgbm", "scikit-learn", "mlflow"]
+pilot = ["cvat-sdk"]
+export = ["onnx", "onnxruntime-gpu"]
+service = ["fastapi", "uvicorn", "redis", "rq", "psycopg", "prometheus-client"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+alce = "alce.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/alce"]
+
+# Ship configs inside the wheel so a non-editable install (Kaggle) still finds them.
+[tool.hatch.build.targets.wheel.force-include]
+"configs" = "alce/_configs"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"   # Kaggle compatibility: no 3.12+ syntax
+src = ["src", "tests"]
+extend-exclude = ["*.md"]   # don't reformat code blocks inside docs / PROJECT_PLAN.md
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "NPY"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "slow: long-running test, skipped in CI",
+    "gpu: needs a CUDA GPU, skipped in CI",
+]

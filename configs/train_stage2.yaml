@@ -1,0 +1,16 @@
+# Stage 2 fine-tune on pilot_train (PROJECT_PLAN §10, P5-T1).
+seed: 0
+trainable: fusion_and_heads   # or lora
+lora_rank: 8
+replay_ratio: 1.0             # 1:1 with stage-1 data
+cv_folds: 5
+early_stopping: true
+optimizer:
+  name: adamw
+  lr: 1.0e-4
+loss_weights:
+  T: 1.0
+  R: 0.5
+  aux: 0.15                   # 0.1–0.2
+  KD: 0.0
+ranknet_pairs: within_annotator

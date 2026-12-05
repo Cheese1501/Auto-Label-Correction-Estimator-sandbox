@@ -1,0 +1,22 @@
+# Paths per environment. Pick with env var ALCE_ENV (default: local).
+# Relative paths resolve against ALCE_ROOT if set, otherwise the current working directory.
+local:
+  bdd_root: data/bdd100k            # images/100k/val, labels/...
+  outputs: outputs
+  cache: outputs/cache
+  mlruns: mlruns
+  weights: data/weights
+
+kaggle:
+  bdd_root: /kaggle/input/bdd100k   # ⚠ VERIFY dataset slug when uploaded
+  outputs: /kaggle/working/outputs
+  cache: /kaggle/working/cache
+  mlruns: /kaggle/working/mlruns
+  weights: /kaggle/input/alce-weights
+
+server:
+  bdd_root: /srv/alce/data/bdd100k
+  outputs: /srv/alce/outputs
+  cache: /srv/alce/cache
+  mlruns: /srv/alce/mlruns
+  weights: /srv/alce/weights
