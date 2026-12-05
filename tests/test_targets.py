@@ -6,40 +6,56 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
-from alce.data.bdd import BDDImage, GTBox
-from alce.data.matching import MatchParams
-from alce.data.schemas import TARGETS, validate
-from alce.data.targets import CostCoefs, build_targets, image_targets, q_proxy, t_proxy
+from alce.data.bdd_labels import BDDImage, GroundTruthBox
+from alce.data.matching import MatchingParameters
+from alce.data.schemas import TARGETS_SCHEMA, validate_table
+from alce.data.targets import (
+    TimeCostCoefficients,
+    build_targets_table,
+    compute_image_targets,
+    compute_q_proxy,
+    compute_t_proxy,
+)
 
-P = MatchParams(iou_match=0.5, iou_loc=0.75, min_side_px=10)
-C = CostCoefs(t0=10, a_fp=3, b_loc=6, c_cls=4, d_fn=25, e_tp=2, version="prior-v1")
-W, H = 1280, 720
+MATCHING_PARAMETERS = MatchingParameters(
+    iou_match_threshold=0.5, iou_localization_threshold=0.75, minimum_side_pixels=10
+)
+PRIOR_COEFFICIENTS = TimeCostCoefficients(
+    fixed_seconds=10,
+    seconds_per_false_positive=3,
+    seconds_per_localization_error=6,
+    seconds_per_class_error=4,
+    seconds_per_false_negative=25,
+    seconds_per_true_positive=2,
+    version="prior-v1",
+)
+IMAGE_WIDTH, IMAGE_HEIGHT = 1280, 720
 
 
 # --- Q_proxy -------------------------------------------------------------------------------------
 
 
-def test_q_empty_image_is_one():
-    assert q_proxy(tp=0, fp=0, fn=0, n_loc=0, n_cls=0) == 1.0
+def test_q_proxy_of_empty_image_is_one():
+    assert compute_q_proxy(tp=0, fp=0, fn=0, n_loc=0, n_cls=0) == 1.0
 
 
-def test_q_perfect():
-    assert q_proxy(tp=5, fp=0, fn=0, n_loc=0, n_cls=0) == 1.0
+def test_q_proxy_perfect():
+    assert compute_q_proxy(tp=5, fp=0, fn=0, n_loc=0, n_cls=0) == 1.0
 
 
-def test_q_only_errors_is_zero():
-    assert q_proxy(tp=0, fp=3, fn=0, n_loc=0, n_cls=0) == 0.0
-    assert q_proxy(tp=0, fp=0, fn=2, n_loc=0, n_cls=0) == 0.0
+def test_q_proxy_only_errors_is_zero():
+    assert compute_q_proxy(tp=0, fp=3, fn=0, n_loc=0, n_cls=0) == 0.0
+    assert compute_q_proxy(tp=0, fp=0, fn=2, n_loc=0, n_cls=0) == 0.0
 
 
-def test_q_loc_and_cls_are_half_penalties():
-    assert q_proxy(tp=1, fp=0, fn=0, n_loc=1, n_cls=0) == pytest.approx(2 / 2.5)
-    assert q_proxy(tp=1, fp=0, fn=0, n_loc=0, n_cls=1) == pytest.approx(2 / 2.5)
+def test_q_proxy_localization_and_class_errors_are_half_penalties():
+    assert compute_q_proxy(tp=1, fp=0, fn=0, n_loc=1, n_cls=0) == pytest.approx(2 / 2.5)
+    assert compute_q_proxy(tp=1, fp=0, fn=0, n_loc=0, n_cls=1) == pytest.approx(2 / 2.5)
 
 
-def test_q_mixed():
+def test_q_proxy_mixed():
     # 2*4 / (8 + 1 + 2 + 0.5 + 0.5)
-    assert q_proxy(tp=4, fp=1, fn=2, n_loc=1, n_cls=1) == pytest.approx(8 / 12)
+    assert compute_q_proxy(tp=4, fp=1, fn=2, n_loc=1, n_cls=1) == pytest.approx(8 / 12)
 
 
 # --- T_proxy -------------------------------------------------------------------------------------
@@ -47,64 +63,66 @@ def test_q_mixed():
 
 def test_t_proxy_known_coefficients():
     # 10 + 3*1 + 6*2 + 4*1 + 25*3 + 2*5
-    assert t_proxy(tp=5, fp=1, fn=3, n_loc=2, n_cls=1, coefs=C) == 10 + 3 + 12 + 4 + 75 + 10
+    t_proxy = compute_t_proxy(tp=5, fp=1, fn=3, n_loc=2, n_cls=1, coefficients=PRIOR_COEFFICIENTS)
+    assert t_proxy == 10 + 3 + 12 + 4 + 75 + 10
 
 
-def test_t_proxy_empty_image_is_t0():
-    assert t_proxy(tp=0, fp=0, fn=0, n_loc=0, n_cls=0, coefs=C) == 10
+def test_t_proxy_of_empty_image_is_fixed_seconds():
+    t_proxy = compute_t_proxy(tp=0, fp=0, fn=0, n_loc=0, n_cls=0, coefficients=PRIOR_COEFFICIENTS)
+    assert t_proxy == 10
 
 
-def test_coefs_from_config():
-    c = CostCoefs.from_config()
-    assert (c.t0, c.a_fp, c.b_loc, c.c_cls, c.d_fn, c.e_tp) == (10, 3, 6, 4, 25, 2)
-    assert c.version == "prior-v1"
+def test_coefficients_from_configuration():
+    assert TimeCostCoefficients.from_configuration() == PRIOR_COEFFICIENTS
 
 
 # --- one image -----------------------------------------------------------------------------------
 
 
-def gt(x1, y1, x2, y2, cat):
-    return GTBox(x1, y1, x2, y2, cat, occluded=False, truncated=False, label_id=0)
+def ground_truth(x1, y1, x2, y2, category):
+    return GroundTruthBox(x1, y1, x2, y2, category, occluded=False, truncated=False, label_id=0)
 
 
-def image(boxes):
-    return BDDImage("img", "img.jpg", "daytime", "clear", "city street", tuple(boxes))
+def make_image(boxes, image_id="image"):
+    return BDDImage(image_id, f"{image_id}.jpg", "daytime", "clear", "city street", tuple(boxes))
 
 
-def preds(rows):
-    """rows: (box_id, x1, y1, x2, y2, bdd_cls) in pixels -> normalised cx,cy,w,h arrays."""
-    ids = np.array([r[0] for r in rows], dtype=int)
-    xyxy = np.array([r[1:5] for r in rows], dtype=float).reshape(-1, 4)
-    cxcywh = np.stack(
+def make_prelabels(rows):
+    """rows: (box_id, x1, y1, x2, y2, bdd_cls) in pixels -> (ids, normalised cx,cy,w,h, classes)."""
+    box_ids = np.array([row[0] for row in rows], dtype=int)
+    corners = np.array([row[1:5] for row in rows], dtype=float).reshape(-1, 4)
+    normalized_center = np.stack(
         [
-            (xyxy[:, 0] + xyxy[:, 2]) / 2 / W,
-            (xyxy[:, 1] + xyxy[:, 3]) / 2 / H,
-            (xyxy[:, 2] - xyxy[:, 0]) / W,
-            (xyxy[:, 3] - xyxy[:, 1]) / H,
+            (corners[:, 0] + corners[:, 2]) / 2 / IMAGE_WIDTH,
+            (corners[:, 1] + corners[:, 3]) / 2 / IMAGE_HEIGHT,
+            (corners[:, 2] - corners[:, 0]) / IMAGE_WIDTH,
+            (corners[:, 3] - corners[:, 1]) / IMAGE_HEIGHT,
         ],
         axis=1,
     )
-    return ids, cxcywh, [r[5] for r in rows]
+    return box_ids, normalized_center, [row[5] for row in rows]
 
 
-def test_image_targets_counts_labels_and_fn_boxes():
-    img = image(
+def test_image_targets_counts_labels_and_false_negative_boxes():
+    image = make_image(
         [
-            gt(100, 100, 200, 200, "car"),  # matched exactly by box 7
-            gt(400, 100, 500, 300, "rider"),  # matched by a pedestrian box -> cls
-            gt(640, 360, 704, 432, "traffic sign"),  # missed -> FN
-            gt(900, 100, 905, 150, "traffic light"),  # 5 px wide -> ignore region
+            ground_truth(100, 100, 200, 200, "car"),  # matched exactly by box 7
+            ground_truth(400, 100, 500, 300, "rider"),  # matched by a pedestrian box -> cls
+            ground_truth(640, 360, 704, 432, "traffic sign"),  # missed -> FN
+            ground_truth(900, 100, 905, 150, "traffic light"),  # 5 px wide -> ignore region
         ]
     )
-    ids, boxes, cls = preds(
+    box_ids, boxes, box_classes = make_prelabels(
         [
             (7, 100, 100, 200, 200, "car"),
             (3, 400, 100, 500, 300, "pedestrian"),
-            (9, 102, 102, 198, 198, "car"),  # dup of box 7
-            (4, 1000, 600, 1100, 700, "truck"),  # fp
+            (9, 102, 102, 198, 198, "car"),  # duplicate of box 7
+            (4, 1000, 600, 1100, 700, "truck"),  # false positive
         ]
     )
-    row = image_targets(img, ids, boxes, cls, P, C)
+    row = compute_image_targets(
+        image, box_ids, boxes, box_classes, MATCHING_PARAMETERS, PRIOR_COEFFICIENTS
+    )
     assert (row["tp"], row["fp"], row["fn"]) == (2, 2, 1)
     assert (row["n_loc"], row["n_cls"], row["n_dup"]) == (0, 1, 1)
     assert (row["n_gt"], row["n_ignored"]) == (3, 0)
@@ -112,29 +130,35 @@ def test_image_targets_counts_labels_and_fn_boxes():
     assert row["t_proxy"] == 10 + 3 * 2 + 4 * 1 + 25 * 1 + 2 * 2
     assert row["t_proxy_version"] == "prior-v1"
 
-    [fn] = json.loads(row["fn_boxes"])
-    assert fn[4] == "traffic sign"
-    assert fn[:4] == pytest.approx([672 / W, 396 / H, 64 / W, 72 / H])
+    [false_negative] = json.loads(row["fn_boxes"])
+    assert false_negative[4] == "traffic sign"
+    assert false_negative[:4] == pytest.approx(
+        [672 / IMAGE_WIDTH, 396 / IMAGE_HEIGHT, 64 / IMAGE_WIDTH, 72 / IMAGE_HEIGHT]
+    )
 
-    labels = json.loads(row["box_labels"])
-    assert set(labels) == {"7", "3", "9", "4"}  # keyed by box_id, not position
-    assert labels["7"][0] == "tp" and labels["7"][1] == pytest.approx(1.0)
-    assert labels["3"][0] == "cls"
-    assert labels["9"][0] == "dup"
-    assert labels["4"] == ["fp", 0.0]
+    box_labels = json.loads(row["box_labels"])
+    assert set(box_labels) == {"7", "3", "9", "4"}  # keyed by box_id, not position
+    assert box_labels["7"][0] == "tp" and box_labels["7"][1] == pytest.approx(1.0)
+    assert box_labels["3"][0] == "cls"
+    assert box_labels["9"][0] == "dup"
+    assert box_labels["4"] == ["fp", 0.0]
 
 
-def test_image_without_prelabels_is_all_fn():
-    img = image([gt(100, 100, 200, 200, "car"), gt(300, 100, 400, 200, "bus")])
-    row = image_targets(img, *preds([]), P, C)
+def test_image_without_prelabels_is_all_false_negatives():
+    image = make_image(
+        [ground_truth(100, 100, 200, 200, "car"), ground_truth(300, 100, 400, 200, "bus")]
+    )
+    row = compute_image_targets(image, *make_prelabels([]), MATCHING_PARAMETERS, PRIOR_COEFFICIENTS)
     assert (row["tp"], row["fp"], row["fn"]) == (0, 0, 2)
     assert row["q_proxy"] == 0.0
     assert json.loads(row["box_labels"]) == {}
     assert len(json.loads(row["fn_boxes"])) == 2
 
 
-def test_empty_image_without_gt_or_boxes():
-    row = image_targets(image([]), *preds([]), P, C)
+def test_empty_image_without_ground_truth_or_boxes():
+    row = compute_image_targets(
+        make_image([]), *make_prelabels([]), MATCHING_PARAMETERS, PRIOR_COEFFICIENTS
+    )
     assert row["q_proxy"] == 1.0 and row["t_proxy"] == 10
     assert json.loads(row["fn_boxes"]) == []
 
@@ -142,45 +166,51 @@ def test_empty_image_without_gt_or_boxes():
 # --- table ---------------------------------------------------------------------------------------
 
 
-def yolo_table(image_id, rows, prelabel=True):
-    ids, boxes, cls = preds(rows)
-    n = len(ids)
+def make_yolo_predictions_table(image_id, rows, is_prelabel=True):
+    box_ids, boxes, box_classes = make_prelabels(rows)
+    box_count = len(box_ids)
     return pa.table(
         {
-            "image_id": [image_id] * n,
-            "box_id": ids.tolist(),
-            "head": ["o2o"] * n,
+            "image_id": [image_id] * box_count,
+            "box_id": box_ids.tolist(),
+            "head": ["o2o"] * box_count,
             "cx": boxes[:, 0].tolist(),
             "cy": boxes[:, 1].tolist(),
             "w": boxes[:, 2].tolist(),
             "h": boxes[:, 3].tolist(),
-            "conf": [0.9] * n,
-            "coco_cls": [2] * n,
-            "bdd_cls": cls,
-            "top2_margin": [0.5] * n,
-            "cls_entropy": [0.1] * n,
-            "is_prelabel": [prelabel] * n,
+            "conf": [0.9] * box_count,
+            "coco_cls": [2] * box_count,
+            "bdd_cls": box_classes,
+            "top2_margin": [0.5] * box_count,
+            "cls_entropy": [0.1] * box_count,
+            "is_prelabel": [is_prelabel] * box_count,
         }
     )
 
 
-def test_build_targets_uses_only_prelabel_rows_and_all_images():
-    img_a = BDDImage("a", "a.jpg", "day", "clear", "x", (gt(100, 100, 200, 200, "car"),))
-    img_b = BDDImage("b", "b.jpg", "day", "clear", "x", (gt(100, 100, 200, 200, "car"),))
-    yolo = pa.concat_tables(
+def test_targets_table_uses_only_prelabel_rows_and_all_images():
+    image_a = make_image([ground_truth(100, 100, 200, 200, "car")], image_id="a")
+    image_b = make_image([ground_truth(100, 100, 200, 200, "car")], image_id="b")
+    yolo_predictions = pa.concat_tables(
         [
-            yolo_table("a", [(0, 100, 100, 200, 200, "car")]),
-            yolo_table("a", [(1, 500, 500, 600, 600, "car")], prelabel=False),  # ignored
+            make_yolo_predictions_table("a", [(0, 100, 100, 200, 200, "car")]),
+            make_yolo_predictions_table(
+                "a", [(1, 500, 500, 600, 600, "car")], is_prelabel=False
+            ),  # not a pre-label -> not matched
         ]
     )
-    table = build_targets([img_a, img_b], yolo, P, C)
-    validate(table, TARGETS)
-    rows = {r["image_id"]: r for r in table.to_pylist()}
+    table = build_targets_table(
+        [image_a, image_b], yolo_predictions, MATCHING_PARAMETERS, PRIOR_COEFFICIENTS
+    )
+    validate_table(table, TARGETS_SCHEMA)
+    rows = {row["image_id"]: row for row in table.to_pylist()}
     assert rows["a"]["tp"] == 1 and rows["a"]["fp"] == 0
     assert rows["b"]["fn"] == 1  # image b has no YOLO rows at all
 
 
-def test_build_targets_rejects_unknown_image():
-    yolo = yolo_table("zzz", [(0, 1, 1, 50, 50, "car")])
+def test_targets_table_rejects_unknown_image():
+    yolo_predictions = make_yolo_predictions_table("zzz", [(0, 1, 1, 50, 50, "car")])
     with pytest.raises(ValueError, match="zzz"):
-        build_targets([image([])], yolo, P, C)
+        build_targets_table(
+            [make_image([])], yolo_predictions, MATCHING_PARAMETERS, PRIOR_COEFFICIENTS
+        )

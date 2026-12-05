@@ -1,4 +1,4 @@
-from alce.data.classmap import BDD_CLASSES, COCO_TO_BDD, coco_to_bdd
+from alce.data.class_mapping import BDD_CLASSES, COCO_TO_BDD, map_coco_class_to_bdd
 
 
 def test_mapping_targets_are_bdd_classes():
@@ -19,9 +19,9 @@ def test_mapping_matches_plan_section_8():
     }
 
 
-def test_unmappable_is_none():
-    assert coco_to_bdd("dog") is None
-    assert coco_to_bdd("person") == "pedestrian"
+def test_unmappable_class_is_none():
+    assert map_coco_class_to_bdd("dog") is None
+    assert map_coco_class_to_bdd("person") == "pedestrian"
 
 
 def test_rider_has_no_coco_source():

@@ -1,19 +1,19 @@
 # Student architecture (PROJECT_PLAN §10). Free to change (§12).
-d_model: 256
-n_heads: 8
+model_dimension: 256
+attention_heads: 8
 layers_per_block: 2
-max_boxes: 100
-n_fn_queries: 24
-n_classes: 11              # 10 BDD classes + no-object
-box_region_expand: 1.5     # M_k mask for block 1
+maximum_boxes: 100
+false_negative_queries: 24
+number_of_classes: 11            # 10 BDD classes + no-object
+box_region_expansion: 1.5        # M_k mask for block 1
 heatmap:
   channels: 12
   size: [48, 80]
-n_stats: 64
+image_statistics: 64
 dino:
-  dim: 384
-  n_patches: 880           # 640x352 / 16
+  dimension: 384
+  patches: 880                   # 640x352 / 16
 yolo:
-  p45_tokens: 1200         # P4 40x24 + P5 20x12 at 640x384
-  channels: {p3: 128, p4: 256, p5: 512}      # S1, docs/spikes/yolo_hooks.md
-target_params_m: [3, 5]    # parameter budget, millions
+  p4_p5_tokens: 1200             # P4 40x24 + P5 20x12 at 640x384
+  channels: {p3: 128, p4: 256, p5: 512}   # spike S1, docs/spikes/yolo_neck_and_head_hooks.md
+parameter_budget_millions: [3, 5]

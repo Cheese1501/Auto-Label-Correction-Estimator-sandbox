@@ -1,6 +1,6 @@
 """Class definitions shared by GT matching, CVAT guideline and evaluation (I6).
 
-Copied verbatim from PROJECT_PLAN §8. MIN_SIDE_PX lives in configs/data.yaml.
+Copied verbatim from PROJECT_PLAN §8. The minimum GT size lives in configs/data.yaml.
 """
 
 from __future__ import annotations
@@ -32,5 +32,5 @@ COCO_TO_BDD = {
 }
 
 
-def coco_to_bdd(coco_name: str) -> str | None:
-    return COCO_TO_BDD.get(coco_name)
+def map_coco_class_to_bdd(coco_class_name: str) -> str | None:
+    return COCO_TO_BDD.get(coco_class_name)

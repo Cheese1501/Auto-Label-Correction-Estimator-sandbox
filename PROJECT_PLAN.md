@@ -75,7 +75,7 @@ Mỗi spike ra một ghi chú ngắn trong `docs/spikes/<tên>.md` (đã thử g
 
 | ID | Câu hỏi | Kết quả cần có |
 |---|---|---|
-| S1 ⚠ | YOLO26-s: index các layer neck xuất P3/P4/P5? Số kênh C3/C4/C5 thật? Lấy được đầu ra **cả hai head** (one-to-one và one-to-many) bằng API nào? | Script `spikes/yolo_hooks.py` in shape thật trên 5 ảnh; cách lấy 2 head |
+| S1 ⚠ | YOLO26-s: index các layer neck xuất P3/P4/P5? Số kênh C3/C4/C5 thật? Lấy được đầu ra **cả hai head** (one-to-one và one-to-many) bằng API nào? | Script `spikes/yolo_neck_and_head_hooks.py` in shape thật trên 5 ảnh; cách lấy 2 head |
 | S2 ⚠ | DINOv3 ViT-S/16: tên model trên Hugging Face, quy trình chấp nhận license, cách lấy patch token (bỏ CLS + register) | Shape `(1, 880, 384)` cho ảnh 640×352 |
 | S3 ⚠ | Qwen3-VL-8B 4-bit trên Kaggle T4: giây/ảnh (2 ảnh/prompt), % JSON hợp lệ trên 20 ảnh, VRAM | Bảng số đo; chọn vLLM hay transformers |
 | S4 ⚠ | Bản CVAT nhóm cài: log sự kiện có timestamp theo job không? Xuất bằng API nào? `segment_size=1` + gán assignee bằng `cvat-sdk` chạy được không? | 1 task 10 ảnh tạo bằng script, log thời gian xuất ra CSV |
@@ -110,9 +110,9 @@ alce/
 │   └── routing.yaml               # α, π_max, κ, lưới τ
 ├── src/alce/
 │   ├── data/
-│   │   ├── bdd.py                 # đọc nhãn BDD, thuộc tính
-│   │   ├── classmap.py            # COCO→BDD (I6)
-│   │   ├── yolo_infer.py          # chạy YOLO26, 2 head, hooks
+│   │   ├── bdd_labels.py          # đọc nhãn BDD, thuộc tính
+│   │   ├── class_mapping.py       # COCO→BDD (I6)
+│   │   ├── yolo_inference.py      # chạy YOLO26, 2 head, hooks
 │   │   ├── matching.py            # Hungarian + phân loại lỗi
 │   │   ├── targets.py             # Q_proxy, T_proxy, fn_boxes
 │   │   ├── splits.py              # tạo splits + assert_no_leak (I1–I3)
@@ -122,7 +122,7 @@ alce/
 │   │   ├── cache_dino.py
 │   │   ├── box_tokens.py          # F_box, RoIAlign
 │   │   ├── heatmap.py             # 12 kênh
-│   │   └── stats.py               # 64 thống kê
+│   │   └── image_statistics.py    # 64 thống kê
 │   ├── vlm/
 │   │   ├── render_som.py          # Set-of-Mark
 │   │   ├── prompt.py              # prompt + JSON schema
@@ -146,21 +146,21 @@ alce/
 │   │   ├── dataset.py             # đọc cache + augment nhãn
 │   │   ├── stage1.py
 │   │   └── stage2.py
-│   ├── calib/
+│   ├── calibration/
 │   │   ├── isotonic.py
 │   │   ├── cqr.py
 │   │   └── crc.py
 │   ├── routing/
 │   │   ├── policy.py
 │   │   └── optimize.py            # chọn τ_manual
-│   ├── eval/
+│   ├── evaluation/
 │   │   ├── metrics.py
 │   │   ├── bootstrap.py
 │   │   └── simulate_routing.py
 │   ├── export/
 │   │   ├── to_onnx.py
 │   │   └── build_trt.py
-│   └── cli.py                     # `alce <lệnh>`
+│   └── command_line.py            # `alce <lệnh>`
 ├── service/                       # production (Phase 7)
 │   ├── api/  worker/  routing/  web/
 │   └── docker-compose.yml
@@ -269,8 +269,8 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 ### Phase 0 — Khởi động & spikes (Tuần 1) · Mốc M0
 
 - [x] **P0-T1** (TV4) Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test. **Xong khi:** `pytest` chạy xanh với test rỗng; `alce --help` chạy.
-- [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
-- [x] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_hooks.md` có shape thật + cách lấy 2 head.
+- [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
+- [x] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
 - [ ] **P0-T4** (TV3) Spike S2, S3.
 - [ ] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
 - [ ] **P0-T6** (TV5) Spike S5.
@@ -278,11 +278,11 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
 
-- [x] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
+- [x] **P1-T1** (TV1) `class_mapping.py`, `yolo_inference.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
 - [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
 - [x] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
 - [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
-- [ ] **P1-T5** (TV1) `features/stats.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
+- [ ] **P1-T5** (TV1) `features/image_statistics.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
 
 ### Phase 2 — Cache đặc trưng & VLM teacher (Tuần 2–5) · Mốc M2
 
@@ -310,7 +310,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 ### Phase 5 — Giai đoạn 2, calibration, định tuyến (Tuần 8–9) · Mốc M4
 
 - [ ] **P5-T1** (TV4) `stage2.py`: chỉ mở fusion + heads (hoặc LoRA r=8), replay 1:1, 5-fold CV trong pilot_train, cặp RankNet trong cùng annotator.
-- [ ] **P5-T2** (TV5) `calib/isotonic.py`, `cqr.py`, `crc.py` (test: R̂(τ) không tăng theo τ).
+- [ ] **P5-T2** (TV5) `calibration/isotonic.py`, `cqr.py`, `crc.py` (test: R̂(τ) không tăng theo τ).
 - [ ] **P5-T3** (TV5) `routing/optimize.py`: τ_accept từ CRC, quét τ_manual 0.6→1.6 bước 0.05 trên dữ liệu calib. Lưu bộ ngưỡng gắn với model_version.
 
 ### Phase 6 — Đánh giá & ablation (Tuần 10–11) · Mốc M5
@@ -372,6 +372,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
   - `main`: chỉ nhận `dev` qua PR khi đạt mốc (M0…M6), CI xanh; luôn chạy được, dùng cho demo/nộp.
   - Task chạm bất biến (P1-T4 splits, schema mục 7, class map, guideline CVAT): báo cả nhóm và nhờ 1 người đọc commit trước khi dùng kết quả.
 - Commit message: `P1-T2: Hungarian matching + tests`.
+- Đặt tên: tên file, hàm, biến, lệnh CLI và khóa config viết **đầy đủ, nói rõ làm gì** (`load_bdd_labels`, `compute_q_proxy`, `ground_truth_boxes`), không viết tắt (`cfg`, `gt`, `img`, `cls`, `infer`, `stats`…). Được giữ: thuật ngữ chuẩn (TP/FP/FN, IoU, BDD, YOLO, VLM, NMS, COCO, JSON, CVAT, ONNX, CRC, CQR, o2o/o2m), tên cột schema mục 7 (`tp`, `n_loc`, `bdd_cls`, `cx`, `conf`…) và ký hiệu trong plan (`tau_pre`, `q_proxy`, `t_proxy`).
 - Mọi thí nghiệm log MLflow: config, git commit, version dataset/cache, seed, metric.
 - Kaggle Dataset tên `alce-<loại>-v<số>`; mỗi tài khoản dùng cho việc của chính người đó.
 - Notebook Kaggle chỉ: cài repo theo commit cố định → gọi `alce <lệnh>` → lưu output.
@@ -400,17 +401,18 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T2 | Box lớp unmappable **loại khỏi pre-label** (không CVAT, không matching; vẫn lưu ở yolo_preds) | Người sửa không thấy thì không tốn thời gian | Trưởng nhóm |
 | 2026-12-06 | P1-T2 | Hungarian dùng cost cấm cho cặp IoU < 0.5 (thay vì hủy sau) | 1−IoU thuần có thể đổi 1 cặp hợp lệ lấy 1 cặp bị hủy (vd P₁ 0.99/0.50, P₂ 0.50/0.40 → 1 TP thay vì 2) | Claude Code (P1-T2) |
 | 2026-12-06 | P1-T2 | `tp` gồm cả `loc` và `cls`; `fp` gồm cả `dup` | Mục 8 không nói rõ; nếu `cls` không phải TP thì 1 box sai lớp cho Q_proxy = 0, nặng như bỏ sót hoàn toàn, trái với trọng số 0.5 | Claude Code (P1-T2) — **cần nhóm xác nhận** |
-| 2026-12-06 | P0-T2 | Dùng **nhãn BDD100K 2018** (`bdd100k_labels_images_val.json`, từ Kaggle `solesensei/solesensei_bdd100k`) thay cho Detection 2020; `bdd.py` đổi tên `person→pedestrian`, `bike→bicycle`, `motor→motorcycle` lúc đọc. Val: 10.000 ảnh, 185.526 box. | Máy chủ chính thức (dl.cv.ethz.ch) không truy cập được; nhóm chỉ cần dùng nhất quán một bản nhãn | Trưởng nhóm |
+| 2026-12-06 | P0-T2 | Dùng **nhãn BDD100K 2018** (`bdd100k_labels_images_val.json`, từ Kaggle `solesensei/solesensei_bdd100k`) thay cho Detection 2020; `bdd_labels.py` đổi tên `person→pedestrian`, `bike→bicycle`, `motor→motorcycle` lúc đọc. Val: 10.000 ảnh, 185.526 box. | Máy chủ chính thức (dl.cv.ethz.ch) không truy cập được; nhóm chỉ cần dùng nhất quán một bản nhãn | Trưởng nhóm |
 | 2026-12-06 | P0-T2 | `paths.yaml`: thay `bdd_root` bằng `bdd_images` + `bdd_labels` (layout local và Kaggle khác nhau) | Kaggle mount dataset theo cấu trúc riêng | Claude Code (P0-T2) |
 | 2026-12-06 | P0-T3 | Pre-label = head **o2o** (top-k, không NMS); mục 8 sửa "head o2m" → "head o2o"; o2m chỉ lưu làm đặc trưng | Đúng thiết kế end-to-end của YOLO26, TensorRT đơn giản; S1 cho thấy `predict()` mặc định là o2m+NMS nên phải chọn rõ | Trưởng nhóm |
 | 2026-12-06 | P1-T1 | `yolo_preds.parquet`: định nghĩa `is_prelabel`, `box_id`, `top2_margin`, `cls_entropy` và metadata như mục 7; o2m NMS IoU 0.7; `ultralytics==8.4.227` pin. Kết quả 10.000 ảnh: 73.900 box pre-label (TB 7,39/ảnh, 349 ảnh không có box nào), 2 lần chạy giống hệt | Mục 7 chưa định nghĩa đủ các trường | Claude Code (P1-T1) |
 | 2026-12-06 | P1-T3 | `targets.parquet` thêm `n_ignored`, `n_gt` (schema v1 lần đầu ghi). Kết quả: q_proxy TB 0,446 (trung vị 0,465); FN rate traffic sign 98,7%, car 54% — FN chủ yếu ở vật nhỏ (car 10–20 px sót 92%, ≥ 80 px sót 8%) vì ảnh vào YOLO giảm 1/2; IoU khớp trung vị 0,846. t_proxy prior: trung vị 279 s | ℓ_i cần n_GT sau khi bỏ vùng ignore | Claude Code (P1-T3) |
 | 2026-12-06 | — | Pilot: lấy mẫu 1000 ảnh, đo một đợt (tối thiểu 600) thay cho 600 ảnh/2 đợt | Nhóm muốn gán một lần; thứ tự ngẫu nhiên nên dừng sớm vẫn là mẫu đại diện | Trưởng nhóm |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
+| 2026-12-06 | — | Quy tắc đặt tên không viết tắt (mục 12); đổi tên toàn bộ code đã có: `cli.py→command_line.py`, `config.py→configuration.py`, `bdd.py→bdd_labels.py`, `classmap.py→class_mapping.py`, `yolo_infer.py→yolo_inference.py`, `spikes/yolo_hooks.py→yolo_neck_and_head_hooks.py`; khóa config viết đầy đủ; lệnh CLI `alce bdd statistics`, `alce yolo inference`, `alce yolo statistics`. Tên cột schema mục 7 giữ nguyên (không đổi `SCHEMA_VERSION`) | Code dễ đọc cho cả nhóm | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
-- [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_hooks.md`
+- [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_neck_and_head_hooks.md`
 - [ ] CVAT bản nào, log thời gian theo job lấy thế nào (S4)
 - [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
 - [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)

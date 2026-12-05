@@ -32,7 +32,7 @@ service = ["fastapi", "uvicorn", "redis", "rq", "psycopg", "prometheus-client"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-alce = "alce.cli:app"
+alce = "alce.command_line:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/alce"]

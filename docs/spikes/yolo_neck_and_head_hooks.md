@@ -1,6 +1,6 @@
 # Spike S1 — YOLO26-s: P3/P4/P5 + hai head
 
-Ngày: 2026-12-06 · Script: [`spikes/yolo_hooks.py`](../../spikes/yolo_hooks.py) · Máy: RTX 4050 Laptop 6 GB
+Ngày: 2026-12-06 · Script: [`spikes/yolo_neck_and_head_hooks.py`](../../spikes/yolo_neck_and_head_hooks.py) · Máy: RTX 4050 Laptop 6 GB
 
 ## Môi trường đo
 
@@ -60,7 +60,7 @@ Ngày: 2026-12-06 · Script: [`spikes/yolo_hooks.py`](../../spikes/yolo_hooks.py
 - Ở ultralytics 8.4.227, **`predict()` mặc định (`nms=None`) dùng head o2m + NMS**, phải truyền `nms=False` mới dùng head o2o NMS-free. Head o2m + NMS cho nhiều box hơn một chút (vd 10 vs 8, 22 vs 19 ở conf 0,25).
 - `YOLO.predict()` **giữ predictor** giữa các lần gọi: đổi `nms` trên cùng một object không đổi head. Trong code phải tự forward (như spike), không dựa vào `predict()`.
 - **Đề xuất:** pre-label (cái người sửa thấy, I5) = **o2o, top-k, không NMS**: đúng thiết kế end-to-end của YOLO26 và đường TensorRT đơn giản nhất; o2m chỉ lưu làm đặc trưng. Matching mục 8 hiện ghi "head o2m" → cần sửa nếu nhóm đồng ý.
-- Để kết quả chạy lại giống hệt (P1-T1), `yolo_infer.py` dùng **một đường duy nhất**: model không fuse + giải mã như spike, không trộn với `predict()`.
+- Để kết quả chạy lại giống hệt (P1-T1), `yolo_inference.py` dùng **một đường duy nhất**: model không fuse + giải mã như spike, không trộn với `predict()`.
 
 ## Quyết định / việc kéo theo
 

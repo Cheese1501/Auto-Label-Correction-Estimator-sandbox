@@ -1,6 +1,7 @@
 """Data contracts (PROJECT_PLAN §7). Change only via reviewed commit + SCHEMA_VERSION bump (I8).
 
-Tables are added here by the task that first writes them.
+Column names are the frozen §7 names (tp, fp, bdd_cls, ...). Tables are added here by the
+task that first writes them.
 """
 
 from __future__ import annotations
@@ -9,12 +10,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pyarrow as pa
-import pyarrow.compute as pc
-import pyarrow.parquet as pq
+import pyarrow.compute as compute
+import pyarrow.parquet as parquet
 
 SCHEMA_VERSION = "1"
 
-YOLO_PREDS = pa.schema(
+YOLO_PREDICTIONS_SCHEMA = pa.schema(
     [
         pa.field("image_id", pa.string(), nullable=False),
         pa.field("box_id", pa.int32(), nullable=False),
@@ -33,7 +34,7 @@ YOLO_PREDS = pa.schema(
     metadata={"table": "yolo_preds"},
 )
 
-TARGETS = pa.schema(
+TARGETS_SCHEMA = pa.schema(
     [
         pa.field("image_id", pa.string(), nullable=False),
         pa.field("tp", pa.int32(), nullable=False),  # matched pairs incl. loc + cls
@@ -53,68 +54,76 @@ TARGETS = pa.schema(
     metadata={"table": "targets"},
 )
 
-_KEYS = {"yolo_preds": ("image_id", "box_id"), "targets": ("image_id",)}
-_ALLOWED = {"yolo_preds": {"head": {"o2o", "o2m"}}}
-_UNIT_RANGE = {"yolo_preds": ("cx", "cy", "w", "h", "conf"), "targets": ("q_proxy",)}
+_PRIMARY_KEYS = {"yolo_preds": ("image_id", "box_id"), "targets": ("image_id",)}
+_ALLOWED_VALUES = {"yolo_preds": {"head": {"o2o", "o2m"}}}
+_UNIT_INTERVAL_COLUMNS = {
+    "yolo_preds": ("cx", "cy", "w", "h", "conf"),
+    "targets": ("q_proxy",),
+}
 
 
-def _name(schema: pa.Schema) -> str:
+def _table_name(schema: pa.Schema) -> str:
     return (schema.metadata or {}).get(b"table", b"").decode()
 
 
-def validate(table: pa.Table, schema: pa.Schema) -> None:
+def validate_table(table: pa.Table, schema: pa.Schema) -> None:
     """Raise ValueError unless `table` matches `schema` and its value rules."""
     if table.schema.names != schema.names:
         raise ValueError(f"columns {table.schema.names} != expected {schema.names}")
     for field in schema:
-        col = table.column(field.name)
-        if col.type != field.type:
-            raise ValueError(f"column '{field.name}' has type {col.type}, expected {field.type}")
-        if not field.nullable and col.null_count:
-            raise ValueError(f"column '{field.name}' has {col.null_count} nulls")
+        column = table.column(field.name)
+        if column.type != field.type:
+            raise ValueError(f"column '{field.name}' has type {column.type}, expected {field.type}")
+        if not field.nullable and column.null_count:
+            raise ValueError(f"column '{field.name}' has {column.null_count} nulls")
 
-    name = _name(schema)
-    for col, allowed in _ALLOWED.get(name, {}).items():
-        bad = set(table.column(col).to_pylist()) - allowed
-        if bad:
-            raise ValueError(f"column '{col}' has values {sorted(bad)} outside {sorted(allowed)}")
-    for col in _UNIT_RANGE.get(name, ()):
-        if (
-            table.num_rows
-            and not pc.all(
-                pc.and_(pc.greater_equal(table[col], 0), pc.less_equal(table[col], 1))
-            ).as_py()
-        ):
-            raise ValueError(f"column '{col}' has values outside [0, 1]")
-    keys = _KEYS.get(name)
-    if keys and table.num_rows:
-        n_unique = table.group_by(list(keys)).aggregate([]).num_rows
-        if n_unique != table.num_rows:
-            raise ValueError(f"duplicate keys {keys}")
-    if name == "yolo_preds" and table.num_rows:
-        bad = pc.and_(table["is_prelabel"], pc.is_null(table["bdd_cls"]))
-        bad = pc.or_(bad, pc.and_(table["is_prelabel"], pc.not_equal(table["head"], "o2o")))
-        if pc.any(bad).as_py():
+    table_name = _table_name(schema)
+    for column_name, allowed in _ALLOWED_VALUES.get(table_name, {}).items():
+        unexpected = set(table.column(column_name).to_pylist()) - allowed
+        if unexpected:
+            raise ValueError(
+                f"column '{column_name}' has values {sorted(unexpected)} outside {sorted(allowed)}"
+            )
+    for column_name in _UNIT_INTERVAL_COLUMNS.get(table_name, ()):
+        inside = compute.and_(
+            compute.greater_equal(table[column_name], 0), compute.less_equal(table[column_name], 1)
+        )
+        if table.num_rows and not compute.all(inside).as_py():
+            raise ValueError(f"column '{column_name}' has values outside [0, 1]")
+    primary_key = _PRIMARY_KEYS.get(table_name)
+    if primary_key and table.num_rows:
+        unique_count = table.group_by(list(primary_key)).aggregate([]).num_rows
+        if unique_count != table.num_rows:
+            raise ValueError(f"duplicate keys {primary_key}")
+    if table_name == "yolo_preds" and table.num_rows:
+        unmappable_prelabel = compute.and_(table["is_prelabel"], compute.is_null(table["bdd_cls"]))
+        wrong_head_prelabel = compute.and_(
+            table["is_prelabel"], compute.not_equal(table["head"], "o2o")
+        )
+        if compute.any(compute.or_(unmappable_prelabel, wrong_head_prelabel)).as_py():
             raise ValueError("is_prelabel rows must be o2o and mappable (bdd_cls not null)")
 
 
 def write_parquet(
-    table: pa.Table, path: Path, schema: pa.Schema, extra_metadata: Mapping[str, str] | None = None
+    table: pa.Table,
+    path: Path,
+    schema: pa.Schema,
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> None:
     table = table.cast(schema)
-    validate(table, schema)
-    meta = dict(schema.metadata or {})
-    meta[b"schema_version"] = SCHEMA_VERSION.encode()
-    for k, v in (extra_metadata or {}).items():
-        meta[k.encode()] = str(v).encode()
+    validate_table(table, schema)
+    metadata = dict(schema.metadata or {})
+    metadata[b"schema_version"] = SCHEMA_VERSION.encode()
+    for key, value in (extra_metadata or {}).items():
+        metadata[key.encode()] = str(value).encode()
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(table.replace_schema_metadata(meta), path)
+    parquet.write_table(table.replace_schema_metadata(metadata), path)
 
 
 def read_parquet(path: Path, schema: pa.Schema) -> pa.Table:
-    table = pq.read_table(path)
+    table = parquet.read_table(path)
     version = (table.schema.metadata or {}).get(b"schema_version", b"?").decode()
     if version != SCHEMA_VERSION:
         raise ValueError(f"{path}: schema_version {version} != {SCHEMA_VERSION}")
-    validate(table, schema)
+    validate_table(table, schema)
     return table

@@ -183,8 +183,8 @@ Mỗi phiên một task (quy tắc mục 0 của PROJECT_PLAN.md):
 
 1. **P0-T1** — `git init`, cấu trúc repo mục 6, `pyproject.toml`, `ruff`, `pytest`, CI, `alce --help`.
 2. **P1-T2** — `matching.py` test trước (sau khi nhóm quyết điểm 3, 4 ở §7; nếu chưa, viết test cho bản hiện hành và đánh dấu).
-3. **P0-T2** — `bdd.py` + `tests/fixtures/` 20 ảnh.
-4. **P0-T3 / S1** — `spikes/yolo_hooks.py` + `docs/spikes/yolo_hooks.md`.
+3. **P0-T2** — `bdd_labels.py` + `tests/fixtures/` 20 ảnh.
+4. **P0-T3 / S1** — `spikes/yolo_neck_and_head_hooks.py` + `docs/spikes/yolo_neck_and_head_hooks.md`.
 5. **S2, S5** — chạy trên RTX 4050. S3 (Kaggle) và S4 (CVAT) cần người thao tác, Claude Code viết script hỗ trợ.
 
 ---

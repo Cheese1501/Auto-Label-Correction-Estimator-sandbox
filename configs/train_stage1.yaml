@@ -1,21 +1,21 @@
-# Stage 1 training (PROJECT_PLAN §10).
+# Stage 1 training (PROJECT_PLAN §10). Loss weight keys are the λ names of §10.
 seed: 0
-epochs: 40                 # 30–50
+epochs: 40                       # 30–50
 batch_size: 64
 optimizer:
   name: adamw
-  lr: 3.0e-4
+  learning_rate: 3.0e-4
   schedule: cosine
 loss_weights:
-  T: 1.0
-  R: 0.5
-  Q: 0.5
-  C: 0.5
-  B: 0.5
-  F: 1.0
-  A: 0.2
-  KD: 0.2                  # 0.1–0.3
+  time: 1.0                      # λ_T
+  ranking: 0.5                   # λ_R
+  quality: 0.5                   # λ_Q
+  error_counts: 0.5              # λ_C
+  per_box: 0.5                   # λ_B
+  false_negative_queries: 1.0    # λ_F
+  attributes: 0.2                # λ_A
+  distillation: 0.2              # λ_KD, 0.1–0.3
 loss:
   huber_delta: 0.3
-  pinball_q: 0.9
+  pinball_quantile: 0.9
   ranknet_margin: 0.05

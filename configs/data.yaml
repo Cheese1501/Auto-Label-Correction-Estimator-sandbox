@@ -1,29 +1,29 @@
 # Data / target parameters (PROJECT_PLAN §3, §8).
-# Class map COCO→BDD lives in src/alce/data/classmap.py (I6: one source of truth).
+# Class map COCO→BDD lives in src/alce/data/class_mapping.py (I6: one source of truth).
 detector:
-  model: yolo26s.pt       # ultralytics assets v8.4.0 (I4)
+  model_file: yolo26s.pt          # ultralytics assets v8.4.0 (I4)
   sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
-  neck_layers: [16, 19, 22]   # P3/P4/P5, S1
-  prelabel_head: o2o          # decision 2026-12-06: top-k, no NMS
-  max_det: 300
-  o2m_nms_iou: 0.7            # o2m head is stored as features only
-  imgsz: 640
-  rect: true
+  neck_layers: [16, 19, 22]       # P3/P4/P5, spike S1
+  prelabel_head: o2o              # decision 2026-12-06: top-k, no NMS
+  maximum_detections: 300
+  o2m_nms_iou_threshold: 0.7      # o2m head is stored as features only
+  image_size: 640
+  rectangular_letterbox: true
 
-conf_store: 0.05          # boxes kept as features
-tau_pre: 0.25             # I5: pre-label threshold; changing it = recompute all targets
+store_confidence_threshold: 0.05  # boxes kept as features
+tau_pre: 0.25                     # I5: pre-label threshold; changing it = recompute all targets
 
 matching:
-  iou_match: 0.5          # pair accepted
-  iou_loc: 0.75           # 0.5 <= IoU < 0.75 -> loc error
+  iou_match_threshold: 0.5        # pair accepted
+  iou_localization_threshold: 0.75  # 0.5 <= IoU < 0.75 -> loc error
 
-min_side_px: 10           # I6: short side on original 1280x720 image
+minimum_side_pixels: 10           # I6: short side on original 1280x720 image
 
-t_proxy_version: prior-v1 # bump when P3-T6 fits new coefficients
-t_proxy_prior:            # seconds; replaced by fit in P3-T6
-  t0: 10
-  a_fp: 3
-  b_loc: 6
-  c_cls: 4
-  d_fn: 25
-  e_tp: 2
+t_proxy_version: prior-v1         # bump when P3-T6 fits new coefficients
+t_proxy_prior:                    # seconds; replaced by fit in P3-T6
+  fixed_seconds: 10               # t0
+  seconds_per_false_positive: 3   # a
+  seconds_per_localization_error: 6   # b
+  seconds_per_class_error: 4      # c
+  seconds_per_false_negative: 25  # d
+  seconds_per_true_positive: 2    # e
