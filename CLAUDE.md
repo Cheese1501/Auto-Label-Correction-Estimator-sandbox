@@ -4,8 +4,8 @@ Nguyên tắc cố định cho mọi phiên Claude Code của nhóm. Chi tiết 
 
 ## Bắt đầu phiên
 - Đọc `PROJECT_PLAN.md`: mục 2 (bất biến), 7 (schema), 8 (matching/target), 12 (quy ước), 13–14 (quyết định, câu hỏi mở). Lịch và phụ thuộc: `docs/ROADMAP.md`.
-- **Mỗi phiên một task** (vd "làm P1-T4"). Xong task: commit, rồi mở phiên mới.
-- Trạng thái nằm trong repo, không nằm trong hội thoại: task xong đánh `[x]`, quyết định mới ghi mục 13, điều chưa chốt ghi mục 14.
+- Mục 9 chia thành **việc lớn** (`P1-V2`, để lập kế hoạch/báo cáo), mỗi việc gồm các **bước** (`P1-T4`). **Mỗi phiên một bước** (vd "làm P1-T4"). Xong bước: commit, rồi mở phiên mới.
+- Trạng thái nằm trong repo, không nằm trong hội thoại: bước xong đánh `[x]` và cập nhật bảng "Đang ở đâu" ở đầu `PROJECT_PLAN.md` (viết bằng lời thường, không mã); việc lớn đánh `[x]` khi mọi bước xong và đạt "Xong khi"; quyết định mới ghi mục 13, điều chưa chốt ghi mục 14.
 
 ## Môi trường
 - Dùng Python có sẵn + `venv`/`pip` (không bắt buộc uv/conda). Code giữ tương thích **Python 3.11** (Kaggle); CI chạy 3.11 và 3.13.
@@ -25,7 +25,7 @@ Nguyên tắc cố định cho mọi phiên Claude Code của nhóm. Chi tiết 
 - Trước mỗi commit: `ruff format .`, `ruff check .`, `pytest -m "not slow"` — **chỉ commit khi tất cả qua**. Có dữ liệu/trọng số thì chạy thêm `pytest -m slow`.
 - Test viết cùng code; test chạm dữ liệu thật hoặc model đánh dấu `@pytest.mark.slow` và tự `skip` khi thiếu file.
 - Chỉ hai nhánh: commit thẳng vào `dev` (`git pull --rebase` trước khi push). `main` chỉ nhận `dev` qua PR ở mốc M0…M6.
-- Commit message: `P1-T4: <mô tả>`.
+- Commit message: `P1-T4: <mô tả>` (mã bước, không dùng mã việc lớn).
 - Không commit dữ liệu BDD, trọng số, cache, `outputs/`, `.claude/`. Ngoại lệ duy nhất: `tests/fixtures/bdd/` (20 ảnh).
 
 ## Làm việc với người dùng

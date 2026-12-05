@@ -27,53 +27,30 @@
 
 ---
 
-## 2. Gantt theo task
+## 2. Gantt theo việc lớn
 
-`■` = làm chính · `□` = chạy nền / hoàn thiện · cột = tuần.
+`■` = làm chính · `□` = chạy nền / hoàn thiện · cột = tuần. Bước con của mỗi việc lớn: `PROJECT_PLAN.md` mục 9.
 
-| Task | Owner | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| P0-T1 repo, CI | Trưởng nhóm | ■ | | | | | | | | | | | |
-| P0-T2 BDD + fixtures | TV1 | ■ | | | | | | | | | | | |
-| P0-T3 S1 yolo hooks | TV1 | ■ | | | | | | | | | | | |
-| P0-T4 S2, S3 | TV3 | ■ | | | | | | | | | | | |
-| P0-T5 CVAT + S4 | TV2 | ■ | | | | | | | | | | | |
-| P0-T6 S5 latency | TV5 | ■ | | | | | | | | | | | |
-| P0-T7 họp chốt | Cả nhóm | ■ | | | | | | | | | | | |
-| P1-T1 yolo_preds | TV1 | □ | ■ | | | | | | | | | | |
-| P1-T2 matching (test trước) | Trưởng nhóm | ■ | | | | | | | | | | | |
-| P1-T3 targets | TV1 | | ■ | | | | | | | | | | |
-| P1-T4 sample + **splits.json** | TV1 | | ■ | | | | | | | | | | |
-| P1-T5 stats + A0 | TV1 | | ■ | □ | | | | | | | | | |
-| P2-T1 cache YOLO/DINO | TV4 | | ■ | ■ | | | | | | | | | |
-| P2-T2 SoM + prompt | TV3 | | ■ | | | | | | | | | | |
-| P2-T3 chạy teacher | TV3 | | | ■ | □ | ■ | | | | | | | |
-| P2-T4 agreement | TV3 | | | | | ■ | | | | | | | |
-| P3-T1 chốt guideline (I9) | TV2 | | □ | ■ | | | | | | | | | |
-| P3-T2 cvat_setup | TV2 | | | ■ | | | | | | | | | |
-| ~~P3-T3 next_job_app~~ (bỏ 06/12: job 50 ảnh) | — | | | | | | | | | | | | |
-| P3-T4 export_times | TV2 | | | ■ | □ | | | | | | | | |
-| P3-T5 đo pilot | Cả nhóm | | | | ■ | ■ | ■ | ■ | □ | | | | |
-| P3-T6 normalize + fit_cost | TV2 | | | | | | □ | | ■ | | | | |
-| P4-T1 dataset + augment | TV4 | | | | ■ | | | | | | | | |
-| P4-T2 student.py | TV4 | | | | ■ | | | | | | | | |
-| P4-T3 losses + hungarian | TV4 | | | | ■ | □ | | | | | | | |
-| P4-T4 stage1 A1→A4 | TV4 | | | | | ■ | ■ | ■ | | | | | |
-| P5-T1 stage2 | TV4 | | | | | | | | ■ | ■ | | | |
-| P5-T2 isotonic/CQR/CRC | TV5 | | | | | | | ■ | ■ | | | | |
-| P5-T3 routing optimize | TV5 | | | | | | | | ■ | ■ | | | |
-| P6-T1 ablation A0–A9 × 3 seed | TV1/TV4/TV5 | | | | | | | | | ■ | □ | ■ | |
-| P6-T2 simulate (pilot_test) | TV5 | | | | | | | | | | | ■ | |
-| P6-T3 latency E2E | TV5 | | | | | | | | | | | ■ | |
-| P7-T1 ONNX → TRT | TV5 | | | ■ | ■ | | | | | | | | |
-| P7-T2 FastAPI | TV5 | | | | | | ■ | ■ | | | | | |
-| P7-T3 worker, Redis, PG, MinIO | TV5 | | | | | | ■ | ■ | | | | | |
-| P7-T4 dispatch CVAT | TV2 | | | | | | | | | ■ | | ■ | |
-| P7-T5 web UI | TV5 | | | | | | | ■ | ■ | | | ■ | |
-| P7-T6 shadow + Grafana | TV5 | | | | | | | | | | | ■ | □ |
-| P8 báo cáo, demo | Cả nhóm | | | | | | | | | | | □ | ■ |
+| Việc lớn | Bước | Owner | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Nền tảng dự án + dữ liệu BDD · P0-V1 | P0-T1, T2 | Trưởng nhóm, TV1 | ■ | | | | | | | | | | | |
+| Thử các mô hình, đo tốc độ · P0-V2 | P0-T3, T4, T6 | TV1, TV3, TV5 | ■ | | | | | | | | | | | |
+| Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo · P0-V3 | P0-T5, T7 | TV2, cả nhóm | ■ | | | | | | | | | | | |
+| Pre-label YOLO + so với nhãn thật · P1-V1 | P1-T1, T2, T3 | TV1 (T2: trưởng nhóm) | ■ | ■ | | | | | | | | | | |
+| Chia tập dữ liệu + mô hình cơ sở · P1-V2 | P1-T4, T5 | TV1 | | ■ | □ | | | | | | | | | |
+| Trích sẵn đặc trưng ảnh · P2-V1 | P2-T1 | TV4 | | ■ | ■ | | | | | | | | | |
+| Mô hình VLM làm "thầy" · P2-V2 | P2-T2, T3, T4 | TV3 | | ■ | ■ | □ | ■ | | | | | | | |
+| Chuẩn bị đo thời gian gán nhãn · P3-V1 | P3-T1, T2, T4 | TV2 | | □ | ■ | □ | | | | | | | | |
+| Đo thời gian gán nhãn (cả nhóm) · P3-V2 | P3-T5 | Cả nhóm | | | | ■ | ■ | ■ | ■ | □ | | | | |
+| Ước lượng công thức thời gian từ số đo · P3-V3 | P3-T6 | TV2 | | | | | | □ | | ■ | | | | |
+| Huấn luyện mô hình chính, giai đoạn 1 · P4-V1 | P4-T1..T4 | TV4 | | | | ■ | ■ | ■ | ■ | | | | | |
+| Tinh chỉnh, hiệu chỉnh, định tuyến · P5-V1 | P5-T1, T2, T3 | TV4, TV5 | | | | | | | ■ | ■ | ■ | | | |
+| Đánh giá và so sánh biến thể · P6-V1 | P6-T1, T2, T3 | TV5, TV1, TV4 | | | | | | | | | ■ | □ | ■ | |
+| Đóng gói mô hình thành dịch vụ · P7-V1 | P7-T1, T2, T3 | TV5 | | | ■ | ■ | | ■ | ■ | | | | | |
+| Nối CVAT, giao diện web, chạy thử thật · P7-V2 | P7-T4, T5, T6 | TV2, TV5 | | | | | | | ■ | ■ | ■ | | ■ | □ |
+| Báo cáo và bàn giao · P8-V1 | — | Cả nhóm | | | | | | | | | | | □ | ■ |
 
-> P7-T1 tuần 3–4 làm với **student giả** (đúng shape) để dò đường export sớm; khi có A4 thì chạy lại.
+> Đóng gói dịch vụ tuần 3–4 làm với **mô hình chính giả** (đúng shape) để dò đường export sớm; khi có A4 thì chạy lại.
 
 ---
 
@@ -82,20 +59,19 @@
 **Đường găng** (trễ ở đây là trễ cả dự án):
 
 ```
-S1 yolo hooks ─► P1-T1 yolo_preds ─► P1-T3 targets ─► P1-T4 splits.json (I1)
-                         ▲                                    │
-           P1-T2 matching┘                                    ▼
-P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo 600–1000 ảnh
-                                                              │
-                         P3-T6 fit T_proxy ◄──────────────────┘
-                                │
-     P4-T4 A4 (stage1) ─► P5-T1 stage2 ─► P5-T2 calib ─► P5-T3 routing ─► P6-T2 simulate
+Thử YOLO ─► Pre-label + so nhãn thật ─► Chia tập dữ liệu
+                                              │
+Dựng CVAT, chốt cách đo ─► Chuẩn bị đo ─► Đo thời gian gán nhãn (600–1000 ảnh)
+                                              │
+                    Công thức thời gian ◄─────┘
+                              │
+ Mô hình chính GĐ1 ─► Tinh chỉnh, hiệu chỉnh, định tuyến ─► Đánh giá trên tập pilot_test
 ```
 
 **Nhánh song song (có dư thời gian):**
-- S2 → P2-T1 cache → P4-T1..T4 (Student GĐ1) — dư ~1 tuần.
-- S3 → P2-T2 → P2-T3 → P2-T4 (VLM) — dư ~2 tuần; nếu trễ, A-KD bị cắt khỏi ablation.
-- S5 → P7-T1..T6 — không găng, cắt được phạm vi (xem §6).
+- Thử DINOv3 → Trích sẵn đặc trưng ảnh → Mô hình chính GĐ1 — dư ~1 tuần.
+- Thử Qwen3-VL → Mô hình VLM làm "thầy" — dư ~2 tuần; nếu trễ, biến thể dùng VLM bị cắt khỏi so sánh.
+- Đo tốc độ → Đóng gói dịch vụ, Nối CVAT + giao diện — không găng, cắt được phạm vi (xem §6).
 
 **Pilot đo người là tài nguyên chậm nhất.** Ước lượng:
 - Lấy mẫu 1000 ảnh, đo **một đợt** theo thứ tự ngẫu nhiên; mục tiêu 1000, tối thiểu 600. 10% làm cả 2 nhánh, 15% làm đôi → ≈ 1250 lượt nếu đo đủ 1000.
@@ -107,14 +83,14 @@ P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo 
 
 ## 4. Phân công & điểm quá tải
 
-| Tuần | TV1 Data&GT | TV2 Pilot | TV3 VLM | TV4 Student | TV5 Routing&Product | Trưởng nhóm |
+| Tuần | TV1 Huy (Dữ liệu) | TV2 Chi (CVAT) | TV3 Đức Anh (VLM) | TV4 Khải (Mô hình chính) | TV5 (Dịch vụ, định tuyến) | Trưởng nhóm Hiếu |
 |---|---|---|---|---|---|---|
-| 1 | P0-T2, S1 ⚠ quá tải | CVAT, S4 | S2, S3 | hỗ trợ S1 | S5 | P0-T1, P1-T2 |
-| 2 | P1-T1..T5 ⚠ quá tải | nháp guideline | P2-T2 | P2-T1 code | review splits | review P1, hỗ trợ P1-T4 |
-| 3 | A0 hoàn thiện | P3-T1..T4 ⚠ | P2-T3 | P2-T1 chạy | P7-T1 | chủ trì chốt guideline |
-| 4–7 | đo pilot, hỗ trợ | đo + vận hành pilot | P2-T3/T4, đo | P4, đo | P7-T2/T3/T5, đo | đo, theo dõi tiến độ đo |
-| 8–9 | ablation A0 | P3-T6 | ablation KD | P5-T1 | P5-T2/T3 | xếp hàng ablation |
-| 11–12 | P6-T1, báo cáo | P7-T4 | báo cáo | P6-T1 | P6-T2/T3, P7-T6 | báo cáo, demo |
+| 1 | Dữ liệu BDD, thử YOLO ⚠ quá tải | Dựng CVAT, thử log thời gian | Thử DINOv3, Qwen3-VL | hỗ trợ thử YOLO | Đo tốc độ | Nền tảng repo, ghép box với nhãn thật |
+| 2 | Pre-label, chia tập ⚠ quá tải | Nháp hướng dẫn gán nhãn | VLM: chuẩn bị prompt | Code trích đặc trưng | review chia tập | review, hỗ trợ chia tập |
+| 3 | Hoàn thiện mô hình cơ sở | Chuẩn bị đo ⚠ | VLM: chạy | Chạy trích đặc trưng | Đóng gói dịch vụ | chủ trì khóa hướng dẫn |
+| 4–7 | Đo, hỗ trợ | Đo + vận hành đợt đo | VLM, đo | Mô hình chính GĐ1, đo | Dịch vụ, giao diện, đo | đo, theo dõi tiến độ đo |
+| 8–9 | So sánh biến thể (cơ sở) | Công thức thời gian | So sánh biến thể (VLM) | Tinh chỉnh GĐ2 | Hiệu chỉnh, định tuyến | xếp hàng so sánh trên Kaggle |
+| 11–12 | So sánh biến thể, báo cáo | Nối CVAT | báo cáo | So sánh biến thể | Đánh giá, chạy thử thật | báo cáo, demo |
 
 **Giải tỏa:** trưởng nhóm nhận P0-T1 và P1-T2 (matching thuần logic, test trước, không cần dữ liệu thật) để TV1 tập trung vào BDD + S1 + yolo_preds. TV4 hỗ trợ S1 vì chính TV4 cần shape P3/P4/P5 cho cache.
 
@@ -179,7 +155,7 @@ Các điểm này đã chép vào mục 14 của `PROJECT_PLAN.md`. Mục 3/7/8 
 
 ## 8. Thứ tự phiên Claude Code tuần 1
 
-Mỗi phiên một task (quy tắc mục 0 của PROJECT_PLAN.md):
+Mỗi phiên một bước (quy tắc mục 0 của PROJECT_PLAN.md):
 
 1. **P0-T1** — `git init`, cấu trúc repo mục 6, `pyproject.toml`, `ruff`, `pytest`, CI, `alce --help`.
 2. **P1-T2** — `matching.py` test trước (sau khi nhóm quyết điểm 3, 4 ở §7; nếu chưa, viết test cho bản hiện hành và đánh dấu).
@@ -191,6 +167,6 @@ Mỗi phiên một task (quy tắc mục 0 của PROJECT_PLAN.md):
 
 ## 9. Theo dõi tiến độ
 
-- Checklist `[ ]` trong `PROJECT_PLAN.md` là nơi đánh dấu xong task; file này chỉ cập nhật khi lịch/cổng đổi.
+- Checklist `[ ]` trong `PROJECT_PLAN.md` là nơi đánh dấu xong bước và việc lớn; file này chỉ cập nhật khi lịch/cổng đổi.
 - Họp 15 phút thứ Hai: mỗi mốc ở §1 gắn màu xanh / vàng / đỏ; từ tuần 4 thêm số lượt pilot hợp lệ theo nhánh × tầng.
 - Cổng ở §6 không đạt → quyết phương án lùi ngay trong buổi họp đó, ghi mục 13.

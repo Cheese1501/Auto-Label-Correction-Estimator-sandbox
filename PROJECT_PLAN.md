@@ -6,13 +6,41 @@
 
 ---
 
+## Đang ở đâu (cập nhật 2026-12-07)
+
+> Mở file là đọc bảng này trước. Xong việc nào thì sửa ô "Trạng thái" của việc đó (và đánh `[x]` ở mục 9).
+> Người: trưởng nhóm Hiếu · TV1 Huy · TV2 Chi · TV3 Đức Anh · TV4 Khải. Chi tiết từng việc và các bước con: mục 9.
+
+| # | Việc | Phụ trách | Tuần | Trạng thái | Còn lại |
+|---|---|---|---|---|---|
+| 1 | Nền tảng dự án + dữ liệu BDD | Hiếu | 1 | ✅ xong | chờ review |
+| 2 | Thử các mô hình, đo tốc độ | Đức Anh, Hiếu | 1 | 🟡 đang làm | YOLO xong; DINOv3, Qwen3-VL, tốc độ: hạn 13/12 |
+| 3 | Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo | Chi, cả nhóm | 1 | ✅ xong | chờ review |
+| 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
+| 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
+| 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | ⬜ chưa bắt đầu | |
+| 7 | Mô hình VLM làm "thầy" | Đức Anh | 2–5 | ⬜ chưa bắt đầu | |
+| 8 | Chuẩn bị đo thời gian gán nhãn | Chi, cả nhóm | 3 | 🟡 đang làm | công cụ xong; còn bấm đồng hồ 10 ảnh, gán thử chung 20 ảnh, khóa hướng dẫn |
+| 9 | Đo thời gian gán nhãn (cả nhóm) | cả nhóm | 4–7 | ⬜ chưa bắt đầu | chỉ bắt đầu khi việc 8 xong |
+| 10 | Ước lượng công thức thời gian từ số đo | Chi | 8 | ⬜ chưa bắt đầu | |
+| 11 | Huấn luyện mô hình chính, giai đoạn 1 | Khải | 4–7 | ⬜ chưa bắt đầu | |
+| 12 | Tinh chỉnh, hiệu chỉnh, định tuyến | Khải, TV5 | 8–9 | ⬜ chưa bắt đầu | |
+| 13 | Đánh giá và so sánh biến thể | TV5, Huy, Khải | 9–11 | ⬜ chưa bắt đầu | |
+| 14 | Đóng gói mô hình thành dịch vụ | TV5 | 3–7 | ⬜ chưa bắt đầu | |
+| 15 | Nối CVAT, giao diện web, chạy thử thật | Chi, TV5 | 7–12 | ⬜ chưa bắt đầu | |
+| 16 | Báo cáo và bàn giao | cả nhóm | 11–12 | ⬜ chưa bắt đầu | |
+
+Mã việc (`P1-V2`) và mã bước (`P1-T4`) vẫn dùng cho commit và khi giao việc cho Claude Code; bảng mã ↔ tên ở mục 9.
+
+---
+
 ## 0. Cách dùng file này
 
 **Với người trong nhóm**
 1. Đặt file này ở gốc repo. Đặt bản Word vào `docs/`.
-2. Mỗi phiên Claude Code chỉ làm **một task** (ví dụ `P1-T3`). Mở đầu phiên bằng câu:
-   `Đọc PROJECT_PLAN.md, lập plan cho task P1-T3, chưa code.` Duyệt plan xong mới cho code.
-3. Xong task: chạy đúng phần "Kiểm tra xong" của task đó, đánh dấu `[x]`, ghi thay đổi vào mục 13 nếu có.
+2. Công việc chia thành **việc lớn** (`P1-V2`, dùng để lập kế hoạch, phân công, báo cáo), mỗi việc lớn gồm vài **bước** (`P1-T4`). Mỗi phiên Claude Code chỉ làm **một bước**. Mở đầu phiên bằng câu:
+   `Đọc PROJECT_PLAN.md, lập plan cho bước P1-T3, chưa code.` Duyệt plan xong mới cho code.
+3. Xong bước: đánh dấu `[x]` cho bước, cập nhật bảng "Đang ở đâu" ở đầu file, ghi thay đổi vào mục 13 nếu có. Khi mọi bước đã xong, kiểm điều kiện "Xong khi" của việc lớn rồi đánh `[x]` cho việc lớn.
 
 **Với Claude Code (quy tắc làm việc)**
 - Làm đúng phạm vi task được giao; không tự mở rộng sang task khác.
@@ -261,75 +289,94 @@ else:                               CORRECTION
 
 ---
 
-## 9. Các phase và task
+## 9. Các phase và việc lớn
 
 Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CVAT · TV3 VLM · TV4 Student · TV5 Routing&Product.
 
-### Phase 0 — Khởi động & spikes (Tuần 1) · Mốc M0
+**Việc lớn và bước** (gộp ngày 2026-12-07, xem mục 13):
+- **Việc lớn** (tên dễ hiểu đứng trước, mã `P1-V2` đứng sau) là đơn vị lập kế hoạch, phân công và báo cáo tiến độ. Mỗi việc có một owner chính và một điều kiện **Xong khi**. Việc được đánh `[x]` khi mọi bước con đã `[x]`.
+- **Bước** (`P1-T4`…, mã cũ giữ nguyên) là đơn vị của **một phiên Claude Code và một commit**. Mã bước vẫn dùng trong commit message và mục 13.
 
-- [x] **P0-T1** (TV4) Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test. **Xong khi:** `pytest` chạy xanh với test rỗng; `alce --help` chạy.
-- [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
-- [x] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
-- [ ] **P0-T4** (TV3) Spike S2, S3.
-- [x] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
-- [ ] **P0-T6** (TV5) Spike S5.
-- [x] **P0-T7** (cả nhóm) Họp chốt guideline + giá trị mục 3. Cập nhật mục 13. — chốt với lead 2026-12-06, `docs/meetings/p0_t7_decisions.md`; DINOv3 / VLM / latency / π_max chờ S2, S3, S5
+### Khởi động, dữ liệu, thử mô hình · Phase 0 (Tuần 1) · Mốc M0
 
-### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
+- [x] **Nền tảng dự án + dữ liệu BDD** · `P0-V1` (TV4, TV1). **Xong khi:** `pytest` và `alce --help` chạy; đọc được 10.000 ảnh BDD, số GT theo lớp khớp thống kê chính thức (±0).
+  - [x] **P0-T1** Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test.
+  - [x] **P0-T2** Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn.
+- [ ] **Thử các mô hình, đo tốc độ** · `P0-V2` (TV1, TV3, TV5). **Xong khi:** mỗi spike có ghi chú trong `docs/spikes/` với số đo thật (mục 4), và DINOv3 / VLM / ngân sách latency được chốt hoặc chọn phương án lùi (ROADMAP §6).
+  - [x] **P0-T3** Spike S1: `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
+  - [ ] **P0-T4** Spike S2 (DINOv3), S3 (Qwen3-VL trên Kaggle T4).
+  - [ ] **P0-T6** Spike S5 (latency RTX 4050).
+- [x] **Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo** · `P0-V3` (TV2, cả nhóm). **Xong khi:** S4 tạo task + xuất log thời gian bằng script; quy tắc vẽ và giao thức đo được chốt, ghi mục 13.
+  - [x] **P0-T5** Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
+  - [x] **P0-T7** Họp chốt guideline + giá trị mục 3 — chốt với lead 2026-12-06, `docs/meetings/p0_t7_decisions.md`; DINOv3 / VLM / latency / π_max chờ S2, S3, S5.
 
-- [x] **P1-T1** (TV1) `class_mapping.py`, `yolo_inference.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
-- [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
-- [x] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
-- [x] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
-- [x] **P1-T5** (TV1) `features/image_statistics.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
+### Nhãn mục tiêu, chia tập, mô hình cơ sở · Phase 1 (Tuần 1–2) · Mốc M1
 
-### Phase 2 — Cache đặc trưng & VLM teacher (Tuần 2–5) · Mốc M2
+- [x] **Pre-label YOLO + so với nhãn thật** · `P1-V1` (TV1). **Xong khi:** `yolo_preds.parquet` và `targets.parquet` validate theo schema, chạy lại giống hệt; phân phối q_proxy và FN theo lớp được in ra.
+  - [x] **P1-T1** `class_mapping.py`, `yolo_inference.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. Đếm box hợp lý.
+  - [x] **P1-T2** `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng.
+  - [x] **P1-T3** `targets.py` → `targets.parquet` (t_proxy theo prior); traffic sign có FN cao (kỳ vọng do I6).
+- [x] **Chia tập dữ liệu + mô hình cơ sở** · `P1-V2` (TV1). **Xong khi:** `splits.json` commit kèm sha256 (I1), `assert_no_leak` có test, phân phối tầng của pilot ≈ toàn tập; có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
+  - [x] **P1-T4** `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**.
+  - [x] **P1-T5** `features/image_statistics.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy.
 
-- [ ] **P2-T1** (TV4) `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`. **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
-- [ ] **P2-T2** (TV3) `render_som.py` + `prompt.py` (JSON schema cố định). **Xong khi:** 20 ảnh mẫu render đúng, prompt duyệt bởi 1 người khác.
-- [ ] **P2-T3** (TV3) `run_teacher.py` có checkpoint JSONL, chạy tiếp sau khi phiên Kaggle bị ngắt; greedy toàn bộ ảnh, thêm 2 mẫu cho ~3.000 ảnh. **Xong khi:** ≥ 95% JSON hợp lệ.
-- [ ] **P2-T4** (TV3) `agreement.py`: Spearman giữa tổng `missed_per_cell` của VLM và FN thật trên ~500 ảnh. **Quy tắc:** < 0.3 → chỉ dùng thuộc tính ngữ cảnh. Ghi kết luận vào mục 13.
+### Đặc trưng ảnh và mô hình thầy · Phase 2 (Tuần 2–5) · Mốc M2
 
-### Phase 3 — Pilot CVAT (Tuần 3–8)
+- [ ] **Trích sẵn đặc trưng ảnh** · `P2-V1` (TV4). **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
+  - [ ] **P2-T1** `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`.
+- [ ] **Mô hình VLM làm "thầy"** · `P2-V2` (TV3). **Xong khi:** ≥ 95% JSON hợp lệ và có kết luận độ khớp VLM–FN ghi ở mục 13.
+  - [ ] **P2-T2** `render_som.py` + `prompt.py` (JSON schema cố định): 20 ảnh mẫu render đúng, prompt duyệt bởi 1 người khác.
+  - [ ] **P2-T3** `run_teacher.py` có checkpoint JSONL, chạy tiếp sau khi phiên Kaggle bị ngắt; greedy toàn bộ ảnh, thêm 2 mẫu cho ~3.000 ảnh.
+  - [ ] **P2-T4** `agreement.py`: Spearman giữa tổng `missed_per_cell` của VLM và FN thật trên ~500 ảnh. **Quy tắc:** < 0.3 → chỉ dùng thuộc tính ngữ cảnh.
 
-- [ ] **P3-T1** (TV2) Hoàn thiện guideline (quy tắc đã chốt ở P0-T7: thêm ảnh ví dụ từ nhãn BDD + vòng gán thử chung 20 ảnh ngoài pilot cho cả 5 người) rồi **khóa** guideline + giao thức đo (I9): 50 ảnh/job, thời gian từng ảnh theo `change:frame`, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
-- [x] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=50`, ảnh sắp theo thứ tự ngẫu nhiên của `pilot_manifest.csv` (`sorting_method=predefined`), import nhãn YOLO (chỉ nhánh correct), gán job; kiểm tra CVAT đúng bản 2.74.1 + có analytics trước khi tạo. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
-- [x] ~~**P3-T3** (TV2) `next_job_app.py`~~ — **bỏ** (2026-12-06): job 50 ảnh, người gán nhãn chuyển ảnh bằng phím F trong CVAT.
-- [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet` (thời gian từng ảnh theo `change:frame`, gắn cờ `excluded` cho ảnh bị lướt qua: không có thao tác hoặc thời gian quá ngắn). **Xong khi:** so với đồng hồ bấm tay trên 10 ảnh, lệch ≤ 10%. — code xong 2026-12-06 (`alce cvat export-times`, `alce pilot merge-times`; log spike S4: tổng theo ảnh 500,1 s vs CVAT `working_time` 501,6 s); **còn chờ** đo đồng hồ bấm tay (`docs/pilot_member_guide.md` §9)
-- [ ] **P3-T5** (cả nhóm) Đo một đợt theo thứ tự ngẫu nhiên của `pilot_manifest.csv`: mục tiêu 1000 ảnh, tối thiểu 600. Chỉ bắt đầu sau khi P3-T4 (chạy thử) xuất được thời gian từng ảnh đúng.
-- [ ] **P3-T6** (TV2) `normalize.py` (ŝ_j) + `fit_cost.py` (NNLS/Huber trên **pilot_train only**) → cập nhật `t_proxy`, tăng `t_proxy_version`. **Xong khi:** báo R² 5-fold; trần nhiễu từ 15% ảnh làm đôi.
+### Đo thời gian gán nhãn thật · Phase 3 (Tuần 3–8)
 
-### Phase 4 — Student Giai đoạn 1 (Tuần 4–7) · Mốc M3
+- [ ] **Chuẩn bị đo thời gian gán nhãn** · `P3-V1` (TV2, cả nhóm). **Xong khi:** guideline + giao thức đo đã khóa (I9); mỗi người có task CVAT thật; thời gian từng ảnh lệch ≤ 10% so với đồng hồ bấm tay trên 10 ảnh.
+  - [ ] **P3-T1** Hoàn thiện guideline (quy tắc đã chốt ở P0-T7: thêm ảnh ví dụ từ nhãn BDD + vòng gán thử chung 20 ảnh ngoài pilot cho cả 5 người) rồi **khóa** guideline + giao thức đo (I9): 50 ảnh/job, thời gian từng ảnh theo `change:frame`, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
+  - [x] **P3-T2** `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=50`, ảnh sắp theo thứ tự ngẫu nhiên của `pilot_manifest.csv`, import nhãn YOLO (chỉ nhánh correct), gán job; kiểm tra CVAT đúng bản 2.74.1 + có analytics trước khi tạo. Tạo được 1 task thử 10 ảnh và xóa sạch được.
+  - [x] ~~**P3-T3** `next_job_app.py`~~ — **bỏ** (2026-12-06): job 50 ảnh, người gán nhãn chuyển ảnh bằng phím F trong CVAT.
+  - [ ] **P3-T4** `export_times.py` → `cvat_times.parquet` (thời gian từng ảnh theo `change:frame`, gắn cờ `excluded` cho ảnh bị lướt qua). — code xong 2026-12-06 (`alce cvat export-times`, `alce pilot merge-times`; log spike S4: tổng theo ảnh 500,1 s vs CVAT `working_time` 501,6 s); **còn chờ** đo đồng hồ bấm tay (`docs/pilot_member_guide.md` §9).
+- [ ] **Đo thời gian gán nhãn (cả nhóm)** · `P3-V2` (cả nhóm). **Xong khi:** ≥ 600 ảnh đo hợp lệ (mục tiêu 1000), `cvat_times.parquet` đã gộp đủ 5 người.
+  - [ ] **P3-T5** Đo một đợt theo thứ tự ngẫu nhiên của `pilot_manifest.csv`. Chỉ bắt đầu khi P3-V1 xong.
+- [ ] **Ước lượng công thức thời gian từ số đo** · `P3-V3` (TV2). **Xong khi:** báo R² 5-fold; trần nhiễu từ 15% ảnh làm đôi; `t_proxy_version` tăng.
+  - [ ] **P3-T6** `normalize.py` (ŝ_j) + `fit_cost.py` (NNLS/Huber trên **pilot_train only**) → cập nhật `t_proxy`.
 
-- [ ] **P4-T1** (TV4) `train/dataset.py`: đọc cache + box tokens + heatmap + stats; augment nhãn (xóa box → FN giả, jitter → loc, đổi lớp, chèn box giả) và **tính lại target từ GT**. **Xong khi:** test: xóa 1 TP thì fn tăng 1.
-- [ ] **P4-T2** (TV4) `model/student.py` theo mục 10; forward chạy với batch giả, đếm tham số trong khoảng 3–5M.
-- [ ] **P4-T3** (TV4) `losses.py` + `hungarian_set.py`, có test cho pinball, RankNet, Poisson.
-- [ ] **P4-T4** (TV4) `stage1.py` + MLflow; huấn luyện A1 → A2 → A3 → A4 trên Kaggle. **Xong khi:** A4 vượt A0 trên tập kiểm tra nội bộ.
+### Huấn luyện mô hình chính · Phase 4 (Tuần 4–7) · Mốc M3
 
-### Phase 5 — Giai đoạn 2, calibration, định tuyến (Tuần 8–9) · Mốc M4
+- [ ] **Huấn luyện mô hình chính, giai đoạn 1** · `P4-V1` (TV4). **Xong khi:** A4 vượt A0 trên tập kiểm tra nội bộ.
+  - [ ] **P4-T1** `train/dataset.py`: đọc cache + box tokens + heatmap + stats; augment nhãn (xóa box → FN giả, jitter → loc, đổi lớp, chèn box giả) và **tính lại target từ GT**. Test: xóa 1 TP thì fn tăng 1.
+  - [ ] **P4-T2** `model/student.py` theo mục 10; forward chạy với batch giả, đếm tham số trong khoảng 3–5M.
+  - [ ] **P4-T3** `losses.py` + `hungarian_set.py`, có test cho pinball, RankNet, Poisson.
+  - [ ] **P4-T4** `stage1.py` + MLflow; huấn luyện A1 → A2 → A3 → A4 trên Kaggle.
 
-- [ ] **P5-T1** (TV4) `stage2.py`: chỉ mở fusion + heads (hoặc LoRA r=8), replay 1:1, 5-fold CV trong pilot_train, cặp RankNet trong cùng annotator.
-- [ ] **P5-T2** (TV5) `calibration/isotonic.py`, `cqr.py`, `crc.py` (test: R̂(τ) không tăng theo τ).
-- [ ] **P5-T3** (TV5) `routing/optimize.py`: τ_accept từ CRC, quét τ_manual 0.6→1.6 bước 0.05 trên dữ liệu calib. Lưu bộ ngưỡng gắn với model_version.
+### Tinh chỉnh, hiệu chỉnh, định tuyến · Phase 5 (Tuần 8–9) · Mốc M4
 
-### Phase 6 — Đánh giá & ablation (Tuần 10–11) · Mốc M5
+- [ ] **Tinh chỉnh, hiệu chỉnh, định tuyến** · `P5-V1` (TV4, TV5). **Xong khi:** có bộ ngưỡng routing (τ_accept, τ_manual) gắn với model_version.
+  - [ ] **P5-T1** `stage2.py`: chỉ mở fusion + heads (hoặc LoRA r=8), replay 1:1, 5-fold CV trong pilot_train, cặp RankNet trong cùng annotator.
+  - [ ] **P5-T2** `calibration/isotonic.py`, `cqr.py`, `crc.py` (test: R̂(τ) không tăng theo τ).
+  - [ ] **P5-T3** `routing/optimize.py`: τ_accept từ CRC, quét τ_manual 0.6→1.6 bước 0.05 trên dữ liệu calib. Lưu bộ ngưỡng gắn với model_version.
 
-- [ ] **P6-T1** (TV1/TV4/TV5) Chạy A0–A9 × 3 seed theo bảng ablation ở Chương 7.3 bản Word.
-- [ ] **P6-T2** (TV5) `simulate_routing.py` trên **pilot_test**: %TS so với B0/B1, lỗi tồn dư Auto-Accept, mAP bộ nhãn cuối; bootstrap 1.000 lần.
-- [ ] **P6-T3** (TV5) Đo latency end-to-end TensorRT FP16 trên RTX 4050 (P50/P95, VRAM).
+### Đánh giá · Phase 6 (Tuần 10–11) · Mốc M5
 
-### Phase 7 — Production (Tuần 5–11, song song)
+- [ ] **Đánh giá và so sánh biến thể** · `P6-V1` (TV5, TV1, TV4). **Xong khi:** có bảng A0–A9 × 3 seed, kết quả định tuyến trên pilot_test có bootstrap, latency end-to-end.
+  - [ ] **P6-T1** Chạy A0–A9 × 3 seed theo bảng ablation ở Chương 7.3 bản Word.
+  - [ ] **P6-T2** `simulate_routing.py` trên **pilot_test**: %TS so với B0/B1, lỗi tồn dư Auto-Accept, mAP bộ nhãn cuối; bootstrap 1.000 lần.
+  - [ ] **P6-T3** Đo latency end-to-end TensorRT FP16 trên RTX 4050 (P50/P95, VRAM).
 
-- [ ] **P7-T1** Export ONNX → TensorRT (`build_trt.py` chạy **trên máy đích**), so 100 ảnh PyTorch vs TRT (sai lệch Q < 0.01).
-- [ ] **P7-T2** FastAPI: `POST /v1/predict`, `POST /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/dispatch`, `GET/PUT /v1/policies`, `POST /v1/cvat/webhook`, `/healthz`, `/metrics`.
-- [ ] **P7-T3** Worker GPU + Redis queue; Postgres + MinIO; docker-compose chạy được trên RTX 4050.
-- [ ] **P7-T4** Dispatch sang CVAT (task Correction / Manual / Audit 3%).
-- [ ] **P7-T5** Web UI: Tổng quan, Lô, Chi tiết ảnh (overlay điểm FN nghi ngờ), Chính sách (what-if), Model.
-- [ ] **P7-T6** Shadow mode ≥ 300 ảnh; Prometheus + Grafana.
+### Sản phẩm chạy thật · Phase 7 (Tuần 5–11, song song)
 
-### Phase 8 — Báo cáo & bàn giao (Tuần 12) · Mốc M6
+- [ ] **Đóng gói mô hình thành dịch vụ** · `P7-V1` (TV5). **Xong khi:** docker-compose chạy được trên RTX 4050, `POST /v1/predict` trả kết quả từ TensorRT; sai lệch Q giữa PyTorch và TRT < 0.01 trên 100 ảnh.
+  - [ ] **P7-T1** Export ONNX → TensorRT (`build_trt.py` chạy **trên máy đích**), so 100 ảnh PyTorch vs TRT.
+  - [ ] **P7-T2** FastAPI: `POST /v1/predict`, `POST /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/dispatch`, `GET/PUT /v1/policies`, `POST /v1/cvat/webhook`, `/healthz`, `/metrics`.
+  - [ ] **P7-T3** Worker GPU + Redis queue; Postgres + MinIO.
+- [ ] **Nối CVAT, giao diện web, chạy thử thật** · `P7-V2` (TV2, TV5). **Xong khi:** shadow mode chạy ≥ 300 ảnh, có dashboard theo dõi.
+  - [ ] **P7-T4** Dispatch sang CVAT (task Correction / Manual / Audit 3%).
+  - [ ] **P7-T5** Web UI: Tổng quan, Lô, Chi tiết ảnh (overlay điểm FN nghi ngờ), Chính sách (what-if), Model.
+  - [ ] **P7-T6** Shadow mode ≥ 300 ảnh; Prometheus + Grafana.
 
-- [ ] Báo cáo kết quả, demo, model card, hướng dẫn vận hành.
+### Báo cáo và bàn giao · Phase 8 (Tuần 12) · Mốc M6
+
+- [ ] **Báo cáo và bàn giao** · `P8-V1` (cả nhóm). **Xong khi:** có báo cáo kết quả, demo, model card, hướng dẫn vận hành.
 
 ---
 
@@ -422,6 +469,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P3-T2 | Thành viên **không cần** BDD hay `yolo_preds`: lead chạy `alce pilot package` → mỗi người một zip (~15 MB: ảnh đặt tên `<order>_<image_id>.jpg` + `prelabels.json`); thành viên chạy `alce cvat check` / `alce cvat setup --package` / `alce cvat delete` trên CVAT local. Kiểm tra trên CVAT lead: thứ tự ảnh khớp manifest, số box từng ảnh khớp pre-label, xóa task thử sạch. Hướng dẫn: `docs/pilot_member_guide.md` | Nhóm làm từ xa, không gặp mặt | Claude Code (P3-T2) |
 | 2026-12-06 | P3-T2 | **Không** giới hạn số phiên mỗi ngày (ai xong sớm nghỉ sớm), chỉ giữ phiên ≤ 60 phút + nghỉ ≥ 10 phút. Dừng giữa job: xong ảnh đang mở → Ctrl+S → khi quay lại nhảy thẳng tới ảnh còn dở; P3-T4 phải bỏ qua các lần lướt ngắn qua ảnh đã làm ngay sau khi mở lại job | Linh hoạt cho nhóm làm từ xa | Trưởng nhóm |
 | 2026-12-06 | P3-T4 | Tách thời gian theo ảnh (`pilot/export_times.py`, tham số `pilot_time_measurement` trong `data.yaml`): mỗi `load:job` mở một lượt xem, ảnh đang hiện xác định bằng `from` của `change:frame` kế tiếp; lượt **xem lại** < 3 s không thao tác = lướt qua (không cộng giờ, không tính lượt); bỏ sự kiện sau khi job `completed` tới lần mở lại. "Thao tác" = sự kiện client sửa nhãn (`draw/drag/resize/delete/paste/copy:object`, `change:label`, undo/redo…), **không** gồm zoom/lưu/chuyển ảnh. `excluded`: `warmup` (luôn), `in_progress` (ảnh đang mở của job chưa Finish lúc xuất), `skimmed` (< 3 s **và** không thao tác — giữ ngưỡng P0-T7). Schema `cvat_times` thêm `n_actions`, `n_visits` (lần đầu ghi file, không tăng `SCHEMA_VERSION`). Thành viên xuất `cvat_times_<tên>.parquet` (không email), lead gộp bằng `alce pilot merge-times` (kiểm sha256 manifest, từ chối file từ task `-test`) | Log spike S4: tổng theo ảnh 500,1 s vs `working_time` 501,6 s (−0,3%) | Claude Code (P3-T4) |
+| 2026-12-07 | — | Mục 9 gộp ~40 task thành **16 việc lớn** (`P<phase>-V<n>`), mỗi việc có owner + điều kiện "Xong khi"; task cũ thành **bước** con, **giữ nguyên mã** (`P1-T4`…) để commit và mục 13 vẫn tra được. Một phiên Claude Code = một bước. ROADMAP (Gantt, đường găng, phân công) chuyển sang việc lớn | Kế hoạch và báo cáo mentor bị lẻ tẻ việc nhỏ | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
