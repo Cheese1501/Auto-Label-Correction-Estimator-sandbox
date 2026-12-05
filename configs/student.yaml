@@ -15,5 +15,5 @@ dino:
   n_patches: 880           # 640x352 / 16
 yolo:
   p45_tokens: 1200         # P4 40x24 + P5 20x12 at 640x384
-  channels: {p3: null, p4: null, p5: null}   # ⚠ fill from S1
+  channels: {p3: 128, p4: 256, p5: 512}      # S1, docs/spikes/yolo_hooks.md
 target_params_m: [3, 5]    # parameter budget, millions

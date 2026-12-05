@@ -269,7 +269,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 - [x] **P0-T1** (TV4) Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test. **Xong khi:** `pytest` chạy xanh với test rỗng; `alce --help` chạy.
 - [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
-- [ ] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_hooks.md` có shape thật + cách lấy 2 head.
+- [x] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_hooks.md` có shape thật + cách lấy 2 head.
 - [ ] **P0-T4** (TV3) Spike S2, S3.
 - [ ] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
 - [ ] **P0-T6** (TV5) Spike S5.
@@ -405,14 +405,14 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ## 14. Câu hỏi còn mở
 
-- [ ] Tên + số kênh layer neck YOLO26-s (S1)
+- [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_hooks.md`
 - [ ] CVAT bản nào, log thời gian theo job lấy thế nào (S4)
 - [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
 - [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)
 - [ ] Máy chủ production sau giai đoạn đồ án
 
 Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:
-- [ ] Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1
+- [ ] Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1. S1: `predict()` mặc định của ultralytics 8.4.227 là o2m+NMS, `nms=False` mới là o2o; đề xuất o2o
 - [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
 - [x] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — chốt ở P1-T2
 - [x] Box lớp unmappable có import vào CVAT / tham gia matching không — chốt **không** ở P1-T2

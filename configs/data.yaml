@@ -1,7 +1,9 @@
 # Data / target parameters (PROJECT_PLAN §3, §8).
 # Class map COCO→BDD lives in src/alce/data/classmap.py (I6: one source of truth).
 detector:
-  model: yolo26s          # ⚠ VERIFY exact weight name + hash in S1 (I4)
+  model: yolo26s.pt       # ultralytics assets v8.4.0 (I4)
+  sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
+  neck_layers: [16, 19, 22]   # P3/P4/P5, S1
   imgsz: 640
   rect: true
 
