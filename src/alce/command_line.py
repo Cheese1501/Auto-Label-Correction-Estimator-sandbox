@@ -24,6 +24,10 @@ features_app = typer.Typer(no_args_is_help=True, help="Per-image features (64 st
 app.add_typer(features_app, name="features")
 baseline_app = typer.Typer(no_args_is_help=True, help="Baselines (A0 LightGBM).")
 app.add_typer(baseline_app, name="baseline")
+pilot_app = typer.Typer(no_args_is_help=True, help="Pilot: manifest (lead) and packages.")
+app.add_typer(pilot_app, name="pilot")
+cvat_app = typer.Typer(no_args_is_help=True, help="Pilot tasks in your local CVAT (members).")
+app.add_typer(cvat_app, name="cvat")
 
 
 def _default_output_path(file_name: str) -> Path:
@@ -355,6 +359,129 @@ def run_a0_baseline(
     _log_a0_to_mlflow(run_record, destination)
     typer.echo(summarize_a0(result))
     typer.echo(f"wrote models, metrics.json, stage1_val_predictions -> {destination.as_posix()}")
+
+
+@pilot_app.command("manifest")
+def create_pilot_manifest(targets_path: str = "", output_path: str = "") -> None:
+    """Lead: assign pilot images to annotators -> configs/pilot_manifest.csv (created once)."""
+    from alce.data import schemas
+    from alce.data.splits import load_splits
+    from alce.pilot.manifest import (
+        PilotParameters,
+        build_pilot_manifest,
+        default_manifest_path,
+        summarize_pilot_manifest,
+        write_pilot_manifest,
+    )
+
+    destination = Path(output_path) if output_path else default_manifest_path()
+    if destination.exists():
+        typer.echo(f"{destination.as_posix()} exists; the manifest is created once", err=True)
+        raise typer.Exit(code=1)
+    parameters = PilotParameters.from_configuration()
+    splits = load_splits()
+    # warm-up: stage1 images with a typical amount of work (5-25 GT boxes)
+    source = Path(targets_path) if targets_path else _default_output_path("targets.parquet")
+    warmup_candidates = None
+    if source.is_file():
+        targets = schemas.read_parquet(source, schemas.TARGETS_SCHEMA).to_pandas()
+        stage1 = set(splits.stage1_ids)
+        warmup_candidates = sorted(
+            targets[targets["image_id"].isin(stage1) & targets["n_gt"].between(5, 25)]["image_id"]
+        )
+    manifest = build_pilot_manifest(splits, parameters, warmup_candidates)
+    checksum = write_pilot_manifest(manifest, destination)
+    typer.echo(f"wrote {len(manifest)} rows -> {destination.as_posix()}")
+    typer.echo(summarize_pilot_manifest(manifest, parameters.images_per_job))
+    typer.echo(f"next: set pilot.expected_sha256: {checksum} in configs/data.yaml, then commit")
+
+
+@pilot_app.command("package")
+def build_pilot_packages(
+    annotator: str = typer.Option("", help="One annotator; empty = all annotators."),
+    output_directory: str = "",
+    predictions_path: str = "",
+) -> None:
+    """Lead: one zip per annotator (ordered images + pre-labels) to send to members."""
+    from alce.data import schemas
+    from alce.pilot.manifest import PilotParameters, load_pilot_manifest
+    from alce.pilot.package import build_annotator_package, zip_package
+
+    parameters = PilotParameters.from_configuration()
+    manifest = load_pilot_manifest()
+    annotators = [annotator] if annotator else list(parameters.annotators)
+    destination = (
+        Path(output_directory) if output_directory else _default_output_path("pilot_packages")
+    )
+    source = (
+        Path(predictions_path) if predictions_path else _default_output_path("yolo_preds.parquet")
+    )
+    predictions = schemas.read_parquet(source, schemas.YOLO_PREDICTIONS_SCHEMA)
+    for name in annotators:
+        package_directory = build_annotator_package(
+            manifest,
+            name,
+            configuration.resolve_path("bdd_images"),
+            predictions,
+            destination,
+            parameters.images_per_job,
+            parameters.cvat_server_version,
+        )
+        archive = zip_package(package_directory)
+        size_megabytes = archive.stat().st_size / 2**20
+        typer.echo(f"{name}: {archive.as_posix()} ({size_megabytes:.0f} MB)")
+
+
+@cvat_app.command("check")
+def check_cvat() -> None:
+    """Member: is your local CVAT the right version with analytics on?"""
+    from alce.pilot.cvat_setup import check_cvat_server, connect_to_cvat
+    from alce.pilot.manifest import PilotParameters
+
+    expected_version = PilotParameters.from_configuration().cvat_server_version
+    with connect_to_cvat() as client:
+        problems = check_cvat_server(client, expected_version)
+        user = client.api_client.users_api.retrieve_self()[0]
+    if problems:
+        for problem in problems:
+            typer.echo(f"PROBLEM: {problem}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"OK: CVAT {expected_version}, analytics on, logged in as '{user.username}'")
+
+
+@cvat_app.command("setup")
+def setup_cvat_tasks(
+    package: str = typer.Option(..., help="Unzipped package folder from the lead."),
+    limit: int = typer.Option(0, help="Dry run: only the first N images per task (-test)."),
+) -> None:
+    """Member: create your warm-up / correct / manual tasks in your local CVAT."""
+    from alce.pilot.cvat_setup import check_cvat_server, connect_to_cvat, create_pilot_tasks
+    from alce.pilot.package import read_package_information
+
+    information = read_package_information(Path(package))
+    with connect_to_cvat() as client:
+        problems = check_cvat_server(client, information.cvat_server_version)
+        if problems:
+            for problem in problems:
+                typer.echo(f"PROBLEM: {problem}", err=True)
+            raise typer.Exit(code=1)
+        for line in create_pilot_tasks(client, Path(package), limit or None):
+            typer.echo(line)
+
+
+@cvat_app.command("delete")
+def delete_cvat_tasks(
+    package: str = typer.Option(..., help="Package folder (gives the annotator name)."),
+    test: bool = typer.Option(False, help="Delete only the -test tasks of a dry run."),
+) -> None:
+    """Member: delete your pilot tasks (only tasks named alce-pilot-<you>-...)."""
+    from alce.pilot.cvat_setup import connect_to_cvat, delete_pilot_tasks
+    from alce.pilot.package import read_package_information
+
+    annotator = read_package_information(Path(package)).annotator
+    with connect_to_cvat() as client:
+        deleted = delete_pilot_tasks(client, annotator, test=test)
+    typer.echo(f"deleted {len(deleted)} task(s): {deleted}")
 
 
 def image_statistics_version(path: Path) -> str:

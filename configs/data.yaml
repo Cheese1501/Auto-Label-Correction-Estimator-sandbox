@@ -28,7 +28,19 @@ splits:                           # P1-T4 -> configs/splits.json, created ONCE (
   # frozen checksum of the committed splits.json (created 2026-12-06, P1-T4)
   expected_sha256: 2aa87f7af865ddc56550918fd6b641bb222b3b1af30ede21ef35cb9f1fcc68d7
 
-t_proxy_version: prior-v1        # bump when P3-T6 fits new coefficients
+pilot:                            # P3-T2 -> configs/pilot_manifest.csv, created ONCE (decisions P0-T7)
+  seed: 0
+  annotators: [hieu, huy, chi, ducanh, khai]
+  manual_fraction: 0.25           # primary branch: 75% correct / 25% manual
+  double_fraction: 0.15           # second annotator, same branch
+  both_branch_fraction: 0.10      # correct images also measured manual by another annotator
+  warmup_image_count: 20          # shared by all annotators, from stage1_ids, not counted
+  images_per_job: 50
+  cvat_server_version: 2.74.1
+  # frozen checksum of the committed pilot_manifest.csv (created 2026-12-06, P3-T2)
+  expected_sha256: 2383faaa029298608ec7c6b2c6f39dd305d0856be7e028a0b1259a93370d06ac
+
+t_proxy_version: prior-v1       # bump when P3-T6 fits new coefficients
 t_proxy_prior:                    # seconds; replaced by fit in P3-T6
   fixed_seconds: 10               # t0
   seconds_per_false_positive: 3   # a
