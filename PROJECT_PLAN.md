@@ -272,7 +272,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
 - [x] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
 - [ ] **P0-T4** (TV3) Spike S2, S3.
-- [ ] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
+- [x] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
 - [ ] **P0-T6** (TV5) Spike S5.
 - [ ] **P0-T7** (cả nhóm) Họp chốt guideline + giá trị mục 3. Cập nhật mục 13.
 
@@ -414,11 +414,14 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T4 | `splits.json` đặt ở `configs/` (đi kèm wheel → Kaggle đọc được); `alce splits create` từ chối ghi đè; `load_splits`/`assert_no_leak` kiểm sha256 với `splits.expected_sha256`. `pilot_manifest.csv` (nhánh, annotator, làm đôi) để P3-T2; thứ tự đo ngẫu nhiên = `alce.pilot.sample.pilot_measurement_order` (sắp theo sha256(seed:image_id), không phụ thuộc phiên bản thư viện) | Annotator + quy tắc "cả 2 nhánh" chưa chốt (P3-T1) | Trưởng nhóm |
 | 2026-12-06 | P1-T5 | 64 thống kê (`image_statistics` v1) chỉ dùng thứ có lúc online: **44 từ box YOLO** (pre-label: conf, top2_margin, entropy, kích thước, chồng lấn, vị trí, độ phủ, đếm theo 9 lớp; box o2o dưới τ_pre; so o2o↔o2m: box o2m không có pre-label khớp = ứng viên FN) + **20 từ pixel** (ảnh thu 320×180: độ sáng, màu, độ nét Laplacian, mật độ cạnh, nhiễu). **Không** dùng GT, thuộc tính BDD (timeofday/weather) hay VLM. Lưu `outputs/image_statistics.parquet` (không thuộc mục 7, có `image_statistics_version`) | Mục 8/10 chỉ ghi "64 thống kê", chưa định nghĩa; Student cũng nhận đúng vector này | Claude Code (P1-T5) |
 | 2026-12-06 | P1-T5 | A0 = LightGBM, q_proxy dùng objective cross-entropy, t_proxy dùng L2 trên log1p(giây); fit trên `stage1_ids` (early stopping trên 10% stage1 tách theo seed), báo trên `stage1_val_ids`; `assert_no_leak` cấm pilot_test, calib, stage1_val. Kết quả (700 ảnh stage1_val): **q_proxy Spearman 0,814, MAE 0,079** (hằng số 0,156); **t_proxy Spearman 0,733, MAE 87,5 s** (hằng số 136,5 s, t_proxy prior). Chạy lại giống hệt. MLflow tự log nếu đã cài `.[train]` | Mốc so sánh cho A4 (M3) | Claude Code (P1-T5) |
+| 2026-12-06 | P0-T5 | Mỗi thành viên chạy **CVAT local riêng** (Docker, bản **2.74.1**, bật analytics); `cvat-sdk==2.74.1`. Lead chia việc bằng `pilot_manifest.csv`, mỗi người tự tạo task trên máy mình (P3-T2) và tự xuất thời gian, lead gộp (P3-T4/T6). Thông tin đăng nhập CVAT đọc từ `.env` (gitignore), dùng access token **không** read-only | Nhóm đã có sẵn 5 CVAT local | Trưởng nhóm |
+| 2026-12-06 | P0-T5 | S4: `segment_size=1`, import pre-label, gán assignee bằng `cvat-sdk` đều chạy; log sự kiện theo job xuất được, và CVAT tự tính `working_time`. 4 job thử: 3 cách đo lệch nhau 1–15 s (chủ yếu sau khi bấm Finish). Bỏ phương án dự phòng "bấm giờ bằng next_job_app" | `docs/spikes/cvat_time_logging.md` | Claude Code (P0-T5) |
 
 ## 14. Câu hỏi còn mở
 
 - [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_neck_and_head_hooks.md`
-- [ ] CVAT bản nào, log thời gian theo job lấy thế nào (S4)
+- [x] CVAT bản nào, log thời gian theo job lấy thế nào (S4): **2.74.1** + analytics; `POST /api/events/export` → CSV có `job_id` + timestamp; CVAT tự tính `send:working_time` — `docs/spikes/cvat_time_logging.md`
+- [ ] Định nghĩa `active_seconds` (khoảng giữa sự kiện client từ `load:job` tới completed, bỏ > 60 s; hay `working_time` của CVAT) — chốt ở P3-T1, kiểm bằng đồng hồ ở P3-T4
 - [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
 - [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)
 - [ ] Máy chủ production sau giai đoạn đồ án
