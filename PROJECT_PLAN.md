@@ -184,7 +184,7 @@ Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet;
 
 **yolo_preds.parquet** — `image_id`, `box_id:int`, `head:str{o2m,o2o}`, `cx,cy,w,h:float` (chuẩn hóa 0–1), `conf:float`, `coco_cls:int`, `bdd_cls:str|null`, `top2_margin:float`, `cls_entropy:float`, `is_prelabel:bool` (conf ≥ τ_pre)
 
-**targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int`, `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup, iou)`
+**targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int`, `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup|ignore, iou)`
 
 **splits.json** — `{stage1_ids, pilot_train_ids, pilot_test_ids, calib_ids, created_at, sha256}`
 
@@ -215,11 +215,12 @@ MIN_SIDE_PX = 10   # cạnh ngắn trên ảnh gốc 1280x720; GT nhỏ hơn b�
 ```
 
 **Matching & phân loại lỗi** (chỉ trên box `is_prelabel`, head o2m)
-1. Cost = 1 − IoU, ma trận (box × GT), **không xét lớp**; `scipy.optimize.linear_sum_assignment`.
+0. Đầu vào chỉ gồm box người sửa thấy: box lớp unmappable (`bdd_cls=None`) **bị loại** khỏi pre-label (không vào CVAT, không vào matching).
+1. Cost = 1 − IoU, ma trận (box × GT), **không xét lớp**; `scipy.optimize.linear_sum_assignment`. Cặp IoU < 0.5 nhận cost cấm (> tổng mọi cost hợp lệ) để solver ưu tiên **số cặp hợp lệ** trước, IoU sau.
 2. Cặp khớp có IoU < 0.5 → hủy cặp (box thành FP, GT thành FN).
-3. Cặp IoU ≥ 0.5: khác lớp → `cls`; cùng lớp và IoU < 0.75 → `loc` (vẫn tính TP); còn lại → TP.
-4. Box không khớp: nếu IoU ≥ 0.5 với một GT đã khớp → `dup`, ngược lại → FP.
-5. GT không khớp → FN (lưu tọa độ vào `fn_boxes`).
+3. Cặp IoU ≥ 0.5: khác lớp → `cls`; cùng lớp và IoU < 0.75 → `loc`; còn lại → TP. **Cả ba tính vào `tp`**; `n_cls`, `n_loc` là cờ con trong tp.
+4. Box không khớp: nếu IoU ≥ 0.5 với một GT đã khớp → `dup` (**tính vào `fp`**, cờ con `n_dup`); nếu IoU ≥ 0.5 với GT nhỏ → `ignore`; ngược lại → FP.
+5. GT không khớp → FN (lưu tọa độ vào `fn_boxes`). GT có cạnh ngắn < `MIN_SIDE_PX` là **vùng ignore**: không bao giờ là FN, không tham gia ghép, box nằm trên nó không tính TP/FP.
 
 **Q_proxy**
 ```
@@ -277,7 +278,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 ### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
 
 - [ ] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
-- [ ] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
+- [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
 - [ ] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
 - [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
 - [ ] **P1-T5** (TV1) `features/stats.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
@@ -391,6 +392,10 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | — | Khởi tạo plan v1 | — | — |
 | 2026-12-06 | — | Thêm `docs/ROADMAP.md`: lịch theo ngày (T1 = 07/12/2026), Gantt, đường găng, ngân sách GPU, cổng go/no-go; M4 kéo lên 02/02 vì Tết (06/02/2027) | Plan v1 thiếu lịch + phụ thuộc | Trưởng nhóm |
 | 2026-12-06 | P0-T1 | Môi trường: dùng Python có sẵn (local 3.13) + `venv`/`pip`, không bắt buộc `uv`/`conda`; mã giữ cú pháp py311, CI chạy 3.11 và 3.13. Config đóng gói vào wheel (`alce/_configs`) để Kaggle cài không-editable vẫn đọc được. CLI dùng `typer`. | Mục 3/5 chỉ là đề xuất môi trường; Kaggle cần 3.11 | Trưởng nhóm |
+| 2026-12-06 | P1-T2 | GT nhỏ hơn MIN_SIDE_PX = **vùng ignore** (box trùng lên không thành FP); nhãn box mới `ignore` trong `box_labels` | Không phạt oan detector khi bắt đúng vật nhỏ | Trưởng nhóm |
+| 2026-12-06 | P1-T2 | Box lớp unmappable **loại khỏi pre-label** (không CVAT, không matching; vẫn lưu ở yolo_preds) | Người sửa không thấy thì không tốn thời gian | Trưởng nhóm |
+| 2026-12-06 | P1-T2 | Hungarian dùng cost cấm cho cặp IoU < 0.5 (thay vì hủy sau) | 1−IoU thuần có thể đổi 1 cặp hợp lệ lấy 1 cặp bị hủy (vd P₁ 0.99/0.50, P₂ 0.50/0.40 → 1 TP thay vì 2) | Claude Code (P1-T2) |
+| 2026-12-06 | P1-T2 | `tp` gồm cả `loc` và `cls`; `fp` gồm cả `dup` | Mục 8 không nói rõ; nếu `cls` không phải TP thì 1 box sai lớp cho Q_proxy = 0, nặng như bỏ sót hoàn toàn, trái với trọng số 0.5 | Claude Code (P1-T2) — **cần nhóm xác nhận** |
 
 ## 14. Câu hỏi còn mở
 
@@ -403,8 +408,9 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:
 - [ ] Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1
 - [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
-- [ ] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — trước P1-T2
-- [ ] Box lớp unmappable có import vào CVAT / tham gia matching không (đề xuất: không) — trước P1-T2
+- [x] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — chốt ở P1-T2
+- [x] Box lớp unmappable có import vào CVAT / tham gia matching không — chốt **không** ở P1-T2
+- [ ] Xác nhận `tp` gồm `loc`+`cls`, `fp` gồm `dup` (ảnh hưởng Q_proxy, T_proxy, ℓ) — trước P1-T3
 - [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
 - [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
 - [ ] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label (đề xuất: `n_gt`)

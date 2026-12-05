@@ -15,10 +15,12 @@ dependencies = [
     "pyyaml>=6",
     "pydantic>=2",
     "typer>=0.12",
+    "numpy>=1.26",
+    "scipy>=1.11",   # linear_sum_assignment for matching (core logic)
 ]
 
 [project.optional-dependencies]
-data = ["numpy", "pandas", "pyarrow", "scipy"]
+data = ["pandas", "pyarrow"]
 vision = ["torch", "torchvision", "ultralytics", "transformers", "accelerate", "zarr"]
 vlm = ["transformers", "accelerate", "bitsandbytes"]
 train = ["lightgbm", "scikit-learn", "mlflow"]
