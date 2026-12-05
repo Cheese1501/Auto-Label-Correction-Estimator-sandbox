@@ -13,10 +13,10 @@
 | 1 | 07–13/12 | Phase 0 toàn bộ (repo, BDD, spikes S1–S6, họp chốt) | **M0** — CN 13/12 |
 | 2 | 14–20/12 | Phase 1: yolo_preds → matching → targets → **splits.json** → A0 | **M1** — CN 20/12 |
 | 3 | 21–27/12 | Chốt guideline CVAT (I9) + công cụ pilot; chạy cache Kaggle; VLM bắt đầu | — |
-| 4 | 28/12–03/01 | Pilot đợt 1 bắt đầu (Tết dương lịch → lịch đo nhẹ); dataset/model Student | — |
-| 5 | 04–10/01 | Pilot đợt 1 xong (~300); VLM xong + agreement; train A1–A2 | **M2** — CN 10/01 |
-| 6 | 11–17/01 | Pilot đợt 2; train A3–A4; API + worker | — |
-| 7 | 18–24/01 | Pilot đợt 2 (mục tiêu ≥ 600 ảnh); A4 vs A0 | **M3** — CN 24/01 |
+| 4 | 28/12–03/01 | Pilot (một đợt) bắt đầu (Tết dương lịch → lịch đo nhẹ); dataset/model Student | — |
+| 5 | 04–10/01 | Pilot tiếp; VLM xong + agreement; train A1–A2 | **M2** — CN 10/01 |
+| 6 | 11–17/01 | Pilot tiếp; train A3–A4; API + worker | — |
+| 7 | 18–24/01 | Pilot xong (mục tiêu 1000, tối thiểu 600 ảnh); A4 vs A0 | **M3** — CN 24/01 |
 | 8 | 25–31/01 | Fit T_proxy (P3-T6); Giai đoạn 2; calib + CRC | — |
 | 9 | 01–07/02 | Định tuyến; **xếp hàng ablation lên Kaggle trước Tết** | **M4** — Thứ Ba 02/02 |
 | 10 | 08–14/02 | **Tết Nguyên đán** (Mùng 1 = Thứ Bảy 06/02/2027) → tuần đệm, chỉ Kaggle chạy nền | — |
@@ -85,7 +85,7 @@
 S1 yolo hooks ─► P1-T1 yolo_preds ─► P1-T3 targets ─► P1-T4 splits.json (I1)
                          ▲                                    │
            P1-T2 matching┘                                    ▼
-P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo ≥ 600 ảnh
+P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo 600–1000 ảnh
                                                               │
                          P3-T6 fit T_proxy ◄──────────────────┘
                                 │
@@ -98,9 +98,9 @@ P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo 
 - S5 → P7-T1..T6 — không găng, cắt được phạm vi (xem §6).
 
 **Pilot đo người là tài nguyên chậm nhất.** Ước lượng:
-- ~600 ảnh, 10% làm cả 2 nhánh, 15% làm đôi → ≈ 750 lượt đo.
-- Correction ~60 s, Manual ~120 s (⚠ ước lượng) → ≈ 18–20 giờ người thuần, cộng 20 ảnh khởi động × 5 người.
-- Chia 5 người × 4 tuần (tuần 4–7) → **~1–1,5 giờ/người/tuần**. Lịch cố định: 2 phiên × 30–45 phút/tuần/người (phiên ≤ 60 phút theo P3-T1).
+- Lấy mẫu 1000 ảnh, đo **một đợt** theo thứ tự ngẫu nhiên; mục tiêu 1000, tối thiểu 600. 10% làm cả 2 nhánh, 15% làm đôi → ≈ 1250 lượt nếu đo đủ 1000.
+- Correction ~60 s, Manual ~120 s (⚠ ước lượng) → ≈ 28 giờ người thuần cho 1000 ảnh (≈ 17 giờ cho 600), cộng 20 ảnh khởi động × 5 người.
+- Chia 5 người × 4 tuần (tuần 4–7) → **~1,5 giờ/người/tuần** (tổng ~5–6 giờ/người). Phiên ≤ 60 phút theo P3-T1.
 - Theo dõi hằng tuần: số lượt hợp lệ (sau lọc khoảng nghỉ > 60 s) theo nhánh × tầng.
 
 ---
@@ -151,7 +151,7 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | S5 | 11/12 | YOLO + DINO + Student ≤ 30 ms (TRT FP16) | Bỏ DINO khỏi đường online, giữ trong ablation |
 | M1 | 20/12 | `splits.json` commit + `assert_no_leak` có test | **Không** bắt đầu pilot cho tới khi đạt |
 | P2-T4 | 10/01 | Spearman(VLM missed, FN) ≥ 0.3 | Chỉ dùng thuộc tính ngữ cảnh (quy tắc có sẵn) |
-| Pilot giữa kỳ | 17/01 | ≥ 300 lượt hợp lệ | Hạ mục tiêu về 500 ảnh (mức tối thiểu) |
+| Pilot giữa kỳ | 17/01 | ≥ 500 ảnh đã đo hợp lệ | Dừng ở 600 ảnh thay vì 1000 |
 | M3 | 24/01 | A4 vượt A0 trên tập kiểm tra nội bộ | A0 + routing là kết quả chính; Student là phụ |
 | M4 | 02/02 | Bộ ngưỡng routing gắn model_version | Dùng A0 cho routing; ablation giảm còn 1 seed |
 

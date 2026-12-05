@@ -58,7 +58,8 @@ Student là mạng nhỏ (~3–5M tham số) chạy trên đặc trưng **đóng
 | Backbone phụ | DINOv3 ViT-S/16, ảnh 640×352 → 880 patch, đóng băng | Thay SigLIP 2 / DINOv2 nếu license/thời gian buộc |
 | VLM teacher | Qwen3-VL-8B-Instruct 4-bit (chính), InternVL3.5-8B (phụ, tập con) | Có |
 | Matching IoU | khớp ≥ 0.5; lệch vị trí nếu 0.5 ≤ IoU < 0.75 | Có (ghi vào mục 13) |
-| Pilot | mục tiêu 600 ảnh (≥ 500 tối thiểu), 70/30, 15% làm đôi, 10% làm cả 2 nhánh | Quy mô đổi được, tỷ lệ chia thì không (I1) |
+| Pilot | lấy mẫu **1000 ảnh** trong `splits.json`, đo **một đợt** theo thứ tự ngẫu nhiên, tối thiểu 600 ảnh đo xong; 70/30, 15% làm đôi, 10% làm cả 2 nhánh | Chốt ở P1-T4, sau đó không đổi (I1) |
+| Pre-label | head **o2o** (one-to-one, top-k, không NMS) của YOLO26, conf ≥ τ_pre; head o2m chỉ lưu làm đặc trưng | Xem I5 |
 | Đo CVAT | 1 ảnh/job (`segment_size=1`) + trang "Ảnh tiếp theo" | Xem P3 |
 | α, π_max | α = 0.02; π_max = 0.10 cho pedestrian/rider | Có, qua config |
 | Huấn luyện | Kaggle T4×2 (~30 h GPU/tuần/tài khoản, phiên ≤ 12 h, output ≤ 20 GB) | — |
@@ -214,7 +215,7 @@ BDD_CLASSES = ["pedestrian","rider","car","truck","bus","train",
 MIN_SIDE_PX = 10   # cạnh ngắn trên ảnh gốc 1280x720; GT nhỏ hơn bị bỏ qua khi đếm FN
 ```
 
-**Matching & phân loại lỗi** (chỉ trên box `is_prelabel`, head o2m)
+**Matching & phân loại lỗi** (chỉ trên box `is_prelabel`, head **o2o**)
 0. Đầu vào chỉ gồm box người sửa thấy: box lớp unmappable (`bdd_cls=None`) **bị loại** khỏi pre-label (không vào CVAT, không vào matching).
 1. Cost = 1 − IoU, ma trận (box × GT), **không xét lớp**; `scipy.optimize.linear_sum_assignment`. Cặp IoU < 0.5 nhận cost cấm (> tổng mọi cost hợp lệ) để solver ưu tiên **số cặp hợp lệ** trước, IoU sau.
 2. Cặp khớp có IoU < 0.5 → hủy cặp (box thành FP, GT thành FN).
@@ -296,7 +297,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [ ] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=1`, import nhãn YOLO (chỉ nhánh correct), gán job theo `pilot_manifest.csv`, thứ tự ngẫu nhiên. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
 - [ ] **P3-T3** (TV2) `next_job_app.py`: một nút mở job chưa xong tiếp theo của người dùng + hiện tiến độ. **Xong khi:** 5 người dùng thử 10 ảnh mỗi người.
 - [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet`. **Xong khi:** so với đồng hồ bấm tay trên 10 job, lệch ≤ 10%.
-- [ ] **P3-T5** (cả nhóm) Đo đợt 1 (~300 ảnh), rồi đợt 2 (đến ≥ 600).
+- [ ] **P3-T5** (cả nhóm) Đo một đợt theo thứ tự ngẫu nhiên của `pilot_manifest.csv`: mục tiêu 1000 ảnh, tối thiểu 600. Chỉ bắt đầu sau khi P3-T3 (chạy thử) xuất được thời gian đúng.
 - [ ] **P3-T6** (TV2) `normalize.py` (ŝ_j) + `fit_cost.py` (NNLS/Huber trên **pilot_train only**) → cập nhật `t_proxy`, tăng `t_proxy_version`. **Xong khi:** báo R² 5-fold; trần nhiễu từ 15% ảnh làm đôi.
 
 ### Phase 4 — Student Giai đoạn 1 (Tuần 4–7) · Mốc M3
@@ -401,6 +402,8 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T2 | `tp` gồm cả `loc` và `cls`; `fp` gồm cả `dup` | Mục 8 không nói rõ; nếu `cls` không phải TP thì 1 box sai lớp cho Q_proxy = 0, nặng như bỏ sót hoàn toàn, trái với trọng số 0.5 | Claude Code (P1-T2) — **cần nhóm xác nhận** |
 | 2026-12-06 | P0-T2 | Dùng **nhãn BDD100K 2018** (`bdd100k_labels_images_val.json`, từ Kaggle `solesensei/solesensei_bdd100k`) thay cho Detection 2020; `bdd.py` đổi tên `person→pedestrian`, `bike→bicycle`, `motor→motorcycle` lúc đọc. Val: 10.000 ảnh, 185.526 box. | Máy chủ chính thức (dl.cv.ethz.ch) không truy cập được; nhóm chỉ cần dùng nhất quán một bản nhãn | Trưởng nhóm |
 | 2026-12-06 | P0-T2 | `paths.yaml`: thay `bdd_root` bằng `bdd_images` + `bdd_labels` (layout local và Kaggle khác nhau) | Kaggle mount dataset theo cấu trúc riêng | Claude Code (P0-T2) |
+| 2026-12-06 | P0-T3 | Pre-label = head **o2o** (top-k, không NMS); mục 8 sửa "head o2m" → "head o2o"; o2m chỉ lưu làm đặc trưng | Đúng thiết kế end-to-end của YOLO26, TensorRT đơn giản; S1 cho thấy `predict()` mặc định là o2m+NMS nên phải chọn rõ | Trưởng nhóm |
+| 2026-12-06 | — | Pilot: lấy mẫu 1000 ảnh, đo một đợt (tối thiểu 600) thay cho 600 ảnh/2 đợt | Nhóm muốn gán một lần; thứ tự ngẫu nhiên nên dừng sớm vẫn là mẫu đại diện | Trưởng nhóm |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
@@ -412,7 +415,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [ ] Máy chủ production sau giai đoạn đồ án
 
 Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:
-- [ ] Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1. S1: `predict()` mặc định của ultralytics 8.4.227 là o2m+NMS, `nms=False` mới là o2o; đề xuất o2o
+- [x] (chốt: **o2o**) Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1. S1: `predict()` mặc định của ultralytics 8.4.227 là o2m+NMS, `nms=False` mới là o2o; đề xuất o2o
 - [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
 - [x] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — chốt ở P1-T2
 - [x] Box lớp unmappable có import vào CVAT / tham gia matching không — chốt **không** ở P1-T2
