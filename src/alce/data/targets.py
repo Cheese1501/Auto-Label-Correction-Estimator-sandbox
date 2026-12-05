@@ -139,12 +139,8 @@ def summarize_targets(table: pa.Table, images: Sequence[BDDImage]) -> str:
         ),
         "q_proxy histogram (0.1 bins): "
         + " ".join(str(int(n)) for n in np.histogram(q, bins=np.linspace(0, 1, 11))[0]),
-        "t_proxy ({}): median {:.0f} s  p90 {:.0f} s  max {:.0f} s".format(
-            df.t_proxy_version.iloc[0],
-            df.t_proxy.median(),
-            df.t_proxy.quantile(0.9),
-            df.t_proxy.max(),
-        ),
+        f"t_proxy ({df.t_proxy_version.iloc[0]}): median {df.t_proxy.median():.0f} s  "
+        f"p90 {df.t_proxy.quantile(0.9):.0f} s  max {df.t_proxy.max():.0f} s",
     ]
     fn_cls = Counter(b[4] for s in df["fn_boxes"] for b in json.loads(s))
     gt_valid = Counter()
