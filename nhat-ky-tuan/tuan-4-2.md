@@ -1,4 +1,4 @@
-# Nhật ký tuần 4 (báo cáo lần 2) · 30/11 – 06/12/2026
+# Nhật ký tuần 4 
 
 **Lead tuần này:** @Đặng Trung Hiếu
 **Dữ liệu / task CVAT:** 10.000 ảnh BDD100K. Đợt đo thời gian gán nhãn gồm 1.000 ảnh, chia cho 5 người; mỗi người làm trên CVAT cài ở máy mình, 50 ảnh mỗi job.
@@ -7,7 +7,7 @@
 
 | Thành viên | Vị trí | Phân công tuần này |
 |---|---|---|
-| Đặng Trung Hiếu | Lead, build các phase | Viết code xử lý dữ liệu và công cụ đo thời gian gán nhãn |
+| Đặng Trung Hiếu | Lead | Viết code xử lý dữ liệu và công cụ đo thời gian gán nhãn |
 | Dương Quốc Huy | Dữ liệu | Kiểm tra lại dữ liệu và cách chia tập |
 | Hoàng Kim Chi | Gán nhãn CVAT | Kiểm tra hướng dẫn gán nhãn và công cụ trên CVAT |
 | Nguyễn Đức Anh | Mô hình ngôn ngữ - thị giác | Thử chạy các mô hình lớn |
@@ -37,7 +37,7 @@ Mức hoàn thành: ✅ xong **và đã qua review** · 🟡 đang làm (ghi %) 
 - Làm xong công cụ chia ảnh, tạo việc trên CVAT và tính thời gian từng ảnh.
 
 **Đang làm**
-- Kiểm tra công cụ tính thời gian bằng đồng hồ bấm tay.
+- Kiểm tra công cụ tính thời gian.
 - Các thành viên cài đặt và kiểm tra CVAT trên máy mình.
 - Thử chạy các mô hình lớn và đo tốc độ.
 - Review lại các phần đã làm.
