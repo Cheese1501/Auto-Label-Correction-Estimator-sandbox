@@ -13,15 +13,17 @@ Pilot đo **mất bao nhiêu giây để người sửa xong một ảnh**. Số
 
 | Quy tắc | Giá trị |
 |---|---|
-| Đơn vị đo | 1 ảnh = 1 job (`segment_size=1`); thời gian lấy từ log sự kiện CVAT |
-| Thứ tự | Theo `pilot_manifest.csv` (ngẫu nhiên, đã cố định); dùng nút "Ảnh tiếp theo" (`next_job_app`), không tự chọn ảnh |
+| Đơn vị đo | **50 ảnh/job**. Thời gian **từng ảnh** lấy từ log sự kiện CVAT: tính từ lúc chuyển tới ảnh đó tới lúc chuyển đi (sự kiện `change:frame`) |
+| Thứ tự | Ảnh trong job đã xếp sẵn theo thứ tự ngẫu nhiên của `pilot_manifest.csv`. Làm **lần lượt từ ảnh đầu**, chuyển ảnh bằng phím **F** (sau) / **D** (trước); không nhảy cóc, không bỏ qua ảnh |
+| Lưu | **Ctrl+S** sau mỗi ảnh (hoặc vài ảnh). Hết 50 ảnh: Save → Menu → **Finish the job** |
 | Khởi động | 20 ảnh đầu tiên của mỗi người **không tính** (làm quen công cụ) |
 | Khoảng nghỉ | Khoảng không có sự kiện > 60 s bị loại khỏi thời gian làm việc |
 | Phiên | ≤ 60 phút, sau đó nghỉ ≥ 10 phút ⚠ |
 | Hai nhánh | **Correct**: có sẵn pre-label YOLO, sửa lại cho đúng. **Manual**: ảnh trống, vẽ từ đầu |
 | Ảnh "cả 2 nhánh" | Người làm nhánh Manual **chưa từng thấy** ảnh đó ở nhánh Correct (phân người khác) ⚠ chốt ở P3-T1 |
 | Ảnh làm đôi (15%) | Hai người làm độc lập cùng một ảnh cùng nhánh, dùng để đo nhiễu giữa người |
-| Kết thúc ảnh | Bấm **Save**, rồi đổi trạng thái job sang **completed** ("Finish the job") |
+| Quay lại ảnh trước | Được phép nếu nhớ ra còn sót; thời gian được cộng dồn đúng vào ảnh đó |
+| Nghỉ | Làm **xong ảnh đang mở** rồi mới nghỉ. Nếu lỡ nghỉ giữa chừng, khoảng > 60 s không có thao tác sẽ tự bị loại |
 
 Mỗi người chạy CVAT trên máy của mình (localhost). Mọi người phải dùng **cùng phiên bản CVAT (2.74.1)** và **bật analytics**, nếu không sẽ không có log thời gian.
 
@@ -77,3 +79,4 @@ Trình tự gợi ý: nhìn toàn ảnh ở zoom vừa khung, xóa/sửa box sai
 - [ ] Ngưỡng "lệch rõ rệt" cần sửa: mô tả bằng ví dụ ảnh
 - [ ] Ảnh "cả 2 nhánh": phân công để người làm Manual chưa thấy ảnh (mục 14)
 - [ ] Mỗi người một CVAT local: kiểm tra mọi máy cùng phiên bản và có bật analytics (spike S4)
+- [ ] Ngưỡng coi một ảnh là "bị lướt qua" (không thao tác, hoặc thời gian quá ngắn) để loại khỏi dữ liệu

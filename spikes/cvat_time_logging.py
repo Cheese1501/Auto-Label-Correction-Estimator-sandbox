@@ -39,6 +39,13 @@ from alce.data.class_mapping import BDD_CLASSES
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_IMAGES = REPOSITORY_ROOT / "tests" / "fixtures" / "bdd" / "images"
 TASK_NAME = "alce-spike-s4"
+images_per_job = 1  # set by --images-per-job; 1 = one image per job
+
+
+def task_name() -> str:
+    return TASK_NAME if images_per_job == 1 else f"{TASK_NAME}-{images_per_job}-per-job"
+
+
 IMAGE_COUNT = 10
 PAUSE_LIMIT_SECONDS = 60.0  # gaps longer than this are breaks, not work (P3-T1 draft)
 
@@ -74,7 +81,7 @@ def connect():
 
 
 def find_spike_tasks(client) -> list:
-    return [task for task in client.tasks.list() if task.name == TASK_NAME]
+    return [task for task in client.tasks.list() if task.name == task_name()]
 
 
 def prelabel_shapes(image_names: list[str], frame_by_name: dict[str, int], label_ids: dict):
@@ -106,16 +113,16 @@ def prelabel_shapes(image_names: list[str], frame_by_name: dict[str, int], label
 def create_task() -> None:
     with connect() as client:
         if find_spike_tasks(client):
-            sys.exit(f"task '{TASK_NAME}' already exists; run 'delete' first")
+            sys.exit(f"task '{task_name()}' already exists; run 'delete' first")
         current_user = client.api_client.users_api.retrieve_self()[0]
         image_paths = sorted(FIXTURE_IMAGES.glob("*.jpg"))[:IMAGE_COUNT]
         task = client.tasks.create_from_data(
             spec=models.TaskWriteRequest(
-                name=TASK_NAME,
+                name=task_name(),
                 labels=[
                     models.PatchedLabelRequest(name=name, type="rectangle") for name in BDD_CLASSES
                 ],
-                segment_size=1,
+                segment_size=images_per_job,
             ),
             resource_type=ResourceType.LOCAL,
             resources=[str(path) for path in image_paths],
@@ -133,7 +140,7 @@ def create_task() -> None:
             client.jobs.retrieve(job.id).update({"assignee": current_user.id})
         print(
             f"task {task.id}: {len(image_paths)} images, {len(jobs)} jobs "
-            f"(segment_size=1: {len(jobs) == len(image_paths)}), {len(shapes)} pre-label boxes, "
+            f"(segment_size={images_per_job}), {len(shapes)} pre-label boxes, "
             f"all jobs assigned to '{current_user.username}'"
         )
         for job in sorted(jobs, key=lambda job: job.start_frame):
@@ -208,13 +215,44 @@ def compute_job_active_seconds(events: list[dict]) -> dict[int, dict]:
     return results
 
 
+def compute_frame_active_seconds(events: list[dict], first_frame: int = 0) -> dict[int, dict]:
+    """Per frame of multi-image jobs: each gap between consecutive client events is credited
+    to the frame shown at the start of the gap (frame changes come from `change:frame`
+    payload {"from", "to"}); gaps > PAUSE_LIMIT_SECONDS are dropped. Revisits add up."""
+    client_events = sorted(
+        (event for event in events if event["source"] == "client" and event.get("job_id")),
+        key=lambda event: _parse_timestamp(event["timestamp"]),
+    )
+    opened = [index for index, event in enumerate(client_events) if event["scope"] == "load:job"]
+    if not opened:
+        return {}
+    client_events = client_events[opened[0] :]
+    results: dict[int, dict] = defaultdict(
+        lambda: {"active_seconds": 0.0, "visit_count": 0, "excluded_pause_count": 0}
+    )
+    current_frame = first_frame
+    results[current_frame]["visit_count"] += 1
+    for event, next_event in zip(client_events[:-1], client_events[1:], strict=True):
+        if event["scope"] == "change:frame":
+            current_frame = int(json.loads(event["payload"])["to"])
+            results[current_frame]["visit_count"] += 1
+        gap = (
+            _parse_timestamp(next_event["timestamp"]) - _parse_timestamp(event["timestamp"])
+        ).total_seconds()
+        if gap <= PAUSE_LIMIT_SECONDS:
+            results[current_frame]["active_seconds"] += gap
+        else:
+            results[current_frame]["excluded_pause_count"] += 1
+    return dict(results)
+
+
 def export_events() -> None:
     with connect() as client:
         tasks = find_spike_tasks(client)
         if not tasks:
-            sys.exit(f"no task '{TASK_NAME}'; run 'create' first")
+            sys.exit(f"no task '{task_name()}'; run 'create' first")
         task_id = tasks[0].id
-        events_path = spike_output_directory() / "s4_events.csv"
+        events_path = spike_output_directory() / f"{task_name()}_events.csv"
         download_events_csv(client, task_id, events_path)
     with events_path.open(encoding="utf-8", newline="") as file:
         events = list(csv.DictReader(file))
@@ -223,7 +261,7 @@ def export_events() -> None:
         print(f"columns: {list(events[0])}")
     print("events per scope:", dict(Counter(event["scope"] for event in events).most_common()))
     job_times = compute_job_active_seconds(events)
-    times_path = spike_output_directory() / "s4_job_times.csv"
+    times_path = spike_output_directory() / f"{task_name()}_job_times.csv"
     with times_path.open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["job_id", *next(iter(job_times.values()), {}).keys()])
@@ -239,6 +277,22 @@ def export_events() -> None:
             f"pauses {values['excluded_pause_count']}"
         )
     print(f"{len(job_times)} of the task's jobs were opened in the UI")
+    if images_per_job > 1:
+        frame_times = compute_frame_active_seconds(events)
+        frames_path = spike_output_directory() / f"{task_name()}_frame_times.csv"
+        with frames_path.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["frame", "active_seconds", "visit_count", "excluded_pause_count"])
+            for frame, values in sorted(frame_times.items()):
+                writer.writerow([frame, *values.values()])
+        print(f"per-frame times -> {frames_path}")
+        for frame, values in sorted(frame_times.items()):
+            print(
+                f"  frame {frame}: active {values['active_seconds']:6.1f} s  "
+                f"visits {values['visit_count']}  pauses {values['excluded_pause_count']}"
+            )
+        total = sum(values["active_seconds"] for values in frame_times.values())
+        print(f"  sum over frames: {total:.1f} s")
 
 
 def delete_task() -> None:
@@ -247,7 +301,7 @@ def delete_task() -> None:
         for task in tasks:
             task.remove()
         remaining = find_spike_tasks(client)
-        print(f"deleted {len(tasks)} task(s); remaining '{TASK_NAME}' tasks: {len(remaining)}")
+        print(f"deleted {len(tasks)} task(s); remaining '{task_name()}' tasks: {len(remaining)}")
 
 
 def main() -> None:
@@ -255,7 +309,11 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("command", choices=["create", "export", "delete"])
-    command = parser.parse_args().command
+    parser.add_argument("--images-per-job", type=int, default=1)
+    arguments = parser.parse_args()
+    global images_per_job
+    images_per_job = arguments.images_per_job
+    command = arguments.command
     load_configuration("data")  # fail early if the package configuration is missing
     {"create": create_task, "export": export_events, "delete": delete_task}[command]()
 

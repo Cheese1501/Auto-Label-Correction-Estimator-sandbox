@@ -51,7 +51,7 @@
 | P2-T4 agreement | TV3 | | | | | ■ | | | | | | | |
 | P3-T1 chốt guideline (I9) | TV2 | | □ | ■ | | | | | | | | | |
 | P3-T2 cvat_setup | TV2 | | | ■ | | | | | | | | | |
-| P3-T3 next_job_app | TV5 hỗ trợ TV2 | | | ■ | | | | | | | | | |
+| ~~P3-T3 next_job_app~~ (bỏ 06/12: job 50 ảnh) | — | | | | | | | | | | | | |
 | P3-T4 export_times | TV2 | | | ■ | □ | | | | | | | | |
 | P3-T5 đo pilot | Cả nhóm | | | | ■ | ■ | ■ | ■ | □ | | | | |
 | P3-T6 normalize + fit_cost | TV2 | | | | | | □ | | ■ | | | | |
@@ -111,7 +111,7 @@ P0-T5 CVAT + S4 ─► P3-T1 guideline (I9) ─► P3-T2/T3/T4 ─► P3-T5 đo 
 |---|---|---|---|---|---|---|
 | 1 | P0-T2, S1 ⚠ quá tải | CVAT, S4 | S2, S3 | hỗ trợ S1 | S5 | P0-T1, P1-T2 |
 | 2 | P1-T1..T5 ⚠ quá tải | nháp guideline | P2-T2 | P2-T1 code | review splits | review P1, hỗ trợ P1-T4 |
-| 3 | A0 hoàn thiện | P3-T1..T4 ⚠ | P2-T3 | P2-T1 chạy | P3-T3, P7-T1 | chủ trì chốt guideline |
+| 3 | A0 hoàn thiện | P3-T1..T4 ⚠ | P2-T3 | P2-T1 chạy | P7-T1 | chủ trì chốt guideline |
 | 4–7 | đo pilot, hỗ trợ | đo + vận hành pilot | P2-T3/T4, đo | P4, đo | P7-T2/T3/T5, đo | đo, theo dõi tiến độ đo |
 | 8–9 | ablation A0 | P3-T6 | ablation KD | P5-T1 | P5-T2/T3 | xếp hàng ablation |
 | 11–12 | P6-T1, báo cáo | P7-T4 | báo cáo | P6-T1 | P6-T2/T3, P7-T6 | báo cáo, demo |
@@ -147,7 +147,7 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | S1 | 10/12 | Lấy được P3/P4/P5 + đầu ra 2 head | Chỉ dùng o2o + hook neck; ghi mục 13 |
 | S2 | 10/12 | License DINOv3 được duyệt, shape (1, 880, 384) | DINOv2-S/14 hoặc SigLIP 2 (mục 3 cho phép) |
 | S3 | 11/12 | ≥ 90% JSON hợp lệ, ≤ ~10 s/ảnh | Chỉ chạy VLM trên tập con ~3k; hoặc đổi InternVL |
-| S4 | 11/12 | Tạo task `segment_size=1` + xuất log thời gian bằng script | Bấm giờ bằng `next_job_app` (ghi start/stop phía app) |
+| S4 | 11/12 | Tạo task + xuất log thời gian bằng script (**đạt** 06/12; tách thời gian từng ảnh bằng `change:frame`) | Bấm giờ phía app (không cần nữa) |
 | S5 | 11/12 | YOLO + DINO + Student ≤ 30 ms (TRT FP16) | Bỏ DINO khỏi đường online, giữ trong ablation |
 | M1 | 20/12 | `splits.json` commit + `assert_no_leak` có test | **Không** bắt đầu pilot cho tới khi đạt |
 | P2-T4 | 10/01 | Spearman(VLM missed, FN) ≥ 0.3 | Chỉ dùng thuộc tính ngữ cảnh (quy tắc có sẵn) |

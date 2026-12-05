@@ -60,7 +60,7 @@ Student là mạng nhỏ (~3–5M tham số) chạy trên đặc trưng **đóng
 | Matching IoU | khớp ≥ 0.5; lệch vị trí nếu 0.5 ≤ IoU < 0.75 | Có (ghi vào mục 13) |
 | Pilot | lấy mẫu **1000 ảnh** trong `splits.json`, đo **một đợt** theo thứ tự ngẫu nhiên, tối thiểu 600 ảnh đo xong; 70/30, 15% làm đôi, 10% làm cả 2 nhánh | Chốt ở P1-T4, sau đó không đổi (I1) |
 | Pre-label | head **o2o** (one-to-one, top-k, không NMS) của YOLO26, conf ≥ τ_pre; head o2m chỉ lưu làm đặc trưng | Xem I5 |
-| Đo CVAT | 1 ảnh/job (`segment_size=1`) + trang "Ảnh tiếp theo" | Xem P3 |
+| Đo CVAT | **50 ảnh/job** (`segment_size=50`); thời gian **từng ảnh** tách bằng sự kiện `change:frame` trong log CVAT (đổi từ 1 ảnh/job ngày 2026-12-06, xem mục 13) | Chốt ở P3-T1 (I9) |
 | α, π_max | α = 0.02; π_max = 0.10 cho pedestrian/rider | Có, qua config |
 | Huấn luyện | Kaggle T4×2 (~30 h GPU/tuần/tài khoản, phiên ≤ 12 h, output ≤ 20 GB) | — |
 | Suy luận/dev | RTX 4050 6 GB, TensorRT FP16 | — |
@@ -130,8 +130,7 @@ alce/
 │   │   └── agreement.py           # độ khớp teacher–GT
 │   ├── pilot/
 │   │   ├── sample.py              # lấy mẫu phân tầng → pilot_manifest.csv
-│   │   ├── cvat_setup.py          # tạo task segment_size=1, import nhãn, gán job
-│   │   ├── next_job_app.py        # trang "Ảnh tiếp theo"
+│   │   ├── cvat_setup.py          # tạo task 50 ảnh/job, import nhãn, gán job
 │   │   ├── export_times.py        # log sự kiện → active_seconds
 │   │   ├── normalize.py           # ŝ_j
 │   │   └── fit_cost.py            # NNLS/Huber → hệ số T_proxy
@@ -293,11 +292,11 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ### Phase 3 — Pilot CVAT (Tuần 3–8)
 
-- [ ] **P3-T1** (TV2) Chốt guideline + giao thức đo (I9): 1 ảnh/job, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
-- [ ] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=1`, import nhãn YOLO (chỉ nhánh correct), gán job theo `pilot_manifest.csv`, thứ tự ngẫu nhiên. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
-- [ ] **P3-T3** (TV2) `next_job_app.py`: một nút mở job chưa xong tiếp theo của người dùng + hiện tiến độ. **Xong khi:** 5 người dùng thử 10 ảnh mỗi người.
-- [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet`. **Xong khi:** so với đồng hồ bấm tay trên 10 job, lệch ≤ 10%.
-- [ ] **P3-T5** (cả nhóm) Đo một đợt theo thứ tự ngẫu nhiên của `pilot_manifest.csv`: mục tiêu 1000 ảnh, tối thiểu 600. Chỉ bắt đầu sau khi P3-T3 (chạy thử) xuất được thời gian đúng.
+- [ ] **P3-T1** (TV2) Chốt guideline + giao thức đo (I9): 50 ảnh/job, thời gian từng ảnh theo `change:frame`, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
+- [ ] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=50`, ảnh sắp theo thứ tự ngẫu nhiên của `pilot_manifest.csv` (`sorting_method=predefined`), import nhãn YOLO (chỉ nhánh correct), gán job; kiểm tra CVAT đúng bản 2.74.1 + có analytics trước khi tạo. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
+- [x] ~~**P3-T3** (TV2) `next_job_app.py`~~ — **bỏ** (2026-12-06): job 50 ảnh, người gán nhãn chuyển ảnh bằng phím F trong CVAT.
+- [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet` (thời gian từng ảnh theo `change:frame`, gắn cờ `excluded` cho ảnh bị lướt qua: không có thao tác hoặc thời gian quá ngắn). **Xong khi:** so với đồng hồ bấm tay trên 10 ảnh, lệch ≤ 10%.
+- [ ] **P3-T5** (cả nhóm) Đo một đợt theo thứ tự ngẫu nhiên của `pilot_manifest.csv`: mục tiêu 1000 ảnh, tối thiểu 600. Chỉ bắt đầu sau khi P3-T4 (chạy thử) xuất được thời gian từng ảnh đúng.
 - [ ] **P3-T6** (TV2) `normalize.py` (ŝ_j) + `fit_cost.py` (NNLS/Huber trên **pilot_train only**) → cập nhật `t_proxy`, tăng `t_proxy_version`. **Xong khi:** báo R² 5-fold; trần nhiễu từ 15% ảnh làm đôi.
 
 ### Phase 4 — Student Giai đoạn 1 (Tuần 4–7) · Mốc M3
@@ -416,12 +415,13 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T5 | A0 = LightGBM, q_proxy dùng objective cross-entropy, t_proxy dùng L2 trên log1p(giây); fit trên `stage1_ids` (early stopping trên 10% stage1 tách theo seed), báo trên `stage1_val_ids`; `assert_no_leak` cấm pilot_test, calib, stage1_val. Kết quả (700 ảnh stage1_val): **q_proxy Spearman 0,814, MAE 0,079** (hằng số 0,156); **t_proxy Spearman 0,733, MAE 87,5 s** (hằng số 136,5 s, t_proxy prior). Chạy lại giống hệt. MLflow tự log nếu đã cài `.[train]` | Mốc so sánh cho A4 (M3) | Claude Code (P1-T5) |
 | 2026-12-06 | P0-T5 | Mỗi thành viên chạy **CVAT local riêng** (Docker, bản **2.74.1**, bật analytics); `cvat-sdk==2.74.1`. Lead chia việc bằng `pilot_manifest.csv`, mỗi người tự tạo task trên máy mình (P3-T2) và tự xuất thời gian, lead gộp (P3-T4/T6). Thông tin đăng nhập CVAT đọc từ `.env` (gitignore), dùng access token **không** read-only | Nhóm đã có sẵn 5 CVAT local | Trưởng nhóm |
 | 2026-12-06 | P0-T5 | S4: `segment_size=1`, import pre-label, gán assignee bằng `cvat-sdk` đều chạy; log sự kiện theo job xuất được, và CVAT tự tính `working_time`. 4 job thử: 3 cách đo lệch nhau 1–15 s (chủ yếu sau khi bấm Finish). Bỏ phương án dự phòng "bấm giờ bằng next_job_app" | `docs/spikes/cvat_time_logging.md` | Claude Code (P0-T5) |
+| 2026-12-06 | P0-T5 | **Giao thức đo đổi từ 1 ảnh/job sang 50 ảnh/job.** Thời gian từng ảnh = tổng khoảng giữa các sự kiện client khi ảnh đó đang hiện (ranh giới ảnh lấy từ `change:frame` {from, to}), bỏ khoảng > 60 s, quay lại ảnh thì cộng dồn. Thử 1 job 10 ảnh: tổng theo ảnh = tổng job = `working_time` CVAT (501,6 s). **Bỏ P3-T3** (`next_job_app`). Mục tiêu đo không đổi: số giây làm việc thật cho **từng ảnh** | 1 ảnh/job thao tác phiền (Save → Finish → mở job mới mỗi ảnh) và cộng thêm thời gian thao tác công cụ vào ảnh; làm liên tục nhiều ảnh giống gán nhãn thật hơn | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
 - [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_neck_and_head_hooks.md`
 - [x] CVAT bản nào, log thời gian theo job lấy thế nào (S4): **2.74.1** + analytics; `POST /api/events/export` → CSV có `job_id` + timestamp; CVAT tự tính `send:working_time` — `docs/spikes/cvat_time_logging.md`
-- [ ] Định nghĩa `active_seconds` (khoảng giữa sự kiện client từ `load:job` tới completed, bỏ > 60 s; hay `working_time` của CVAT) — chốt ở P3-T1, kiểm bằng đồng hồ ở P3-T4
+- [ ] Ngưỡng loại ảnh "bị lướt qua" trong job 50 ảnh (không có thao tác nào? thời gian < bao nhiêu giây?) — chốt ở P3-T1, kiểm bằng đồng hồ ở P3-T4
 - [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
 - [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)
 - [ ] Máy chủ production sau giai đoạn đồ án
