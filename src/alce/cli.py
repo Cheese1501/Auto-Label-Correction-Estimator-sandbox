@@ -16,6 +16,8 @@ bdd_app = typer.Typer(no_args_is_help=True, help="BDD100K labels: stats and test
 app.add_typer(bdd_app, name="bdd")
 yolo_app = typer.Typer(no_args_is_help=True, help="YOLO26 pre-label inference.")
 app.add_typer(yolo_app, name="yolo")
+targets_app = typer.Typer(no_args_is_help=True, help="Per-image targets (Q_proxy, T_proxy, FN).")
+app.add_typer(targets_app, name="targets")
 
 
 @app.command()
@@ -150,6 +152,42 @@ def yolo_stats(path: str = "") -> None:
         )
         ids = None
     typer.echo(summarize(table, float(meta[b"tau_pre"]), ids))
+
+
+@targets_app.command("build")
+def targets_build(yolo: str = "", out: str = "") -> None:
+    """Match pre-label boxes to GT -> targets.parquet, then print the distributions."""
+    from alce.data import bdd, schemas
+    from alce.data.matching import MatchParams
+    from alce.data.targets import CostCoefs, build_targets, summarize_targets
+    from alce.data.yolo_infer import image_ids_digest
+
+    outputs = config.resolve_path("outputs")
+    yolo_path = Path(yolo) if yolo else outputs / "yolo_preds.parquet"
+    out_path = Path(out) if out else outputs / "targets.parquet"
+    images = bdd.load_bdd_labels(config.resolve_path("bdd_labels"))
+    preds = schemas.read_parquet(yolo_path, schemas.YOLO_PREDS)
+    meta = preds.schema.metadata
+    if meta.get(b"image_ids_sha256", b"").decode() != image_ids_digest(
+        [im.image_id for im in images]
+    ):
+        typer.echo("yolo_preds was not run on exactly the labelled image set", err=True)
+        raise typer.Exit(code=1)
+
+    coefs = CostCoefs.from_config()
+    table = build_targets(images, preds, MatchParams.from_config(), coefs)
+    schemas.write_parquet(
+        table,
+        out_path,
+        schemas.TARGETS,
+        extra_metadata={
+            "yolo_preds_model_sha256": meta[b"model_sha256"].decode(),
+            "tau_pre": meta[b"tau_pre"].decode(),
+            "t_proxy_version": coefs.version,
+        },
+    )
+    typer.echo(f"wrote {table.num_rows} rows -> {out_path.as_posix()}")
+    typer.echo(summarize_targets(table, images))
 
 
 if __name__ == "__main__":

@@ -33,9 +33,29 @@ YOLO_PREDS = pa.schema(
     metadata={"table": "yolo_preds"},
 )
 
-_KEYS = {"yolo_preds": ("image_id", "box_id")}
+TARGETS = pa.schema(
+    [
+        pa.field("image_id", pa.string(), nullable=False),
+        pa.field("tp", pa.int32(), nullable=False),  # matched pairs incl. loc + cls
+        pa.field("fp", pa.int32(), nullable=False),  # unmatched boxes incl. dup
+        pa.field("fn", pa.int32(), nullable=False),
+        pa.field("n_loc", pa.int32(), nullable=False),
+        pa.field("n_cls", pa.int32(), nullable=False),
+        pa.field("n_dup", pa.int32(), nullable=False),
+        pa.field("n_ignored", pa.int32(), nullable=False),  # boxes on small-GT ignore regions
+        pa.field("n_gt", pa.int32(), nullable=False),  # GT excluding ignore regions
+        pa.field("q_proxy", pa.float64(), nullable=False),
+        pa.field("t_proxy", pa.float64(), nullable=True),
+        pa.field("t_proxy_version", pa.string(), nullable=False),
+        pa.field("fn_boxes", pa.string(), nullable=False),  # JSON [[cx,cy,w,h,bdd_cls], ...]
+        pa.field("box_labels", pa.string(), nullable=False),  # JSON {box_id: [label, iou]}
+    ],
+    metadata={"table": "targets"},
+)
+
+_KEYS = {"yolo_preds": ("image_id", "box_id"), "targets": ("image_id",)}
 _ALLOWED = {"yolo_preds": {"head": {"o2o", "o2m"}}}
-_UNIT_RANGE = {"yolo_preds": ("cx", "cy", "w", "h", "conf")}
+_UNIT_RANGE = {"yolo_preds": ("cx", "cy", "w", "h", "conf"), "targets": ("q_proxy",)}
 
 
 def _name(schema: pa.Schema) -> str:

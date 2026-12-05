@@ -185,7 +185,7 @@ Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet;
 
 **yolo_preds.parquet** — `image_id`, `box_id:int`, `head:str{o2m,o2o}`, `cx,cy,w,h:float` (chuẩn hóa 0–1), `conf:float`, `coco_cls:int`, `bdd_cls:str|null`, `top2_margin:float` (p lớp chọn − p lớp khác cao nhất), `cls_entropy:float` (nats, trên 80 xác suất lớp chuẩn hóa), `is_prelabel:bool` (head o2o **và** conf ≥ τ_pre **và** bdd_cls khác null). `box_id` duy nhất trong ảnh: o2o trước rồi o2m, mỗi head xếp theo conf giảm dần. Metadata: `model_sha256`, `n_images`, `image_ids_sha256` (ảnh không có box nào thì không có dòng)
 
-**targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int`, `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup|ignore, iou)`
+**targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int` (`tp` gồm loc+cls, `fp` gồm dup), `n_ignored:int` (box trên GT nhỏ), `n_gt:int` (GT trừ vùng ignore; dùng cho ℓ_i), `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup|ignore, iou)`
 
 **splits.json** — `{stage1_ids, pilot_train_ids, pilot_test_ids, calib_ids, created_at, sha256}`
 
@@ -280,7 +280,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 - [x] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
 - [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
-- [ ] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
+- [x] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
 - [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
 - [ ] **P1-T5** (TV1) `features/stats.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
 
@@ -404,6 +404,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P0-T2 | `paths.yaml`: thay `bdd_root` bằng `bdd_images` + `bdd_labels` (layout local và Kaggle khác nhau) | Kaggle mount dataset theo cấu trúc riêng | Claude Code (P0-T2) |
 | 2026-12-06 | P0-T3 | Pre-label = head **o2o** (top-k, không NMS); mục 8 sửa "head o2m" → "head o2o"; o2m chỉ lưu làm đặc trưng | Đúng thiết kế end-to-end của YOLO26, TensorRT đơn giản; S1 cho thấy `predict()` mặc định là o2m+NMS nên phải chọn rõ | Trưởng nhóm |
 | 2026-12-06 | P1-T1 | `yolo_preds.parquet`: định nghĩa `is_prelabel`, `box_id`, `top2_margin`, `cls_entropy` và metadata như mục 7; o2m NMS IoU 0.7; `ultralytics==8.4.227` pin. Kết quả 10.000 ảnh: 73.900 box pre-label (TB 7,39/ảnh, 349 ảnh không có box nào), 2 lần chạy giống hệt | Mục 7 chưa định nghĩa đủ các trường | Claude Code (P1-T1) |
+| 2026-12-06 | P1-T3 | `targets.parquet` thêm `n_ignored`, `n_gt` (schema v1 lần đầu ghi). Kết quả: q_proxy TB 0,446 (trung vị 0,465); FN rate traffic sign 98,7%, car 54% — FN chủ yếu ở vật nhỏ (car 10–20 px sót 92%, ≥ 80 px sót 8%) vì ảnh vào YOLO giảm 1/2; IoU khớp trung vị 0,846. t_proxy prior: trung vị 279 s | ℓ_i cần n_GT sau khi bỏ vùng ignore | Claude Code (P1-T3) |
 | 2026-12-06 | — | Pilot: lấy mẫu 1000 ảnh, đo một đợt (tối thiểu 600) thay cho 600 ảnh/2 đợt | Nhóm muốn gán một lần; thứ tự ngẫu nhiên nên dừng sớm vẫn là mẫu đại diện | Trưởng nhóm |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 
@@ -420,7 +421,8 @@ Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết 
 - [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
 - [x] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — chốt ở P1-T2
 - [x] Box lớp unmappable có import vào CVAT / tham gia matching không — chốt **không** ở P1-T2
-- [ ] Xác nhận `tp` gồm `loc`+`cls`, `fp` gồm `dup` (ảnh hưởng Q_proxy, T_proxy, ℓ) — trước P1-T3
+- [x] Xác nhận `tp` gồm `loc`+`cls`, `fp` gồm `dup` — nhóm đồng ý ở P1-T3
+- [ ] π_max cho pedestrian/rider: 26,4% ảnh có ≥ 1 FN pedestrian/rider; rider luôn thành `cls` (263/619 rider được khớp) — chốt trước P5-T3
 - [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
 - [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
 - [ ] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label (đề xuất: `n_gt`)

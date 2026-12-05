@@ -19,6 +19,7 @@ matching:
 
 min_side_px: 10           # I6: short side on original 1280x720 image
 
+t_proxy_version: prior-v1 # bump when P3-T6 fits new coefficients
 t_proxy_prior:            # seconds; replaced by fit in P3-T6
   t0: 10
   a_fp: 3
