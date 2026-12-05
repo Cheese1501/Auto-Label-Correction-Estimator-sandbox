@@ -42,7 +42,7 @@ pytest
 
 ## Quy ước
 
-Nhánh `feat/<task-id>-<mô-tả>`, commit `P1-T2: ...`, không commit dữ liệu/trọng số/cache. Xem mục 12 của PROJECT_PLAN.md.
+Làm việc trên nhánh `dev` (`git pull --rebase` trước khi push); `main` chỉ nhận `dev` khi đạt mốc. Commit `P1-T2: ...`, không commit dữ liệu/trọng số/cache. Xem mục 12 của PROJECT_PLAN.md.
 
 ## License
 

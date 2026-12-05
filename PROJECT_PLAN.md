@@ -366,7 +366,10 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ## 12. Quy ước làm việc
 
-- Nhánh: `main` luôn chạy được; `feat/<task-id>-<mô-tả>`; PR cần 1 review; squash merge.
+- Nhánh: chỉ hai nhánh.
+  - `dev`: mọi người commit thẳng hằng ngày. Trước khi push: `git pull --rebase`, chạy `ruff check .` và `pytest`. CI chạy trên mỗi push.
+  - `main`: chỉ nhận `dev` qua PR khi đạt mốc (M0…M6), CI xanh; luôn chạy được, dùng cho demo/nộp.
+  - Task chạm bất biến (P1-T4 splits, schema mục 7, class map, guideline CVAT): báo cả nhóm và nhờ 1 người đọc commit trước khi dùng kết quả.
 - Commit message: `P1-T2: Hungarian matching + tests`.
 - Mọi thí nghiệm log MLflow: config, git commit, version dataset/cache, seed, metric.
 - Kaggle Dataset tên `alce-<loại>-v<số>`; mỗi tài khoản dùng cho việc của chính người đó.
@@ -396,6 +399,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T2 | Box lớp unmappable **loại khỏi pre-label** (không CVAT, không matching; vẫn lưu ở yolo_preds) | Người sửa không thấy thì không tốn thời gian | Trưởng nhóm |
 | 2026-12-06 | P1-T2 | Hungarian dùng cost cấm cho cặp IoU < 0.5 (thay vì hủy sau) | 1−IoU thuần có thể đổi 1 cặp hợp lệ lấy 1 cặp bị hủy (vd P₁ 0.99/0.50, P₂ 0.50/0.40 → 1 TP thay vì 2) | Claude Code (P1-T2) |
 | 2026-12-06 | P1-T2 | `tp` gồm cả `loc` và `cls`; `fp` gồm cả `dup` | Mục 8 không nói rõ; nếu `cls` không phải TP thì 1 box sai lớp cho Q_proxy = 0, nặng như bỏ sót hoàn toàn, trái với trọng số 0.5 | Claude Code (P1-T2) — **cần nhóm xác nhận** |
+| 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
