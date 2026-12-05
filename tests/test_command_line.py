@@ -9,7 +9,7 @@ command_runner = CliRunner()
 def test_help_lists_command_groups():
     result = command_runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for group in ("config", "bdd", "yolo", "targets", "splits"):
+    for group in ("config", "bdd", "yolo", "targets", "splits", "features", "baseline"):
         assert group in result.output
 
 

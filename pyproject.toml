@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.11",   # linear_sum_assignment for matching (core logic)
     "pandas>=2",
     "pyarrow>=15",   # parquet data contracts (PROJECT_PLAN §7)
+    "pillow>=10",    # image statistics are computed online too
 ]
 
 [project.optional-dependencies]
@@ -29,7 +30,7 @@ train = ["lightgbm", "scikit-learn", "mlflow"]
 pilot = ["cvat-sdk"]
 export = ["onnx", "onnxruntime-gpu"]
 service = ["fastapi", "uvicorn", "redis", "rq", "psycopg", "prometheus-client"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "lightgbm"]   # lightgbm: A0 tests run in CI
 
 [project.scripts]
 alce = "alce.command_line:app"

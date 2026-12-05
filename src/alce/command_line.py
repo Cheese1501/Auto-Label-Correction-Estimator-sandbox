@@ -20,6 +20,10 @@ targets_app = typer.Typer(no_args_is_help=True, help="Per-image targets (Q_proxy
 app.add_typer(targets_app, name="targets")
 splits_app = typer.Typer(no_args_is_help=True, help="splits.json: create once (I1), inspect.")
 app.add_typer(splits_app, name="splits")
+features_app = typer.Typer(no_args_is_help=True, help="Per-image features (64 statistics).")
+app.add_typer(features_app, name="features")
+baseline_app = typer.Typer(no_args_is_help=True, help="Baselines (A0 LightGBM).")
+app.add_typer(baseline_app, name="baseline")
 
 
 def _default_output_path(file_name: str) -> Path:
@@ -259,6 +263,133 @@ def show_splits_statistics(splits_path: str = "", targets_path: str = "") -> Non
 
     splits = load_splits(Path(splits_path) if splits_path else None)
     typer.echo(summarize_splits(splits, _load_strata(targets_path)))
+
+
+@features_app.command("image-statistics")
+def build_image_statistics(
+    predictions_path: str = "", output_path: str = "", worker_count: int = 8
+) -> None:
+    """64 statistics per image (YOLO boxes + pixels) -> image_statistics.parquet."""
+    from alce.data import schemas
+    from alce.data.matching import MatchingParameters
+    from alce.features.image_statistics import (
+        IMAGE_STATISTICS_SCHEMA,
+        IMAGE_STATISTICS_VERSION,
+        build_image_statistics_table,
+    )
+
+    source = (
+        Path(predictions_path) if predictions_path else _default_output_path("yolo_preds.parquet")
+    )
+    destination = (
+        Path(output_path) if output_path else _default_output_path("image_statistics.parquet")
+    )
+    predictions = schemas.read_parquet(source, schemas.YOLO_PREDICTIONS_SCHEMA)
+    metadata = predictions.schema.metadata
+    tau_pre = float(metadata[b"tau_pre"])
+    images_directory = configuration.resolve_path("bdd_images")
+    image_ids = sorted(path.stem for path in images_directory.glob("*.jpg"))
+    table = build_image_statistics_table(
+        image_ids,
+        predictions,
+        images_directory,
+        tau_pre=tau_pre,
+        iou_match_threshold=MatchingParameters.from_configuration().iou_match_threshold,
+        worker_count=worker_count,
+        show_progress=True,
+    )
+    schemas.write_parquet(
+        table,
+        destination,
+        IMAGE_STATISTICS_SCHEMA,
+        extra_metadata={
+            "image_statistics_version": IMAGE_STATISTICS_VERSION,
+            "yolo_preds_model_sha256": metadata[b"model_sha256"].decode(),
+            "tau_pre": str(tau_pre),
+        },
+    )
+    typer.echo(f"wrote {table.num_rows} rows x 64 statistics -> {destination.as_posix()}")
+
+
+@baseline_app.command("a0")
+def run_a0_baseline(
+    statistics_path: str = "", targets_path: str = "", output_directory: str = ""
+) -> None:
+    """Train A0 (LightGBM) on stage1_ids, report Spearman / MAE on stage1_val_ids."""
+    import json
+
+    from alce.baseline.a0_lightgbm import A0Parameters, summarize_a0, train_and_evaluate_a0
+    from alce.data import schemas
+    from alce.data.splits import load_splits
+    from alce.features.image_statistics import IMAGE_STATISTICS_SCHEMA
+
+    statistics_source = (
+        Path(statistics_path)
+        if statistics_path
+        else _default_output_path("image_statistics.parquet")
+    )
+    targets_source = Path(targets_path) if targets_path else _default_output_path("targets.parquet")
+    destination = Path(output_directory) if output_directory else _default_output_path("a0")
+    image_statistics = (
+        schemas.read_parquet(statistics_source, IMAGE_STATISTICS_SCHEMA)
+        .to_pandas()
+        .set_index("image_id")
+    )
+    targets = schemas.read_parquet(targets_source, schemas.TARGETS_SCHEMA).to_pandas()
+    targets = targets.set_index("image_id")
+    parameters = A0Parameters.from_configuration()
+    splits = load_splits()
+    result = train_and_evaluate_a0(image_statistics, targets, splits, parameters)
+
+    destination.mkdir(parents=True, exist_ok=True)
+    for target_name, model in result.models.items():
+        model.save_model(str(destination / f"{target_name}_model.txt"))
+    run_record = {
+        "metrics": result.metrics,
+        "parameters": parameters.__dict__,
+        "splits_sha256": splits.sha256,
+        "image_statistics_version": image_statistics_version(statistics_source),
+    }
+    (destination / "metrics.json").write_text(json.dumps(run_record, indent=1), encoding="utf-8")
+    result.validation_predictions.to_parquet(destination / "stage1_val_predictions.parquet")
+    _log_a0_to_mlflow(run_record, destination)
+    typer.echo(summarize_a0(result))
+    typer.echo(f"wrote models, metrics.json, stage1_val_predictions -> {destination.as_posix()}")
+
+
+def image_statistics_version(path: Path) -> str:
+    import pyarrow.parquet as parquet
+
+    metadata = parquet.read_schema(path).metadata or {}
+    return metadata.get(b"image_statistics_version", b"?").decode()
+
+
+def _log_a0_to_mlflow(run_record: dict, artifact_directory: Path) -> None:
+    try:
+        import mlflow
+    except ImportError:
+        typer.echo("mlflow not installed (pip install -e '.[train]'): run not logged", err=True)
+        return
+    import subprocess
+
+    mlflow.set_tracking_uri(configuration.resolve_path("mlruns").as_uri())
+    mlflow.set_experiment("a0_lightgbm")
+    git_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    with mlflow.start_run():
+        mlflow.log_params(run_record["parameters"])
+        mlflow.set_tags(
+            {
+                "git_commit": git_commit,
+                "splits_sha256": run_record["splits_sha256"],
+                "image_statistics_version": run_record["image_statistics_version"],
+            }
+        )
+        for target_name in ("q_proxy", "t_proxy"):
+            for metric_name, value in run_record["metrics"][target_name].items():
+                mlflow.log_metric(f"{target_name}_{metric_name}", value)
+        mlflow.log_artifacts(str(artifact_directory))
 
 
 if __name__ == "__main__":
