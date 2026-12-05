@@ -19,7 +19,16 @@ matching:
 
 minimum_side_pixels: 10           # I6: short side on original 1280x720 image
 
-t_proxy_version: prior-v1         # bump when P3-T6 fits new coefficients
+splits:                           # P1-T4 -> configs/splits.json, created ONCE (I1)
+  seed: 0
+  pilot_image_count: 1000         # single measurement wave, >= 600 measured (§3)
+  pilot_test_fraction: 0.3        # pilot 70/30 -> pilot_train / pilot_test
+  calibration_image_count: 2000   # calib_ids, outside the pilot
+  stage1_validation_fraction: 0.1 # stage1_val_ids out of the remaining stage1 pool
+  # frozen checksum of the committed splits.json (created 2026-12-06, P1-T4)
+  expected_sha256: 2aa87f7af865ddc56550918fd6b641bb222b3b1af30ede21ef35cb9f1fcc68d7
+
+t_proxy_version: prior-v1        # bump when P3-T6 fits new coefficients
 t_proxy_prior:                    # seconds; replaced by fit in P3-T6
   fixed_seconds: 10               # t0
   seconds_per_false_positive: 3   # a

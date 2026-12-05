@@ -18,6 +18,8 @@ yolo_app = typer.Typer(no_args_is_help=True, help="YOLO26 pre-label inference.")
 app.add_typer(yolo_app, name="yolo")
 targets_app = typer.Typer(no_args_is_help=True, help="Per-image targets (Q_proxy, T_proxy, FN).")
 app.add_typer(targets_app, name="targets")
+splits_app = typer.Typer(no_args_is_help=True, help="splits.json: create once (I1), inspect.")
+app.add_typer(splits_app, name="splits")
 
 
 def _default_output_path(file_name: str) -> Path:
@@ -216,6 +218,47 @@ def build_targets(predictions_path: str = "", output_path: str = "") -> None:
     )
     typer.echo(f"wrote {table.num_rows} rows -> {destination.as_posix()}")
     typer.echo(summarize_targets(table, images))
+
+
+def _load_strata(targets_path: str) -> dict[str, str]:
+    from alce.data import bdd_labels, schemas
+    from alce.data.splits import build_strata
+
+    source = Path(targets_path) if targets_path else _default_output_path("targets.parquet")
+    images = bdd_labels.load_bdd_labels(configuration.resolve_path("bdd_labels"))
+    return build_strata(images, schemas.read_parquet(source, schemas.TARGETS_SCHEMA))
+
+
+@splits_app.command("create")
+def create_splits_file(targets_path: str = "", output_path: str = "") -> None:
+    """Stratified pilot / calib / stage1 split -> configs/splits.json (never overwrites)."""
+    from alce.data.splits import (
+        SplitParameters,
+        create_splits,
+        default_splits_path,
+        summarize_splits,
+        write_splits,
+    )
+
+    destination = Path(output_path) if output_path else default_splits_path()
+    if destination.exists():
+        typer.echo(f"{destination.as_posix()} exists; splits.json is created once (I1)", err=True)
+        raise typer.Exit(code=1)
+    strata = _load_strata(targets_path)
+    splits = create_splits(strata, SplitParameters.from_configuration())
+    write_splits(splits, destination)
+    typer.echo(f"wrote {destination.as_posix()}")
+    typer.echo(summarize_splits(splits, strata))
+    typer.echo(f"next: set splits.expected_sha256: {splits.sha256} in configs/data.yaml")
+
+
+@splits_app.command("statistics")
+def show_splits_statistics(splits_path: str = "", targets_path: str = "") -> None:
+    """Verify splits.json (checksum, disjoint sets) and compare strata per split."""
+    from alce.data.splits import load_splits, summarize_splits
+
+    splits = load_splits(Path(splits_path) if splits_path else None)
+    typer.echo(summarize_splits(splits, _load_strata(targets_path)))
 
 
 if __name__ == "__main__":

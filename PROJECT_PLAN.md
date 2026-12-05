@@ -187,7 +187,7 @@ Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet;
 
 **targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int` (`tp` gồm loc+cls, `fp` gồm dup), `n_ignored:int` (box trên GT nhỏ), `n_gt:int` (GT trừ vùng ignore; dùng cho ℓ_i), `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup|ignore, iou)`
 
-**splits.json** — `{stage1_ids, pilot_train_ids, pilot_test_ids, calib_ids, created_at, sha256}`
+**splits.json** (`configs/splits.json`) — `{stage1_ids, stage1_val_ids, pilot_train_ids, pilot_test_ids, calib_ids, created_at, sha256}`; 5 tập rời nhau, hợp lại = mọi ảnh có nhãn; `sha256` tính trên các danh sách id đã sắp xếp (không gồm `created_at`), giá trị đóng băng ghi ở `configs/data.yaml` → `splits.expected_sha256`
 
 **pilot_manifest.csv** — `image_id, branch{correct,manual}, annotator, order:int, is_double:bool, is_both_branch:bool, split{pilot_train,pilot_test}`
 
@@ -281,7 +281,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [x] **P1-T1** (TV1) `class_mapping.py`, `yolo_inference.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
 - [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
 - [x] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
-- [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
+- [x] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
 - [ ] **P1-T5** (TV1) `features/image_statistics.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
 
 ### Phase 2 — Cache đặc trưng & VLM teacher (Tuần 2–5) · Mốc M2
@@ -409,6 +409,9 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | — | Pilot: lấy mẫu 1000 ảnh, đo một đợt (tối thiểu 600) thay cho 600 ảnh/2 đợt | Nhóm muốn gán một lần; thứ tự ngẫu nhiên nên dừng sớm vẫn là mẫu đại diện | Trưởng nhóm |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 | 2026-12-06 | — | Quy tắc đặt tên không viết tắt (mục 12); đổi tên toàn bộ code đã có: `cli.py→command_line.py`, `config.py→configuration.py`, `bdd.py→bdd_labels.py`, `classmap.py→class_mapping.py`, `yolo_infer.py→yolo_inference.py`, `spikes/yolo_hooks.py→yolo_neck_and_head_hooks.py`; khóa config viết đầy đủ; lệnh CLI `alce bdd statistics`, `alce yolo inference`, `alce yolo statistics`. Tên cột schema mục 7 giữ nguyên (không đổi `SCHEMA_VERSION`) | Code dễ đọc cho cả nhóm | Trưởng nhóm |
+| 2026-12-06 | P1-T4 | `splits.json` thêm `stage1_val_ids` (10% phần stage1, phân tầng) làm tập kiểm tra nội bộ cho A0/A4; giữ `SCHEMA_VERSION = 1` vì file chưa từng được ghi (như tiền lệ P1-T3) | Tập kiểm tra nội bộ phải cố định từ đầu (I1) | Trưởng nhóm |
+| 2026-12-06 | P1-T4 | Tầng = timeofday × weather × tam phân vị `n_gt` (từ targets.parquet). Lấy mẫu phân tầng tỷ lệ (largest remainder), seed 0, theo thứ tự: pilot 1000 → pilot_test 300 / pilot_train 700 → calib 2000 → stage1_val 700 / stage1 6300. 5 tập rời nhau, đủ 10.000 ảnh. Pilot so với toàn tập: lệch lớn nhất 0,22 điểm % (timeofday), TVD theo tầng đầy đủ 0,007. sha256 `2aa87f7a…c68d7` | Chốt I1; `n_gt` không phụ thuộc detector | Claude Code (P1-T4) — **cần 1 người đọc commit (mục 12)** |
+| 2026-12-06 | P1-T4 | `splits.json` đặt ở `configs/` (đi kèm wheel → Kaggle đọc được); `alce splits create` từ chối ghi đè; `load_splits`/`assert_no_leak` kiểm sha256 với `splits.expected_sha256`. `pilot_manifest.csv` (nhánh, annotator, làm đôi) để P3-T2; thứ tự đo ngẫu nhiên = `alce.pilot.sample.pilot_measurement_order` (sắp theo sha256(seed:image_id), không phụ thuộc phiên bản thư viện) | Annotator + quy tắc "cả 2 nhánh" chưa chốt (P3-T1) | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
@@ -420,12 +423,12 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:
 - [x] (chốt: **o2o**) Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1. S1: `predict()` mặc định của ultralytics 8.4.227 là o2m+NMS, `nms=False` mới là o2o; đề xuất o2o
-- [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
+- [x] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 — chốt **có** ở P1-T4 (700 ảnh)
 - [x] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — chốt ở P1-T2
 - [x] Box lớp unmappable có import vào CVAT / tham gia matching không — chốt **không** ở P1-T2
 - [x] Xác nhận `tp` gồm `loc`+`cls`, `fp` gồm `dup` — nhóm đồng ý ở P1-T3
 - [ ] π_max cho pedestrian/rider: 26,4% ảnh có ≥ 1 FN pedestrian/rider; rider luôn thành `cls` (263/619 rider được khớp) — chốt trước P5-T3
 - [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
 - [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
-- [ ] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label (đề xuất: `n_gt`)
+- [x] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label — chốt `n_gt` ở P1-T4
 - [ ] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2)
