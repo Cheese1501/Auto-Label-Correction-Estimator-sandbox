@@ -484,6 +484,162 @@ def delete_cvat_tasks(
     typer.echo(f"deleted {len(deleted)} task(s): {deleted}")
 
 
+@cvat_app.command("export-times")
+def export_cvat_times(
+    package: str = typer.Option(..., help="Package folder (gives the annotator name)."),
+    test: bool = typer.Option(False, help="Use the -test tasks of a dry run."),
+    show_images: bool = typer.Option(False, help="Print the seconds of every image."),
+    output_path: str = "",
+) -> None:
+    """Member: per-image seconds from your CVAT event log -> cvat_times_<you>.parquet."""
+    import pandas as pd
+
+    from alce.data import schemas
+    from alce.pilot.cvat_setup import connect_to_cvat, find_tasks, task_name
+    from alce.pilot.export_times import (
+        TimeMeasurementParameters,
+        build_times_table,
+        compute_frame_times,
+        describe_task,
+        download_task_events,
+        read_events_csv,
+        summarize_times,
+        working_seconds_by_job,
+    )
+    from alce.pilot.manifest import read_manifest_csv
+    from alce.pilot.package import (
+        MANIFEST_FILE_NAME,
+        TASK_KINDS,
+        image_id_from_packaged_file_name,
+        read_package_information,
+    )
+
+    package_directory = Path(package)
+    information = read_package_information(package_directory)
+    annotator = information.annotator
+    manifest_rows = read_manifest_csv(
+        (package_directory / MANIFEST_FILE_NAME).read_text(encoding="utf-8")
+    )
+    parameters = TimeMeasurementParameters.from_configuration()
+    events_directory = _default_output_path("cvat_events")  # raw CSVs hold e-mails: keep local
+    destination = (
+        Path(output_path)
+        if output_path
+        else _default_output_path(f"cvat_times_{annotator}.parquet")
+    )
+    tables = []
+    with connect_to_cvat() as client:
+        names = {task_name(annotator, kind, test=test): kind for kind in TASK_KINDS}
+        tasks = sorted(find_tasks(client, set(names)), key=lambda task: task.id)
+        if not tasks:
+            typer.echo(f"no tasks named {sorted(names)} in this CVAT", err=True)
+            raise typer.Exit(code=1)
+        for task in tasks:
+            kind = names[task.name]
+            events_path = download_task_events(
+                client, task.id, events_directory / f"{task.name}_events.csv"
+            )
+            events = read_events_csv(events_path)
+            jobs, frame_file_names = describe_task(task)
+            frame_times = compute_frame_times(events, jobs, parameters)
+            table = build_times_table(
+                frame_times, frame_file_names, manifest_rows, annotator, kind, parameters
+            )
+            tables.append(table)
+            working = working_seconds_by_job(events)
+            typer.echo(f"{task.name}: {len(table)} images measured")
+            for position, job in enumerate(jobs, start=1):
+                job_rows = table[table["job_id"] == job.job_id]
+                state = "finished" if job.is_completed else "not finished"
+                typer.echo(
+                    f"  job {position} ({state}): {len(job_rows)} images, "
+                    f"{job_rows['active_seconds'].sum():.1f} s per-image sum, "
+                    f"CVAT working_time {working.get(job.job_id, 0.0):.1f} s"
+                )
+            if show_images:
+                frame_by_image = {
+                    image_id_from_packaged_file_name(name): frame
+                    for frame, name in frame_file_names.items()
+                }
+                for row in table.itertuples(index=False):
+                    typer.echo(
+                        f"    frame {frame_by_image[row.image_id]:>4}  {row.image_id}  "
+                        f"{row.active_seconds:7.1f} s  actions {row.n_actions:>3}  "
+                        f"visits {row.n_visits}  {row.exclude_reason or ''}"
+                    )
+    table = pd.concat(tables, ignore_index=True)
+    schemas.write_parquet(
+        schemas.pandas_to_table(table, schemas.CVAT_TIMES_SCHEMA),
+        destination,
+        schemas.CVAT_TIMES_SCHEMA,
+        extra_metadata={
+            "annotator": annotator,
+            "manifest_sha256": information.manifest_sha256,
+            "test_tasks": str(test),
+            **{key: str(value) for key, value in parameters.__dict__.items()},
+        },
+    )
+    typer.echo(summarize_times(table))
+    typer.echo(f"wrote {len(table)} rows -> {destination.as_posix()} (send this file to the lead)")
+
+
+@pilot_app.command("merge-times")
+def merge_cvat_times(
+    input_directory: str = typer.Option("", help="Folder with cvat_times_<name>.parquet files."),
+    output_path: str = "",
+) -> None:
+    """Lead: merge the members' cvat_times_<name>.parquet -> cvat_times.parquet."""
+    import pyarrow.parquet as parquet
+
+    from alce.data import schemas
+    from alce.pilot.export_times import merge_annotator_times, summarize_times
+    from alce.pilot.manifest import PilotParameters, load_pilot_manifest
+
+    source = Path(input_directory) if input_directory else _default_output_path("cvat_times")
+    destination = Path(output_path) if output_path else _default_output_path("cvat_times.parquet")
+    paths = sorted(source.glob("cvat_times_*.parquet"))
+    if not paths:
+        typer.echo(f"no cvat_times_*.parquet in {source.as_posix()}", err=True)
+        raise typer.Exit(code=1)
+    expected_sha256 = PilotParameters.from_configuration().expected_sha256
+    manifest = load_pilot_manifest()
+    measurement_keys = set(
+        zip(manifest["image_id"], manifest["annotator"], manifest["branch"], strict=True)
+    )
+    tables = []
+    for path in paths:
+        metadata = parquet.read_schema(path).metadata or {}
+        if metadata.get(b"manifest_sha256", b"").decode() != expected_sha256:
+            typer.echo(f"{path.name}: exported from another pilot manifest", err=True)
+            raise typer.Exit(code=1)
+        if metadata.get(b"test_tasks", b"False").decode() == "True":
+            typer.echo(f"{path.name}: comes from -test tasks, not the pilot", err=True)
+            raise typer.Exit(code=1)
+        table = schemas.read_parquet(path, schemas.CVAT_TIMES_SCHEMA).to_pandas()
+        unknown = (
+            set(zip(table["image_id"], table["annotator"], table["branch"], strict=True))
+            - measurement_keys
+        )
+        if unknown:
+            typer.echo(f"{path.name}: {len(unknown)} rows not in the pilot manifest", err=True)
+            raise typer.Exit(code=1)
+        tables.append(table)
+        typer.echo(f"{path.name}: {len(table)} rows")
+    try:
+        merged = merge_annotator_times(tables)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    schemas.write_parquet(
+        schemas.pandas_to_table(merged, schemas.CVAT_TIMES_SCHEMA),
+        destination,
+        schemas.CVAT_TIMES_SCHEMA,
+        extra_metadata={"manifest_sha256": expected_sha256, "source_files": len(paths)},
+    )
+    typer.echo(summarize_times(merged))
+    typer.echo(f"wrote {len(merged)} rows -> {destination.as_posix()}")
+
+
 def image_statistics_version(path: Path) -> str:
     import pyarrow.parquet as parquet
 

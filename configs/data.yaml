@@ -40,6 +40,11 @@ pilot:                            # P3-T2 -> configs/pilot_manifest.csv, created
   # frozen checksum of the committed pilot_manifest.csv (created 2026-12-06, P3-T2)
   expected_sha256: 2383faaa029298608ec7c6b2c6f39dd305d0856be7e028a0b1259a93370d06ac
 
+pilot_time_measurement:           # P3-T4 -> cvat_times.parquet (protocol P0-T7, I9)
+  pause_limit_seconds: 60         # gap between events longer than this = break, not work
+  skimmed_image_seconds: 3        # image < this AND no annotation action -> excluded "skimmed"
+  pass_through_seconds: 3         # revisit < this with no action = navigation, adds no time
+
 t_proxy_version: prior-v1       # bump when P3-T6 fits new coefficients
 t_proxy_prior:                    # seconds; replaced by fit in P3-T6
   fixed_seconds: 10               # t0

@@ -54,8 +54,38 @@ TARGETS_SCHEMA = pa.schema(
     metadata={"table": "targets"},
 )
 
-_PRIMARY_KEYS = {"yolo_preds": ("image_id", "box_id"), "targets": ("image_id",)}
-_ALLOWED_VALUES = {"yolo_preds": {"head": {"o2o", "o2m"}}}
+CVAT_TIMES_SCHEMA = pa.schema(
+    [
+        pa.field("image_id", pa.string(), nullable=False),
+        pa.field("annotator", pa.string(), nullable=False),
+        pa.field("branch", pa.string(), nullable=False),  # correct | manual
+        pa.field("job_id", pa.int32(), nullable=False),  # job id in the member's own CVAT
+        pa.field("active_seconds", pa.float64(), nullable=False),
+        pa.field("n_events", pa.int32(), nullable=False),  # client events while on screen
+        pa.field("n_actions", pa.int32(), nullable=False),  # annotation-changing events
+        pa.field("n_visits", pa.int32(), nullable=False),  # times the image was opened
+        pa.field("start_ts", pa.timestamp("ms", tz="UTC"), nullable=False),
+        pa.field("end_ts", pa.timestamp("ms", tz="UTC"), nullable=False),
+        pa.field("excluded", pa.bool_(), nullable=False),
+        pa.field("exclude_reason", pa.string(), nullable=True),  # warmup|in_progress|skimmed
+        pa.field("s_hat", pa.float64(), nullable=True),  # annotator speed, P3-T6
+        pa.field("t_norm", pa.float64(), nullable=True),  # active_seconds / s_hat, P3-T6
+    ],
+    metadata={"table": "cvat_times"},
+)
+
+_PRIMARY_KEYS = {
+    "yolo_preds": ("image_id", "box_id"),
+    "targets": ("image_id",),
+    "cvat_times": ("image_id", "annotator", "branch"),
+}
+_ALLOWED_VALUES = {
+    "yolo_preds": {"head": {"o2o", "o2m"}},
+    "cvat_times": {
+        "branch": {"correct", "manual"},
+        "exclude_reason": {None, "warmup", "in_progress", "skimmed"},
+    },
+}
 _UNIT_INTERVAL_COLUMNS = {
     "yolo_preds": ("cx", "cy", "w", "h", "conf"),
     "targets": ("q_proxy",),
@@ -102,6 +132,17 @@ def validate_table(table: pa.Table, schema: pa.Schema) -> None:
         )
         if compute.any(compute.or_(unmappable_prelabel, wrong_head_prelabel)).as_py():
             raise ValueError("is_prelabel rows must be o2o and mappable (bdd_cls not null)")
+    if table_name == "cvat_times" and table.num_rows:
+        has_reason = compute.is_valid(table["exclude_reason"])
+        if not compute.all(compute.equal(has_reason, table["excluded"])).as_py():
+            raise ValueError("excluded rows need an exclude_reason, kept rows must have none")
+        if compute.any(compute.less(table["active_seconds"], 0)).as_py():
+            raise ValueError("negative active_seconds")
+
+
+def pandas_to_table(frame, schema: pa.Schema) -> pa.Table:
+    """DataFrame -> Arrow table with exactly `schema`'s columns and types."""
+    return pa.Table.from_pandas(frame[schema.names], schema=schema, preserve_index=False)
 
 
 def write_parquet(

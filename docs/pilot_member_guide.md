@@ -115,7 +115,27 @@ Quy tắc đo:
 
 Thời gian đi vắng tự bị loại (khoảng không thao tác > 60 s); ảnh đang dở được cộng tiếp đúng vào ảnh đó.
 
-Xuất thời gian để gửi lead: lệnh sẽ có ở P3-T4, hướng dẫn bổ sung sau.
+## 9. Xuất thời gian gửi lead
+
+Khi lead yêu cầu (thường là cuối mỗi ngày làm, và lần cuối khi xong cả 6 job):
+```
+alce cvat export-times --package outputs\pilot_packages\<tên>
+```
+- Lệnh tải log sự kiện từ CVAT của bạn vào `outputs\cvat_events\` (file này có **email**, **không** gửi đi), rồi tính số giây từng ảnh vào `outputs\cvat_times_<tên>.parquet`.
+- Gửi lead **chỉ** file `cvat_times_<tên>.parquet` (không chứa email).
+- Mỗi job in ra "per-image sum" và "CVAT working_time": hai số phải gần nhau (lệch vài giây). Lệch nhiều thì báo lead.
+- Ảnh đang mở của job **chưa** Finish được đánh dấu `in_progress` và chưa tính; lần xuất sau (khi đã làm tiếp) nó sẽ được tính. Xuất lại bao nhiêu lần cũng được, file mới thay file cũ.
+- Thêm `--show-images` để xem số giây từng ảnh.
+
+### Kiểm tra bằng đồng hồ bấm tay (P3-T4, chỉ người được lead nhờ)
+
+1. `alce cvat setup --package outputs\pilot_packages\<tên> --limit 10` (nếu chưa có task `-test`).
+2. Mở job của `alce-pilot-<tên>-correct-test`, làm 10 ảnh như thật. Mỗi ảnh bấm đồng hồ: **bắt đầu** khi ảnh hiện ra, **dừng** ngay lúc bấm F sang ảnh sau; ghi lại giây từng ảnh (frame 0–9). Hết 10 ảnh: Save → Finish the job.
+3. `alce cvat export-times --package outputs\pilot_packages\<tên> --test --show-images`
+4. Gửi lead bảng 2 cột: đồng hồ / số lệnh in ra, cho 10 ảnh. Đạt khi tổng lệch ≤ 10%.
+5. Xóa: `alce cvat delete --package outputs\pilot_packages\<tên> --test`.
+
+Lead gộp file của cả nhóm: đặt các `cvat_times_<tên>.parquet` vào `outputs\cvat_times\` rồi chạy `alce pilot merge-times` → `outputs\cvat_times.parquet`.
 
 ## Lỗi thường gặp
 
