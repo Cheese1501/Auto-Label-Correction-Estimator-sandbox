@@ -49,24 +49,29 @@ Bật Docker Desktop, chạy CVAT như mọi khi, mở http://localhost:8080 và
 
 ## 4. Nhận gói ảnh
 
-Lead gửi file `<tên>.zip` (khoảng 15 MB). Giải nén ra một thư mục cố định, ví dụ `C:\alce\pilot\`, sẽ được `C:\alce\pilot\<tên>\` gồm `warmup\`, `correct\`, `manual\`, `prelabels.json`, `package.json`.
+Lead gửi file `<tên>.zip` (khoảng 15 MB). Giải nén vào thư mục **`outputs\pilot_packages\` bên trong repo** (tạo thư mục nếu chưa có). Thư mục `outputs/` không bị commit, nên ảnh không lọt lên Git.
+
+Code **không tự tìm** gói ảnh: các lệnh bên dưới nhận đường dẫn qua `--package`.
+
+Kiểm tra: trong `outputs\pilot_packages\<tên>\` phải thấy **`package.json` nằm ngay bên trong**, cùng `prelabels.json`, `manifest.csv`, `warmup\`, `correct\`, `manual\`.
+Windows "Extract All" hay tạo thừa một tầng (`<tên>\<tên>\`): nếu vậy, chuyển nội dung lên một tầng.
 **Không** đổi tên hay xóa file trong đó.
 
 ## 5. Chạy thử (10 ảnh) rồi xóa
 
 ```
-alce cvat setup --package C:\alce\pilot\<tên> --limit 10
+alce cvat setup --package outputs\pilot_packages\<tên> --limit 10
 ```
 Mở một link job in ra, thấy ảnh và box là được. Sau đó xóa:
 ```
-alce cvat delete --package C:\alce\pilot\<tên> --test
+alce cvat delete --package outputs\pilot_packages\<tên> --test
 ```
 Lệnh chỉ xóa task tên `alce-pilot-<tên>-...-test`, không đụng task khác trong CVAT của bạn.
 
 ## 6. Tạo task thật
 
 ```
-alce cvat setup --package C:\alce\pilot\<tên>
+alce cvat setup --package outputs\pilot_packages\<tên>
 ```
 Tạo 3 task:
 
@@ -120,4 +125,5 @@ Xuất thời gian để gửi lead: lệnh sẽ có ở P3-T4, hướng dẫn b
 | `403 Forbidden` khi setup | Token đang "Read only": tạo token mới bỏ tick đó |
 | `PROBLEM: CVAT version …` | Cài đúng CVAT 2.74.1 |
 | `PROBLEM: analytics is off` | Chạy CVAT kèm phần analytics (có container `cvat_clickhouse`, `cvat_vector`) |
-| `tasks already exist` | Đã tạo rồi. Muốn làm lại: `alce cvat delete --package …` (**mất** phần đã gán), hỏi lead trước |
+| Lỗi không tìm thấy `package.json` | Sai đường dẫn `--package`, hoặc giải nén thừa một tầng thư mục (xem bước 4) |
+| `tasks already exist` | Đã tạo rồi. Muốn làm lại: `alce cvat delete --package outputs\pilot_packages\<tên>` (**mất** phần đã gán), hỏi lead trước |
