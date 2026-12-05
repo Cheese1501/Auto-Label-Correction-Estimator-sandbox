@@ -17,11 +17,13 @@ dependencies = [
     "typer>=0.12",
     "numpy>=1.26",
     "scipy>=1.11",   # linear_sum_assignment for matching (core logic)
+    "pandas>=2",
+    "pyarrow>=15",   # parquet data contracts (PROJECT_PLAN §7)
 ]
 
 [project.optional-dependencies]
-data = ["pandas", "pyarrow"]
-vision = ["torch", "torchvision", "ultralytics", "transformers", "accelerate", "zarr"]
+# ultralytics pinned: head selection behaviour differs between versions (S1).
+vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers", "accelerate", "zarr"]
 vlm = ["transformers", "accelerate", "bitsandbytes"]
 train = ["lightgbm", "scikit-learn", "mlflow"]
 pilot = ["cvat-sdk"]

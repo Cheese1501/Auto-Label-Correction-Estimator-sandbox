@@ -183,7 +183,7 @@ Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet;
 
 **images.parquet** — `image_id`, `width:int`, `height:int`, `timeofday:str`, `weather:str`, `scene:str`, `n_gt:int`, `stratum:str`
 
-**yolo_preds.parquet** — `image_id`, `box_id:int`, `head:str{o2m,o2o}`, `cx,cy,w,h:float` (chuẩn hóa 0–1), `conf:float`, `coco_cls:int`, `bdd_cls:str|null`, `top2_margin:float`, `cls_entropy:float`, `is_prelabel:bool` (conf ≥ τ_pre)
+**yolo_preds.parquet** — `image_id`, `box_id:int`, `head:str{o2m,o2o}`, `cx,cy,w,h:float` (chuẩn hóa 0–1), `conf:float`, `coco_cls:int`, `bdd_cls:str|null`, `top2_margin:float` (p lớp chọn − p lớp khác cao nhất), `cls_entropy:float` (nats, trên 80 xác suất lớp chuẩn hóa), `is_prelabel:bool` (head o2o **và** conf ≥ τ_pre **và** bdd_cls khác null). `box_id` duy nhất trong ảnh: o2o trước rồi o2m, mỗi head xếp theo conf giảm dần. Metadata: `model_sha256`, `n_images`, `image_ids_sha256` (ảnh không có box nào thì không có dòng)
 
 **targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int`, `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup|ignore, iou)`
 
@@ -278,7 +278,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
 
-- [ ] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
+- [x] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
 - [x] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
 - [ ] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
 - [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
@@ -403,6 +403,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P0-T2 | Dùng **nhãn BDD100K 2018** (`bdd100k_labels_images_val.json`, từ Kaggle `solesensei/solesensei_bdd100k`) thay cho Detection 2020; `bdd.py` đổi tên `person→pedestrian`, `bike→bicycle`, `motor→motorcycle` lúc đọc. Val: 10.000 ảnh, 185.526 box. | Máy chủ chính thức (dl.cv.ethz.ch) không truy cập được; nhóm chỉ cần dùng nhất quán một bản nhãn | Trưởng nhóm |
 | 2026-12-06 | P0-T2 | `paths.yaml`: thay `bdd_root` bằng `bdd_images` + `bdd_labels` (layout local và Kaggle khác nhau) | Kaggle mount dataset theo cấu trúc riêng | Claude Code (P0-T2) |
 | 2026-12-06 | P0-T3 | Pre-label = head **o2o** (top-k, không NMS); mục 8 sửa "head o2m" → "head o2o"; o2m chỉ lưu làm đặc trưng | Đúng thiết kế end-to-end của YOLO26, TensorRT đơn giản; S1 cho thấy `predict()` mặc định là o2m+NMS nên phải chọn rõ | Trưởng nhóm |
+| 2026-12-06 | P1-T1 | `yolo_preds.parquet`: định nghĩa `is_prelabel`, `box_id`, `top2_margin`, `cls_entropy` và metadata như mục 7; o2m NMS IoU 0.7; `ultralytics==8.4.227` pin. Kết quả 10.000 ảnh: 73.900 box pre-label (TB 7,39/ảnh, 349 ảnh không có box nào), 2 lần chạy giống hệt | Mục 7 chưa định nghĩa đủ các trường | Claude Code (P1-T1) |
 | 2026-12-06 | — | Pilot: lấy mẫu 1000 ảnh, đo một đợt (tối thiểu 600) thay cho 600 ảnh/2 đợt | Nhóm muốn gán một lần; thứ tự ngẫu nhiên nên dừng sớm vẫn là mẫu đại diện | Trưởng nhóm |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 

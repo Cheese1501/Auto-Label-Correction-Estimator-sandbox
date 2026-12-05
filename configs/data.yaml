@@ -4,6 +4,9 @@ detector:
   model: yolo26s.pt       # ultralytics assets v8.4.0 (I4)
   sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
   neck_layers: [16, 19, 22]   # P3/P4/P5, S1
+  prelabel_head: o2o          # decision 2026-12-06: top-k, no NMS
+  max_det: 300
+  o2m_nms_iou: 0.7            # o2m head is stored as features only
   imgsz: 640
   rect: true
 
