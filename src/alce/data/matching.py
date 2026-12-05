@@ -60,7 +60,8 @@ class MatchCounts:
 @dataclass(frozen=True)
 class MatchResult:
     labels: list[str]  # per box: tp | loc | cls | fp | dup | ignore
-    ious: np.ndarray  # per box: IoU with its matched / dup / ignored GT; fp -> max IoU with valid GT
+    # per box: IoU with its matched / dup / ignored GT; fp -> max IoU with any valid GT
+    ious: np.ndarray
     gt_index: list[int | None]  # per box: matched GT index (original indexing)
     fn_indices: list[int]
     counts: MatchCounts
