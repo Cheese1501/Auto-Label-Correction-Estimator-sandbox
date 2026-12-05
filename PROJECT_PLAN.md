@@ -1,0 +1,411 @@
+# ALCE — Auto-Label Correction Estimator · Project Plan cho Claude Code
+
+> File này là nguồn sự thật duy nhất (single source of truth) để thực thi dự án.
+> Tài liệu nghiên cứu đầy đủ (lý do, lý thuyết, tài liệu tham khảo) nằm ở `docs/Ke_hoach_Nghien_cuu_Auto-Label_Correction_Estimator.docx`.
+> Khi hai tài liệu mâu thuẫn: **file này thắng** và phải ghi lại ở mục 13 (Nhật ký quyết định).
+
+---
+
+## 0. Cách dùng file này
+
+**Với người trong nhóm**
+1. Đặt file này ở gốc repo. Đặt bản Word vào `docs/`.
+2. Mỗi phiên Claude Code chỉ làm **một task** (ví dụ `P1-T3`). Mở đầu phiên bằng câu:
+   `Đọc PROJECT_PLAN.md, lập plan cho task P1-T3, chưa code.` Duyệt plan xong mới cho code.
+3. Xong task: chạy đúng phần "Kiểm tra xong" của task đó, đánh dấu `[x]`, ghi thay đổi vào mục 13 nếu có.
+
+**Với Claude Code (quy tắc làm việc)**
+- Làm đúng phạm vi task được giao; không tự mở rộng sang task khác.
+- Logic lõi (matching, Q_proxy, T_proxy, chuẩn hóa annotator, CRC, kiểm tra rò rỉ) phải có **unit test viết trước**.
+- Không hard-code đường dẫn; mọi tham số đọc từ `configs/*.yaml`.
+- Không được vi phạm mục 2 (Bất biến). Nếu task đòi phá một bất biến, **dừng lại và hỏi**.
+- Mọi thứ đánh dấu `⚠ VERIFY` là giả định chưa kiểm chứng: kiểm chứng trước khi dựa vào.
+- Khi sửa một quyết định ở mục 3, thêm một dòng vào mục 13.
+
+---
+
+## 1. Mục tiêu (một đoạn)
+
+Với mỗi ảnh BDD100K và bộ box pre-label từ YOLO26 (pre-trained COCO, không fine-tune), dự đoán:
+**Q** (chất lượng bộ nhãn, 0–1), **T_sửa** (giây để người sửa xong, P50 và P90), **T_vẽ_mới**, và **số lỗi** (FP, FN, lệch, sai lớp).
+Sau đó định tuyến ảnh vào **Auto-Accept / Human Correction / Manual**, sao cho tổng thời gian người nhỏ nhất, tỷ lệ lỗi tồn dư trong Auto-Accept ≤ α = 2%, và ảnh nghi sót pedestrian/rider không bao giờ vào Auto-Accept.
+Student là mạng nhỏ (~3–5M tham số) chạy trên đặc trưng **đóng băng** của YOLO26 (P3/P4/P5) và DINOv3 ViT-S/16. VLM chỉ chạy offline.
+
+---
+
+## 2. Bất biến — KHÔNG được phá
+
+| # | Bất biến | Lý do |
+|---|---|---|
+| I1 | `splits.json` tạo **một lần** ở P1-T4, có sha256, commit vào repo. Không ai chia lại. | Chống rò rỉ, kết quả so sánh được |
+| I2 | Ảnh `pilot_test_ids` **không xuất hiện** trong bất kỳ bước train, chọn hyperparameter, fit hệ số, calibration hay chọn ngưỡng nào. | Rò rỉ làm kết quả giả |
+| I3 | Mọi script train/calib phải gọi `alce.data.splits.assert_no_leak()` trước khi chạy. | Bắt lỗi I2 tự động |
+| I4 | YOLO26 **không fine-tune**; trọng số pre-trained COCO cố định một phiên bản (ghi hash). | Đó là mô hình pre-label thật |
+| I5 | `τ_pre = 0.25` là ngưỡng conf cho **bộ nhãn người sửa thấy**; đổi = phải chạy lại toàn bộ target. | Target phụ thuộc trực tiếp |
+| I6 | Class map COCO→BDD và ngưỡng kích thước tối thiểu (cạnh ngắn ≥ 10 px ảnh gốc) dùng **giống hệt** ở: matching GT, guideline CVAT, đánh giá. | Đếm FN phải nhất quán |
+| I7 | VLM **không bao giờ** nằm trong đường online. | Latency |
+| I8 | Schema ở mục 7 chỉ đổi qua PR có review + tăng version schema. | 5 người dùng chung dữ liệu |
+| I9 | Guideline CVAT + giao thức đo chốt ở P3-T1 **trước** khi đo ảnh đầu tiên được tính. | Dữ liệu đo không đo lại được |
+
+---
+
+## 3. Quyết định đã chốt & giá trị mặc định
+
+| Mục | Giá trị | Có thể đổi? |
+|---|---|---|
+| Detector | YOLO26-s, `imgsz=640`, rect (đầu vào ~640×384) | Chỉ trong ablation phụ |
+| Lưu box | conf ≥ 0.05 (làm đặc trưng); pre-label = conf ≥ 0.25 | 0.05 đổi được; 0.25 xem I5 |
+| Backbone phụ | DINOv3 ViT-S/16, ảnh 640×352 → 880 patch, đóng băng | Thay SigLIP 2 / DINOv2 nếu license/thời gian buộc |
+| VLM teacher | Qwen3-VL-8B-Instruct 4-bit (chính), InternVL3.5-8B (phụ, tập con) | Có |
+| Matching IoU | khớp ≥ 0.5; lệch vị trí nếu 0.5 ≤ IoU < 0.75 | Có (ghi vào mục 13) |
+| Pilot | mục tiêu 600 ảnh (≥ 500 tối thiểu), 70/30, 15% làm đôi, 10% làm cả 2 nhánh | Quy mô đổi được, tỷ lệ chia thì không (I1) |
+| Đo CVAT | 1 ảnh/job (`segment_size=1`) + trang "Ảnh tiếp theo" | Xem P3 |
+| α, π_max | α = 0.02; π_max = 0.10 cho pedestrian/rider | Có, qua config |
+| Huấn luyện | Kaggle T4×2 (~30 h GPU/tuần/tài khoản, phiên ≤ 12 h, output ≤ 20 GB) | — |
+| Suy luận/dev | RTX 4050 6 GB, TensorRT FP16 | — |
+| Ngôn ngữ | Python 3.11, PyTorch | — |
+| License | Repo công khai theo **AGPL-3.0** (do YOLO26) | Đổi chỉ khi có Enterprise License |
+
+---
+
+## 4. Những thứ PHẢI kiểm chứng trước (Phase 0 spikes)
+
+Mỗi spike ra một ghi chú ngắn trong `docs/spikes/<tên>.md` (đã thử gì, kết quả, số đo, quyết định).
+
+| ID | Câu hỏi | Kết quả cần có |
+|---|---|---|
+| S1 ⚠ | YOLO26-s: index các layer neck xuất P3/P4/P5? Số kênh C3/C4/C5 thật? Lấy được đầu ra **cả hai head** (one-to-one và one-to-many) bằng API nào? | Script `spikes/yolo_hooks.py` in shape thật trên 5 ảnh; cách lấy 2 head |
+| S2 ⚠ | DINOv3 ViT-S/16: tên model trên Hugging Face, quy trình chấp nhận license, cách lấy patch token (bỏ CLS + register) | Shape `(1, 880, 384)` cho ảnh 640×352 |
+| S3 ⚠ | Qwen3-VL-8B 4-bit trên Kaggle T4: giây/ảnh (2 ảnh/prompt), % JSON hợp lệ trên 20 ảnh, VRAM | Bảng số đo; chọn vLLM hay transformers |
+| S4 ⚠ | Bản CVAT nhóm cài: log sự kiện có timestamp theo job không? Xuất bằng API nào? `segment_size=1` + gán assignee bằng `cvat-sdk` chạy được không? | 1 task 10 ảnh tạo bằng script, log thời gian xuất ra CSV |
+| S5 ⚠ | Latency trên RTX 4050: YOLO26-s và DINOv3-S ở PyTorch FP32 và TensorRT FP16 (warm-up 50 ảnh, đo P50/P95) | Bảng ms + VRAM; xác nhận ngân sách ≤ 30 ms |
+| S6 ⚠ | Dung lượng cache thật / ảnh (theo C3–C5 thật) → số shard Kaggle cần | Con số GB cho 10.000 ảnh |
+
+---
+
+## 5. Môi trường
+
+- **Local (RTX 4050):** Python 3.11, CUDA theo driver; `uv` hoặc `conda`. Docker + NVIDIA Container Toolkit cho phần service.
+- **Kaggle:** notebook mỏng, chỉ `pip install` repo (từ GitHub) rồi gọi CLI. **Không viết logic trong notebook.**
+- Phụ thuộc chính (pin version thật sau S1–S5): `torch`, `torchvision`, `ultralytics`, `transformers`, `accelerate`, `bitsandbytes` hoặc `vllm`, `scipy`, `numpy`, `pandas`, `pyarrow`, `zarr`, `lightgbm`, `scikit-learn`, `mlflow`, `cvat-sdk`, `onnx`, `onnxruntime-gpu`, `tensorrt`, `fastapi`, `uvicorn`, `redis`, `rq` (hoặc `celery`), `psycopg`, `pydantic`, `pytest`, `ruff`.
+- Seed: mọi script nhận `--seed`; mặc định 0; ablation chạy seeds {0, 1, 2}.
+
+---
+
+## 6. Cấu trúc repo
+
+```
+alce/
+├── PROJECT_PLAN.md                # file này
+├── README.md
+├── LICENSE                        # AGPL-3.0
+├── pyproject.toml
+├── configs/
+│   ├── paths.yaml                 # local / kaggle / server
+│   ├── data.yaml                  # τ_pre, IoU, class map, min size
+│   ├── student.yaml               # kiến trúc + loss weights
+│   ├── train_stage1.yaml
+│   ├── train_stage2.yaml
+│   └── routing.yaml               # α, π_max, κ, lưới τ
+├── src/alce/
+│   ├── data/
+│   │   ├── bdd.py                 # đọc nhãn BDD, thuộc tính
+│   │   ├── classmap.py            # COCO→BDD (I6)
+│   │   ├── yolo_infer.py          # chạy YOLO26, 2 head, hooks
+│   │   ├── matching.py            # Hungarian + phân loại lỗi
+│   │   ├── targets.py             # Q_proxy, T_proxy, fn_boxes
+│   │   ├── splits.py              # tạo splits + assert_no_leak (I1–I3)
+│   │   └── schemas.py             # pydantic/pyarrow schema (mục 7)
+│   ├── features/
+│   │   ├── cache_yolo.py          # P3/P4/P5 → zarr shard
+│   │   ├── cache_dino.py
+│   │   ├── box_tokens.py          # F_box, RoIAlign
+│   │   ├── heatmap.py             # 12 kênh
+│   │   └── stats.py               # 64 thống kê
+│   ├── vlm/
+│   │   ├── render_som.py          # Set-of-Mark
+│   │   ├── prompt.py              # prompt + JSON schema
+│   │   ├── run_teacher.py         # có checkpoint, chạy tiếp được
+│   │   └── agreement.py           # độ khớp teacher–GT
+│   ├── pilot/
+│   │   ├── sample.py              # lấy mẫu phân tầng → pilot_manifest.csv
+│   │   ├── cvat_setup.py          # tạo task segment_size=1, import nhãn, gán job
+│   │   ├── next_job_app.py        # trang "Ảnh tiếp theo"
+│   │   ├── export_times.py        # log sự kiện → active_seconds
+│   │   ├── normalize.py           # ŝ_j
+│   │   └── fit_cost.py            # NNLS/Huber → hệ số T_proxy
+│   ├── baseline/
+│   │   └── a0_lightgbm.py
+│   ├── model/
+│   │   ├── student.py             # 4 khối fusion + heads
+│   │   ├── fn_queries.py
+│   │   ├── losses.py
+│   │   └── hungarian_set.py       # matching FN-query ↔ FN GT
+│   ├── train/
+│   │   ├── dataset.py             # đọc cache + augment nhãn
+│   │   ├── stage1.py
+│   │   └── stage2.py
+│   ├── calib/
+│   │   ├── isotonic.py
+│   │   ├── cqr.py
+│   │   └── crc.py
+│   ├── routing/
+│   │   ├── policy.py
+│   │   └── optimize.py            # chọn τ_manual
+│   ├── eval/
+│   │   ├── metrics.py
+│   │   ├── bootstrap.py
+│   │   └── simulate_routing.py
+│   ├── export/
+│   │   ├── to_onnx.py
+│   │   └── build_trt.py
+│   └── cli.py                     # `alce <lệnh>`
+├── service/                       # production (Phase 7)
+│   ├── api/  worker/  routing/  web/
+│   └── docker-compose.yml
+├── kaggle/                        # notebook mỏng, mỗi job một file
+├── spikes/                        # code thử nghiệm Phase 0
+├── tests/
+│   ├── fixtures/                  # 20 ảnh + nhãn nhỏ để test nhanh
+│   └── test_*.py
+└── docs/
+    ├── Ke_hoach_Nghien_cuu_...docx
+    ├── spikes/
+    └── cvat_guideline.md
+```
+
+---
+
+## 7. Hợp đồng dữ liệu (schema v1)
+
+Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet; ghi `schema_version` vào metadata file.
+
+**images.parquet** — `image_id`, `width:int`, `height:int`, `timeofday:str`, `weather:str`, `scene:str`, `n_gt:int`, `stratum:str`
+
+**yolo_preds.parquet** — `image_id`, `box_id:int`, `head:str{o2m,o2o}`, `cx,cy,w,h:float` (chuẩn hóa 0–1), `conf:float`, `coco_cls:int`, `bdd_cls:str|null`, `top2_margin:float`, `cls_entropy:float`, `is_prelabel:bool` (conf ≥ τ_pre)
+
+**targets.parquet** — `image_id`, `tp,fp,fn,n_loc,n_cls,n_dup:int`, `q_proxy:float`, `t_proxy:float|null` (null tới khi fit P3-T6), `t_proxy_version:str`, `fn_boxes:str(JSON list [cx,cy,w,h,bdd_cls])`, `box_labels:str(JSON: box_id → tp|fp|loc|cls|dup, iou)`
+
+**splits.json** — `{stage1_ids, pilot_train_ids, pilot_test_ids, calib_ids, created_at, sha256}`
+
+**pilot_manifest.csv** — `image_id, branch{correct,manual}, annotator, order:int, is_double:bool, is_both_branch:bool, split{pilot_train,pilot_test}`
+
+**cvat_times.parquet** — `image_id, annotator, branch, job_id, active_seconds:float, n_events:int, start_ts, end_ts, excluded:bool, exclude_reason:str|null, s_hat:float, t_norm:float`
+
+**vlm_labels.jsonl** — mỗi dòng: `image_id, teacher, sample_idx, valid_json:bool, verdict:{boxes[], missed_per_cell[3][3], occlusion_level, scene_difficulty, lighting}, agree_score:float|null`
+
+**predictions.parquet** — `image_id, model_version, fold:int|null, q_hat, q_cal, t50, t90, t90_cqr, t_manual, n_fp_hat, n_fn_hat, n_loc_hat, n_cls_hat, p_fn_person, route:str`
+
+**Feature cache** — zarr, một store mỗi shard: `yolo_p3`, `yolo_p45`, `dino`; mảng fp16 index theo `image_id`; kèm `manifest.json` (shape, dtype, model hash, ngày tạo).
+
+---
+
+## 8. Định nghĩa lõi (viết thành code đúng như dưới)
+
+**Class map (I6)**
+```python
+COCO_TO_BDD = {"person": "pedestrian", "bicycle": "bicycle", "car": "car",
+               "motorcycle": "motorcycle", "bus": "bus", "train": "train",
+               "truck": "truck", "traffic light": "traffic light",
+               "stop sign": "traffic sign"}
+# lớp COCO khác → bdd_cls = None (vẫn lưu, cờ unmappable)
+BDD_CLASSES = ["pedestrian","rider","car","truck","bus","train",
+               "motorcycle","bicycle","traffic light","traffic sign"]
+MIN_SIDE_PX = 10   # cạnh ngắn trên ảnh gốc 1280x720; GT nhỏ hơn bị bỏ qua khi đếm FN
+```
+
+**Matching & phân loại lỗi** (chỉ trên box `is_prelabel`, head o2m)
+1. Cost = 1 − IoU, ma trận (box × GT), **không xét lớp**; `scipy.optimize.linear_sum_assignment`.
+2. Cặp khớp có IoU < 0.5 → hủy cặp (box thành FP, GT thành FN).
+3. Cặp IoU ≥ 0.5: khác lớp → `cls`; cùng lớp và IoU < 0.75 → `loc` (vẫn tính TP); còn lại → TP.
+4. Box không khớp: nếu IoU ≥ 0.5 với một GT đã khớp → `dup`, ngược lại → FP.
+5. GT không khớp → FN (lưu tọa độ vào `fn_boxes`).
+
+**Q_proxy**
+```
+q_proxy = 2*TP / (2*TP + FP + FN + 0.5*n_loc + 0.5*n_cls)   # 0 box & 0 GT → 1.0
+```
+
+**T_proxy**
+```
+t_proxy = t0 + a*FP + b*n_loc + c*n_cls + d*FN + e*TP
+```
+Prior (trước khi có pilot): `t0=10, a=3, b=6, c=4, d=25, e=2` (giây; chỉ là điểm xuất phát). Sau P3: fit bằng NNLS (hệ số ≥ 0), so thêm HuberRegressor; báo R² trên 5-fold.
+
+**Chuẩn hóa annotator**
+```
+log T_ij = log T_i + log s_j + ε
+log ŝ_j = median_i(log T_ij − log T̄_i), lặp đến hội tụ, ràng buộc Σ_j log ŝ_j = 0
+t_norm = T_ij / ŝ_j
+```
+
+**Lỗi tồn dư một ảnh (cho CRC)**
+```
+ℓ_i = (FP + FN + n_loc + n_cls) / max(1, n_GT + FP)        ∈ [0, 1]
+```
+
+**CRC chọn τ_accept**
+```
+R̂(τ) = (1/n) Σ_i 1[q_cal_i ≥ τ] · ℓ_i
+τ_accept = min{ τ : (n/(n+1))·R̂(τ) + 1/(n+1) ≤ α }
+```
+
+**Định tuyến**
+```
+if p_fn_person > π_max:            không được Auto-Accept
+if q_cal ≥ τ_accept (và được phép): AUTO_ACCEPT
+elif t_sửa / t_manual ≥ τ_manual:   MANUAL
+else:                               CORRECTION
+```
+
+---
+
+## 9. Các phase và task
+
+Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CVAT · TV3 VLM · TV4 Student · TV5 Routing&Product.
+
+### Phase 0 — Khởi động & spikes (Tuần 1) · Mốc M0
+
+- [x] **P0-T1** (TV4) Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test. **Xong khi:** `pytest` chạy xanh với test rỗng; `alce --help` chạy.
+- [ ] **P0-T2** (TV1) Tải BDD100K val, viết `bdd.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
+- [ ] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_hooks.md` có shape thật + cách lấy 2 head.
+- [ ] **P0-T4** (TV3) Spike S2, S3.
+- [ ] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
+- [ ] **P0-T6** (TV5) Spike S5.
+- [ ] **P0-T7** (cả nhóm) Họp chốt guideline + giá trị mục 3. Cập nhật mục 13.
+
+### Phase 1 — Dữ liệu, target, baseline (Tuần 1–2) · Mốc M1
+
+- [ ] **P1-T1** (TV1) `classmap.py`, `yolo_infer.py`: chạy YOLO26-s trên 10.000 ảnh → `yolo_preds.parquet`. **Xong khi:** schema validate; đếm box hợp lý; chạy lại cho kết quả giống hệt.
+- [ ] **P1-T2** (TV1) `matching.py` **test trước**: case tham lam-sai (P₁: 0.70/0.60, P₂: 0.65/0.00 → phải ra 2 TP), dup, cls, loc, ảnh rỗng. **Xong khi:** test xanh.
+- [ ] **P1-T3** (TV1) `targets.py` → `targets.parquet` (t_proxy theo prior). **Xong khi:** phân phối q_proxy, FN theo lớp được in ra; traffic sign có FN cao (kỳ vọng do I6).
+- [ ] **P1-T4** (TV1) `pilot/sample.py` + `splits.py`: chọn pilot phân tầng (timeofday × weather × tam phân vị mật độ box), chia 70/30, chọn `calib_ids` (≥ 2.000 ảnh ngoài pilot). Tạo `splits.json` + sha256, **commit (I1)**. **Xong khi:** `assert_no_leak` có test; phân phối tầng của pilot ≈ toàn tập.
+- [ ] **P1-T5** (TV1) `features/stats.py` (64 thống kê) + `baseline/a0_lightgbm.py` dự đoán q_proxy và t_proxy. **Xong khi:** có Spearman/MAE của A0 trên tập kiểm tra nội bộ (không đụng pilot_test).
+
+### Phase 2 — Cache đặc trưng & VLM teacher (Tuần 2–5) · Mốc M2
+
+- [ ] **P2-T1** (TV4) `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`. **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
+- [ ] **P2-T2** (TV3) `render_som.py` + `prompt.py` (JSON schema cố định). **Xong khi:** 20 ảnh mẫu render đúng, prompt duyệt bởi 1 người khác.
+- [ ] **P2-T3** (TV3) `run_teacher.py` có checkpoint JSONL, chạy tiếp sau khi phiên Kaggle bị ngắt; greedy toàn bộ ảnh, thêm 2 mẫu cho ~3.000 ảnh. **Xong khi:** ≥ 95% JSON hợp lệ.
+- [ ] **P2-T4** (TV3) `agreement.py`: Spearman giữa tổng `missed_per_cell` của VLM và FN thật trên ~500 ảnh. **Quy tắc:** < 0.3 → chỉ dùng thuộc tính ngữ cảnh. Ghi kết luận vào mục 13.
+
+### Phase 3 — Pilot CVAT (Tuần 3–8)
+
+- [ ] **P3-T1** (TV2) Chốt guideline + giao thức đo (I9): 1 ảnh/job, 20 ảnh khởi động không tính, lọc khoảng nghỉ > 60 s, phiên ≤ 60 phút.
+- [ ] **P3-T2** (TV2) `cvat_setup.py`: mỗi annotator × nhánh một task, `segment_size=1`, import nhãn YOLO (chỉ nhánh correct), gán job theo `pilot_manifest.csv`, thứ tự ngẫu nhiên. **Xong khi:** tạo được 1 task thử 10 ảnh và xóa sạch được.
+- [ ] **P3-T3** (TV2) `next_job_app.py`: một nút mở job chưa xong tiếp theo của người dùng + hiện tiến độ. **Xong khi:** 5 người dùng thử 10 ảnh mỗi người.
+- [ ] **P3-T4** (TV2) `export_times.py` → `cvat_times.parquet`. **Xong khi:** so với đồng hồ bấm tay trên 10 job, lệch ≤ 10%.
+- [ ] **P3-T5** (cả nhóm) Đo đợt 1 (~300 ảnh), rồi đợt 2 (đến ≥ 600).
+- [ ] **P3-T6** (TV2) `normalize.py` (ŝ_j) + `fit_cost.py` (NNLS/Huber trên **pilot_train only**) → cập nhật `t_proxy`, tăng `t_proxy_version`. **Xong khi:** báo R² 5-fold; trần nhiễu từ 15% ảnh làm đôi.
+
+### Phase 4 — Student Giai đoạn 1 (Tuần 4–7) · Mốc M3
+
+- [ ] **P4-T1** (TV4) `train/dataset.py`: đọc cache + box tokens + heatmap + stats; augment nhãn (xóa box → FN giả, jitter → loc, đổi lớp, chèn box giả) và **tính lại target từ GT**. **Xong khi:** test: xóa 1 TP thì fn tăng 1.
+- [ ] **P4-T2** (TV4) `model/student.py` theo mục 10; forward chạy với batch giả, đếm tham số trong khoảng 3–5M.
+- [ ] **P4-T3** (TV4) `losses.py` + `hungarian_set.py`, có test cho pinball, RankNet, Poisson.
+- [ ] **P4-T4** (TV4) `stage1.py` + MLflow; huấn luyện A1 → A2 → A3 → A4 trên Kaggle. **Xong khi:** A4 vượt A0 trên tập kiểm tra nội bộ.
+
+### Phase 5 — Giai đoạn 2, calibration, định tuyến (Tuần 8–9) · Mốc M4
+
+- [ ] **P5-T1** (TV4) `stage2.py`: chỉ mở fusion + heads (hoặc LoRA r=8), replay 1:1, 5-fold CV trong pilot_train, cặp RankNet trong cùng annotator.
+- [ ] **P5-T2** (TV5) `calib/isotonic.py`, `cqr.py`, `crc.py` (test: R̂(τ) không tăng theo τ).
+- [ ] **P5-T3** (TV5) `routing/optimize.py`: τ_accept từ CRC, quét τ_manual 0.6→1.6 bước 0.05 trên dữ liệu calib. Lưu bộ ngưỡng gắn với model_version.
+
+### Phase 6 — Đánh giá & ablation (Tuần 10–11) · Mốc M5
+
+- [ ] **P6-T1** (TV1/TV4/TV5) Chạy A0–A9 × 3 seed theo bảng ablation ở Chương 7.3 bản Word.
+- [ ] **P6-T2** (TV5) `simulate_routing.py` trên **pilot_test**: %TS so với B0/B1, lỗi tồn dư Auto-Accept, mAP bộ nhãn cuối; bootstrap 1.000 lần.
+- [ ] **P6-T3** (TV5) Đo latency end-to-end TensorRT FP16 trên RTX 4050 (P50/P95, VRAM).
+
+### Phase 7 — Production (Tuần 5–11, song song)
+
+- [ ] **P7-T1** Export ONNX → TensorRT (`build_trt.py` chạy **trên máy đích**), so 100 ảnh PyTorch vs TRT (sai lệch Q < 0.01).
+- [ ] **P7-T2** FastAPI: `POST /v1/predict`, `POST /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/dispatch`, `GET/PUT /v1/policies`, `POST /v1/cvat/webhook`, `/healthz`, `/metrics`.
+- [ ] **P7-T3** Worker GPU + Redis queue; Postgres + MinIO; docker-compose chạy được trên RTX 4050.
+- [ ] **P7-T4** Dispatch sang CVAT (task Correction / Manual / Audit 3%).
+- [ ] **P7-T5** Web UI: Tổng quan, Lô, Chi tiết ảnh (overlay điểm FN nghi ngờ), Chính sách (what-if), Model.
+- [ ] **P7-T6** Shadow mode ≥ 300 ảnh; Prometheus + Grafana.
+
+### Phase 8 — Báo cáo & bàn giao (Tuần 12) · Mốc M6
+
+- [ ] Báo cáo kết quả, demo, model card, hướng dẫn vận hành.
+
+---
+
+## 10. Tham chiếu kiến trúc Student (tóm tắt để code)
+
+- d = 256, 8 head attention, mọi khối 2 tầng.
+- **Đầu vào:** P4+P5 → Conv1×1 → token (B×1200×256) + level embedding; P3 → RoIAlign và "bản đồ lệch pha"; DINOv3 patch → Linear 384→256 (B×880×256) + CLS; box tokens B×100×F_box (+ mask) → MLP→256; heatmap B×12×48×80 ghép P3 chiếu → Conv3×3 → B×256×48×80; stats B×64 → MLP→256.
+- **Khối ①** cross-attn box→(DINO + P4/P5), bias `−β·(1 − M_k)` với M_k = vùng box mở rộng ×1.5; head per-box: p_TP, IoU_hat, p_swapped.
+- **Khối ②** self-attn giữa box, không positional encoding thứ tự, có key padding mask.
+- **Khối ③** 24 FN-query cross-attn lên patch, bias `−γ·coverage`; mỗi query: p_obj, lớp (11), box (cx,cy,w,h); `n_fn_hat = Σ p_obj`.
+- **Khối ④** attention-pool → z_img, z_box, z_fn, z_stat; `g = sigmoid(W_g[z...])`; `z = Σ g_k ⊙ z_k` → MLP 256→256→256.
+- **Heads:** Q (logit), log T P50/P90, T_manual, đếm Poisson (4), ngữ cảnh, distill VLM.
+- **Loss:** `L = λ_T·(Huber_δ=0.3(log1p) + pinball_0.9) + λ_R·RankNet(m=0.05) + λ_Q·BCE + λ_C·Poisson + λ_B·(BCE+SmoothL1+BCE) + λ_F·(Focal+CE+L1+GIoU, Hungarian) + λ_A·attr + λ_KD·w_i·KL`.
+- **λ Giai đoạn 1:** T 1, R 0.5, Q 0.5, C 0.5, B 0.5, F 1, A 0.2, KD 0.1–0.3. **Giai đoạn 2:** T 1, R 0.5, phụ 0.1–0.2, KD 0.
+- **Optim:** AdamW lr 3e-4 cosine, 30–50 epoch, batch 64 (GĐ1); lr 1e-4, early stop 5-fold (GĐ2).
+
+---
+
+## 11. Kiểm thử bắt buộc
+
+| Test | Nội dung |
+|---|---|
+| `test_matching.py` | case tham lam-sai, dup, cls, loc, IoU < 0.5, ảnh 0 box, ảnh 0 GT |
+| `test_targets.py` | q_proxy các ca biên; t_proxy với hệ số đã biết |
+| `test_splits.py` | `assert_no_leak` ném lỗi khi giao khác rỗng; sha256 khớp |
+| `test_normalize.py` | dữ liệu giả với s_j biết trước → ước lượng lại đúng ±5% |
+| `test_crc.py` | R̂(τ) không tăng; τ chọn ra thỏa bất đẳng thức |
+| `test_augment.py` | xóa 1 TP → fn +1; jitter → loc tăng hoặc TP→FP+FN |
+| `test_student_shapes.py` | forward với batch giả, shape mọi head, số tham số |
+| `test_schemas.py` | mọi file mục 7 validate được |
+| Smoke | `alce smoke` chạy toàn pipeline trên 20 ảnh fixture < 5 phút trên CPU/GPU nhỏ |
+
+---
+
+## 12. Quy ước làm việc
+
+- Nhánh: `main` luôn chạy được; `feat/<task-id>-<mô-tả>`; PR cần 1 review; squash merge.
+- Commit message: `P1-T2: Hungarian matching + tests`.
+- Mọi thí nghiệm log MLflow: config, git commit, version dataset/cache, seed, metric.
+- Kaggle Dataset tên `alce-<loại>-v<số>`; mỗi tài khoản dùng cho việc của chính người đó.
+- Notebook Kaggle chỉ: cài repo theo commit cố định → gọi `alce <lệnh>` → lưu output.
+- Không commit dữ liệu BDD, trọng số, cache vào Git.
+
+### "Sai đâu sửa đó" — áp dụng thế nào
+
+| Sửa thoải mái khi phát hiện sai | Phải chốt đúng từ đầu (sửa rất đắt) |
+|---|---|
+| Kiến trúc Student, số tầng, d, λ, lr | `splits.json` (I1–I3) |
+| Prompt VLM, số mẫu VLM | Guideline + giao thức đo CVAT (I9) — đo rồi không đo lại được |
+| Đặc trưng thống kê, augment | Class map + ngưỡng kích thước (I6) — đổi là phải tính lại toàn bộ target |
+| Giao diện web, API | τ_pre (I5) |
+| Lưới τ, α, π_max | Schema dữ liệu (I8) — 5 người đang dùng |
+
+---
+
+## 13. Nhật ký quyết định
+
+| Ngày | Task | Quyết định / thay đổi | Lý do | Người |
+|---|---|---|---|---|
+| 2026-12-06 | — | Khởi tạo plan v1 | — | — |
+| 2026-12-06 | — | Thêm `docs/ROADMAP.md`: lịch theo ngày (T1 = 07/12/2026), Gantt, đường găng, ngân sách GPU, cổng go/no-go; M4 kéo lên 02/02 vì Tết (06/02/2027) | Plan v1 thiếu lịch + phụ thuộc | Trưởng nhóm |
+| 2026-12-06 | P0-T1 | Môi trường: dùng Python có sẵn (local 3.13) + `venv`/`pip`, không bắt buộc `uv`/`conda`; mã giữ cú pháp py311, CI chạy 3.11 và 3.13. Config đóng gói vào wheel (`alce/_configs`) để Kaggle cài không-editable vẫn đọc được. CLI dùng `typer`. | Mục 3/5 chỉ là đề xuất môi trường; Kaggle cần 3.11 | Trưởng nhóm |
+
+## 14. Câu hỏi còn mở
+
+- [ ] Tên + số kênh layer neck YOLO26-s (S1)
+- [ ] CVAT bản nào, log thời gian theo job lấy thế nào (S4)
+- [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
+- [ ] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không (đề xuất: không, phân người khác)
+- [ ] Máy chủ production sau giai đoạn đồ án
+
+Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết + đề xuất ở §7 của file đó), quyết ở P0-T7:
+- [ ] Pre-label + matching dùng head o2o hay o2m (mục 8 ghi o2m; YOLO26 NMS-free xuất o2o) — trước P1-T1
+- [ ] Thêm `stage1_val_ids` vào `splits.json` làm tập kiểm tra nội bộ cho A0/A4 (đổi schema, I8) — trước P1-T4
+- [ ] GT nhỏ hơn MIN_SIDE_PX: coi là vùng "ignore" để box dự đoán khớp không thành FP — trước P1-T2
+- [ ] Box lớp unmappable có import vào CVAT / tham gia matching không (đề xuất: không) — trước P1-T2
+- [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
+- [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
+- [ ] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label (đề xuất: `n_gt`)
+- [ ] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2)
