@@ -10,6 +10,8 @@ from alce import __version__, config
 app = typer.Typer(no_args_is_help=True, help="ALCE — Auto-Label Correction Estimator.")
 config_app = typer.Typer(no_args_is_help=True, help="Inspect configs in configs/*.yaml.")
 app.add_typer(config_app, name="config")
+bdd_app = typer.Typer(no_args_is_help=True, help="BDD100K labels: stats and test fixtures.")
+app.add_typer(bdd_app, name="bdd")
 
 
 @app.command()
@@ -48,6 +50,38 @@ def config_paths() -> None:
     typer.echo(f"env: {config.current_env()}")
     for key, path in paths.items():
         typer.echo(f"{key}: {path.as_posix()}")
+
+
+@bdd_app.command("stats")
+def bdd_stats() -> None:
+    """Count images, GT boxes per class and image attributes of the BDD val labels."""
+    from alce.data import bdd
+
+    labels = config.resolve_path("bdd_labels")
+    images = bdd.load_bdd_labels(labels)
+    img_dir = config.resolve_path("bdd_images")
+    n_files = sum(1 for _ in img_dir.glob("*.jpg")) if img_dir.is_dir() else 0
+    missing = sum(1 for im in images if not (img_dir / im.file_name).is_file())
+    counts = bdd.class_counts(images)
+    typer.echo(f"labels: {labels.as_posix()}")
+    typer.echo(f"images: {len(images)} labelled, {n_files} jpg in {img_dir.as_posix()}")
+    typer.echo(f"missing image files: {missing}")
+    typer.echo(f"boxes: {sum(counts.values())}")
+    for cls, n in counts.items():
+        typer.echo(f"  {cls:<14}{n:>8}")
+    for attr, dist in bdd.attribute_counts(images).items():
+        typer.echo(f"{attr}: {dist}")
+
+
+@bdd_app.command("make-fixtures")
+def bdd_make_fixtures(out: str = "tests/fixtures/bdd", n: int = 20, seed: int = 0) -> None:
+    """Copy a deterministic sample of n images + labels into the test fixtures folder."""
+    from alce.data import bdd
+
+    ids = bdd.write_fixtures(
+        config.resolve_path("bdd_labels"), config.resolve_path("bdd_images"), out, n, seed
+    )
+    typer.echo(f"wrote {len(ids)} images to {out}")
 
 
 if __name__ == "__main__":

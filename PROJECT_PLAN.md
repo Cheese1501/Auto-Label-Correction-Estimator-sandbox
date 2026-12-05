@@ -268,7 +268,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 ### Phase 0 — Khởi động & spikes (Tuần 1) · Mốc M0
 
 - [x] **P0-T1** (TV4) Dựng repo theo mục 6, `pyproject`, `ruff`, `pytest`, CI chạy test. **Xong khi:** `pytest` chạy xanh với test rỗng; `alce --help` chạy.
-- [ ] **P0-T2** (TV1) Tải BDD100K val, viết `bdd.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
+- [x] **P0-T2** (TV1) Tải BDD100K val, viết `bdd.py`, tạo `tests/fixtures/` 20 ảnh + nhãn. **Xong khi:** đọc được 10.000 ảnh, đếm số GT theo lớp khớp thống kê chính thức (±0).
 - [ ] **P0-T3** (TV1) Spike S1. **Xong khi:** `docs/spikes/yolo_hooks.md` có shape thật + cách lấy 2 head.
 - [ ] **P0-T4** (TV3) Spike S2, S3.
 - [ ] **P0-T5** (TV2) Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
@@ -374,7 +374,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - Mọi thí nghiệm log MLflow: config, git commit, version dataset/cache, seed, metric.
 - Kaggle Dataset tên `alce-<loại>-v<số>`; mỗi tài khoản dùng cho việc của chính người đó.
 - Notebook Kaggle chỉ: cài repo theo commit cố định → gọi `alce <lệnh>` → lưu output.
-- Không commit dữ liệu BDD, trọng số, cache vào Git.
+- Không commit dữ liệu BDD, trọng số, cache vào Git. Ngoại lệ duy nhất: `tests/fixtures/bdd/` (20 ảnh + nhãn, ~1,2 MB) cho test và `alce smoke`.
 
 ### "Sai đâu sửa đó" — áp dụng thế nào
 
@@ -399,6 +399,8 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-06 | P1-T2 | Box lớp unmappable **loại khỏi pre-label** (không CVAT, không matching; vẫn lưu ở yolo_preds) | Người sửa không thấy thì không tốn thời gian | Trưởng nhóm |
 | 2026-12-06 | P1-T2 | Hungarian dùng cost cấm cho cặp IoU < 0.5 (thay vì hủy sau) | 1−IoU thuần có thể đổi 1 cặp hợp lệ lấy 1 cặp bị hủy (vd P₁ 0.99/0.50, P₂ 0.50/0.40 → 1 TP thay vì 2) | Claude Code (P1-T2) |
 | 2026-12-06 | P1-T2 | `tp` gồm cả `loc` và `cls`; `fp` gồm cả `dup` | Mục 8 không nói rõ; nếu `cls` không phải TP thì 1 box sai lớp cho Q_proxy = 0, nặng như bỏ sót hoàn toàn, trái với trọng số 0.5 | Claude Code (P1-T2) — **cần nhóm xác nhận** |
+| 2026-12-06 | P0-T2 | Dùng **nhãn BDD100K 2018** (`bdd100k_labels_images_val.json`, từ Kaggle `solesensei/solesensei_bdd100k`) thay cho Detection 2020; `bdd.py` đổi tên `person→pedestrian`, `bike→bicycle`, `motor→motorcycle` lúc đọc. Val: 10.000 ảnh, 185.526 box. | Máy chủ chính thức (dl.cv.ethz.ch) không truy cập được; nhóm chỉ cần dùng nhất quán một bản nhãn | Trưởng nhóm |
+| 2026-12-06 | P0-T2 | `paths.yaml`: thay `bdd_root` bằng `bdd_images` + `bdd_labels` (layout local và Kaggle khác nhau) | Kaggle mount dataset theo cấu trúc riêng | Claude Code (P0-T2) |
 | 2026-12-06 | — | Git chỉ dùng `main` + `dev` (bỏ nhánh `feat/` cho từng task) | Ít nhánh, dễ theo dõi cho nhóm 5 người | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
