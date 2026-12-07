@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from alce.vlm.prompt import verdict_json_schema
+from alce.vlm.prompt import answer_json_schema
 
 
 @dataclass(frozen=True)
@@ -146,7 +146,7 @@ class VllmTeacher:
             gpu_memory_utilization=0.9,
             seed=0,
         )
-        schema = verdict_json_schema()
+        schema = answer_json_schema()
         try:  # vLLM >= 0.11
             from vllm.sampling_params import StructuredOutputsParams
 

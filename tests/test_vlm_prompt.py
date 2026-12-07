@@ -7,6 +7,7 @@ from alce.vlm.prompt import (
     PROMPT_VERSION,
     VERDICT_TO_MATCHING_LABEL,
     Mark,
+    answer_json_schema,
     bdd_class_names,
     build_chat_messages,
     build_user_prompt,
@@ -27,7 +28,11 @@ def _answer(**overrides) -> str:
             {"mark": 2, "verdict": "wrong_class", "new_class": "rider"},
             {"mark": 1, "verdict": "correct", "new_class": None},
         ],
-        "missed_per_cell": [[0, 0, 1], [2, 0, 0], [0, 0, 0]],
+        "missed_objects": [
+            {"category": "car", "row": 1, "column": 3},
+            {"category": "traffic sign", "row": 2, "column": 1},
+            {"category": "pedestrian", "row": 2, "column": 1},
+        ],
         "occlusion_level": "partial",
         "scene_difficulty": "medium",
         "lighting": "good",
@@ -48,7 +53,8 @@ def test_valid_answer_is_parsed_and_sorted_by_mark():
     parsed = parse_verdict(_answer(), MARKS)
     assert parsed.valid_json, parsed.error
     assert [box["mark"] for box in parsed.verdict["boxes"]] == [1, 2]
-    assert parsed.verdict["missed_per_cell"][1][0] == 2
+    assert parsed.verdict["missed_per_cell"] == [[0, 0, 1], [2, 0, 0], [0, 0, 0]]
+    assert "missed_objects" not in parsed.verdict  # stored verdict = PROJECT_PLAN §7
 
 
 def test_answer_wrapped_in_code_fence_and_thinking_is_accepted():
@@ -110,9 +116,10 @@ def test_new_class_on_other_verdicts_is_dropped():
 
 def test_schema_violations_are_invalid():
     for bad in (
-        _answer(missed_per_cell=[[0, 0, 0], [0, 0, 0]]),  # 2 rows
-        _answer(missed_per_cell=[[0, 0], [0, 0, 0], [0, 0, 0]]),  # 2 columns
-        _answer(missed_per_cell=[[-1, 0, 0], [0, 0, 0], [0, 0, 0]]),
+        _answer(missed_objects=[{"category": "car", "row": 0, "column": 1}]),  # 1-based
+        _answer(missed_objects=[{"category": "car", "row": 1, "column": 4}]),
+        _answer(missed_objects=[{"category": "dog", "row": 1, "column": 1}]),
+        _answer(missed_per_cell=[[0, 0, 0], [0, 0, 0], [0, 0, 0]]),  # v2 field
         _answer(lighting="sunny"),
         _answer(extra_field=1),
         "no json here",
@@ -146,6 +153,16 @@ def test_prompt_checksum_is_stable_and_schema_is_json():
     assert prompt_sha256() == prompt_sha256()
     assert len(prompt_sha256()) == 64
     json.dumps(verdict_json_schema())
+    json.dumps(answer_json_schema())
+
+
+def test_answer_format_shows_no_answer_values():
+    """v2 showed a filled-in example and the 8B model copied it for every image (S3)."""
+    prompt = build_user_prompt(MARKS)
+    answer_format = prompt[prompt.index("in this format") :]
+    for copied_value in ('"correct"', "[0, 0, 0]", '"none"', '"easy"', '"good"', '"car"'):
+        assert copied_value not in answer_format, copied_value
+    assert "<verdict>" in answer_format and '"missed_objects"' in answer_format
 
 
 def test_invalid_answers_are_classified():

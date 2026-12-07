@@ -2,7 +2,7 @@
 
 Ngày: 2026-12-07 · Script: [`spikes/qwen3_vl_teacher_speed.py`](../../spikes/qwen3_vl_teacher_speed.py) · Notebook: [`kaggle/spike_s3_qwen3_vl.ipynb`](../../kaggle/spike_s3_qwen3_vl.ipynb)
 
-**Trạng thái: code + chạy thử pipeline trên máy xong; số đo thật Qwen3-VL-8B trên T4 CHƯA có** (cần một người chạy notebook bằng tài khoản Kaggle của mình).
+**Trạng thái:** đã đo Qwen3-VL-8B trên T4 với prompt `v2` (2026-12-07): chạy được, JSON tốt, nhưng **model chép câu trả lời mẫu** → prompt `v3`; **chờ đo lại** cấu hình B với `v3`.
 
 ## Câu hỏi (PROJECT_PLAN §4)
 
@@ -39,17 +39,26 @@ transformers 5.26, bitsandbytes 0.50 NF4, fp16, greedy, 4 ảnh đầu:
 
 Mỗi lần chạy in và lưu `summary.json`: `valid_json_fraction`, `seconds_per_image_mean/p50/p95`, `hours_for_10000_images`, `peak_memory_megabytes_per_gpu`, `truncated_answers`, và `reference_comparison` (khớp phán quyết box, Spearman tổng sót vs FN — 20 ảnh chỉ mang tính chỉ báo, đo thật ở P2-T4 trên ~500 ảnh).
 
-## Quy tắc chọn (điền sau khi có số)
+## Kết quả Kaggle, prompt v2 (2026-12-07)
+
+Qwen3-VL-8B-Instruct, transformers 5.20, torch 2.11, 2 × T4, 20 ảnh, `max_pixels` 921.600 (~2.520 token vào):
+
+| Cấu hình | s/ảnh P50 (TB) | JSON hợp lệ | VRAM đỉnh / GPU | Khớp box | Sót: VLM / GT | Giờ/10k ảnh (1 tiến trình) |
+|---|---|---|---|---|---|---|
+| A 4-bit batch 1 | 23,3 (26,2) | 100% | 5,3 / 5,7 GB | 50% (139 box) | 0 / 187 | 73 |
+| B 4-bit batch 4 | **14,5 (18,8)** | 100% | 5,2 / 5,2 GB | 50% | 0 / 187 | **52** |
+| C fp16 chia 2 GPU | 26,9 (30,4) | 95% (1 tự mâu thuẫn) | 11,1 / 10,6 GB | 50% (133 box) | 0 / 183 | 84 |
+| D vLLM | chưa chạy | | | | | |
+
+- **Kỹ thuật đạt**: JSON + schema 100%, không câu nào bị cắt (tối đa 633 token ra), 4-bit chỉ ~5 GB/GPU.
+- **Nội dung không dùng được**: ở cả 3 cấu hình, 20/20 ảnh trả `missed_per_cell` toàn 0, `occlusion_level` "none", `scene_difficulty` "easy", `lighting` "good", và 135/139 box "correct" (4 `wrong_class`) — **đúng y câu trả lời mẫu trong prompt v2**. Khớp box 50% = tỉ lệ box đúng thật, tức là mức của "gật hết". Kết quả 2B ở trên (đếm sót 0) cũng là triệu chứng này.
+- **Sửa (prompt `v3`)**: (1) mẫu định dạng chỉ còn chỗ trống `<...>`, không còn giá trị nào để chép (có test chặn); (2) model **liệt kê từng vật bị sót** `{category, row, column}` thay vì tự điền bảng đếm, code đếm thành `missed_per_cell` → dòng `vlm_labels` lưu như cũ (mục 7 không đổi); (3) nhắc rằng pre-label tự động thường có lỗi và hay sót vật nhỏ / xa / tối / bị che. vLLM ràng buộc theo schema câu trả lời mới (`answer_json_schema`). Tóm tắt spike ghi thêm phân bố phán quyết, số sót từng ảnh và thuộc tính để thấy ngay nếu model lại trả lời một kiểu.
+- **Tốc độ**: B nhanh nhất nhưng vẫn ~52 h/10k ảnh cho một tiến trình, vượt xa cổng ≤ 10 s/ảnh. 4-bit chỉ dùng ~5 GB nên chạy **mỗi GPU một tiến trình** (`--shard`) sẽ ≈ 26 h/10k ảnh trên một máy T4 ×2; chia 4 thành viên ≈ 6–7 h mỗi người. Chốt sau khi `v3` cho nội dung dùng được (v3 sinh thêm token cho danh sách sót → chậm hơn một chút).
+
+## Quy tắc chọn
 
 1. Loại cấu hình có % JSON hợp lệ < 90%.
 2. Trong số còn lại, chọn s/ảnh nhỏ nhất **nếu** khớp GT không kém cấu hình C quá 5 điểm %.
 3. `hours_for_10000_images` của cấu hình chọn > ngân sách ROADMAP §5 (15–30 h) → chạy VLM trên tập con ~3k (cổng S3) hoặc giảm `--max-pixels`.
 
-| Cấu hình | s/ảnh | JSON hợp lệ | VRAM | Khớp box | Giờ/10k ảnh |
-|---|---|---|---|---|---|
-| A | | | | | |
-| B | | | | | |
-| C | | | | | |
-| D | | | | | |
-
-**Quyết định:** _(chờ số đo)_ → ghi mục 13 + `configs/vlm.yaml`.
+**Quyết định:** _(chờ số đo prompt `v3`, cấu hình B)_ → ghi mục 13 + `configs/vlm.yaml`.

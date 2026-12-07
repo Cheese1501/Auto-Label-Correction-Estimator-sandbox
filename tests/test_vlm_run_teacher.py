@@ -26,7 +26,7 @@ MARKS = [Mark(mark=1, box_id=0, bdd_cls="car", cx=0.5, cy=0.5, w=0.1, h=0.1)]
 VALID_ANSWER = json.dumps(
     {
         "boxes": [{"mark": 1, "verdict": "correct", "new_class": None}],
-        "missed_per_cell": [[0, 0, 0], [0, 1, 0], [0, 0, 0]],
+        "missed_objects": [{"category": "car", "row": 2, "column": 2}],
         "occlusion_level": "none",
         "scene_difficulty": "easy",
         "lighting": "good",

@@ -23,6 +23,7 @@ import argparse
 import json
 import platform
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -80,12 +81,19 @@ def compare_with_reference(answers: list[dict], samples: list[Sample]) -> dict:
     sample_by_id = {sample.image_id: sample for sample in samples}
     agreeing_boxes = total_boxes = 0
     teacher_missed, reference_missed = [], []
+    teacher_verdicts: Counter = Counter()
+    reference_verdict_counts: Counter = Counter()
+    attributes: Counter = Counter()
     for answer in answers:
         reference = sample_by_id[answer["image_id"]].reference
         if not answer["valid_json"] or reference is None:
             continue
         reference_verdicts = {box["mark"]: box["verdict"] for box in reference["boxes"]}
+        reference_verdict_counts.update(reference_verdicts.values())
+        for name in ("occlusion_level", "scene_difficulty", "lighting"):
+            attributes[f"{name}={answer['verdict'][name]}"] += 1
         for box in answer["verdict"]["boxes"]:
+            teacher_verdicts[box["verdict"]] += 1
             total_boxes += 1
             agreeing_boxes += box["verdict"] == reference_verdicts[box["mark"]]
         teacher_missed.append(int(np.sum(answer["verdict"]["missed_per_cell"])))
@@ -101,6 +109,12 @@ def compare_with_reference(answers: list[dict], samples: list[Sample]) -> dict:
         "missed_total_spearman": correlation,
         "teacher_missed_total": int(np.sum(teacher_missed)),
         "reference_missed_total": int(np.sum(reference_missed)),
+        # a teacher that answers the same thing for every image shows up here at once
+        "teacher_missed_per_image": teacher_missed,
+        "reference_missed_per_image": reference_missed,
+        "teacher_verdict_counts": dict(sorted(teacher_verdicts.items())),
+        "reference_verdict_counts": dict(sorted(reference_verdict_counts.items())),
+        "teacher_attribute_counts": dict(sorted(attributes.items())),
     }
 
 
@@ -128,7 +142,7 @@ def main() -> None:
     quantization = arguments.quantization if arguments.backend == "transformers" else "none"
     run_name = arguments.run_name or (
         f"{arguments.model_name.split('/')[-1]}_{arguments.backend}_{quantization}"
-        f"_batch{arguments.batch_size}_pixels{arguments.max_pixels}"
+        f"_batch{arguments.batch_size}_pixels{arguments.max_pixels}_prompt{PROMPT_VERSION}"
     )
     destination = configuration.resolve_path("outputs") / "spikes" / "s3_qwen3_vl" / run_name
     destination.mkdir(parents=True, exist_ok=True)
