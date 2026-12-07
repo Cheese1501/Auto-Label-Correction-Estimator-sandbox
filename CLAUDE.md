@@ -38,8 +38,10 @@ alce build-targets                  # -> data/targets/targets.parquet
 alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
+alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
 alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
 alce decide ; alce export-cvat --batch-id demo --limit 50
+alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 streamlit run dashboard/app.py
 ```
 
@@ -47,7 +49,8 @@ streamlit run dashboard/app.py
 - **Python 3.11** tương thích (Kaggle); CI chạy 3.11 và 3.13. Ruff dòng tối đa 100 ký tự.
 - **Đặt tên đầy đủ, nói rõ làm gì** cho file, hàm, biến, lệnh CLI, khóa config. Không viết tắt (`cfg`, `gt`, `img`, `pred`, `n_`…). Được giữ: thuật ngữ chuẩn (TP/FP/FN, IoU, BDD, YOLO, CVAT, CQR, OOF, OOD, PCA, API) và tên cột schema mục 7.2 (`n_add`, `proxy_corr`, `oracle_route`, `p_bad`…).
 - Code, comment, docstring, commit message bằng **tiếng Anh**.
-- Đường dẫn chỉ qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; `ALCE_PATH_<KHÓA>` ghi đè). Tham số đặt trong `configs/*.yaml`.
+- Đường dẫn chỉ qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; `ALCE_PATH_<KHÓA>` ghi đè). Tham số đặt trong `configs/*.yaml`. Đường dẫn ảnh trong manifest là của nơi chạy `prepare`; đọc manifest qua `load_manifest()` (pipeline) để tự đổi sang thư mục `bdd_images_*` của môi trường hiện tại.
+- Mỗi lệnh `alce` ghi thời gian chạy vào `experiments/compute_log.jsonl`; `evaluate` gom thành mục `compute` trong `report.json`.
 - Gói nặng (torch, ultralytics, transformers, cvat-sdk, streamlit) import trong hàm hoặc nằm trong extra.
 - Job dài phải chạy tiếp được: ghi theo phần (part file, ghi nguyên tử), `--shard i/N`, `--resume-from`, `--time-limit-hours`.
 

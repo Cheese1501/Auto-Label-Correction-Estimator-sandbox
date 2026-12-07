@@ -17,11 +17,11 @@ Code cũ (Student, VLM teacher, pilot đo thời gian) đã xóa; xem lại bằ
 | 3 | Pre-label, Hungarian, cost simulator | xong + test biên | chưa |
 | 4 | Đặc trưng thủ công + DINOv3 global | xong (+ dense) | chưa |
 | 5 | LightGBM direct / operation-aware, OOF | xong (B3–B7) | chưa |
-| 6 | Jev benchmark, dense | adapter xong (theo docs API 08/12/2026) | chưa: cần `TYPESAFE_API_KEY` và kiểm quyền gửi ảnh BDD |
+| 6 | Jev benchmark, dense | adapter xong (theo docs API 08/12/2026); biến thể ảnh / chỉ chữ / không thấy điểm (`--no-send-image`, `--no-include-base-scores`), độ trễ + token vào báo cáo | chưa: cần `TYPESAFE_API_KEY` và kiểm quyền gửi ảnh BDD |
 | 7 | Fusion, gate, fallback | xong | chưa |
 | 8 | CQR, test cuối | xong | chưa |
 | 9 | Độ nhạy, ablation, domain | xong (Monte Carlo, subgroup); ablation ngưỡng IoU qua `build-targets --minimum-iou/--keep-iou` | chưa |
-| 10 | Dashboard, CVAT, tài liệu | xong (Streamlit, adapter) | chưa: cần CVAT server |
+| 10 | Dashboard, CVAT, tài liệu | xong (Streamlit, adapter, `cvat-round-trip`, `cvat-status`, `cvat-export`; thời gian chạy từng lệnh trong `compute_log.jsonl`) | chưa: cần CVAT server |
 
 Mốc: **V1** (tuần 5) YOLO26s + DINOv3 global + proxy + LightGBM + routing · **V2** (tuần 7) Jev + fusion ·
 **V3** (tuần 10) gate thích ứng, đánh giá, demo.
@@ -39,6 +39,17 @@ Mốc: **V1** (tuần 5) YOLO26s + DINOv3 global + proxy + LightGBM + routing ·
    BDD100K ra ngoài; thử `alce collect-jev --limit 100` trước.
 6. CVAT: dựng server (Docker Compose, bản 2.74.1 khớp SDK), smoke test 20–50 ảnh với
    `alce export-cvat --sandbox`.
+
+## Thứ tự chạy phần Jev (khi có `TYPESAFE_API_KEY`)
+
+Ảnh lấy theo `bdd_images_train/val` của máy đang chạy (đường dẫn Kaggle trong manifest được đổi tự động).
+
+1. `alce collect-jev --limit 100` (thử), rồi `alce collect-jev` (tập phát triển trong estimator_train).
+2. `alce collect-jev --split estimator_val --selection all`; tương tự cho `calibration`, `final_test`
+   (hoặc `--selection gate` sau khi đã khóa policy, để chỉ gọi ảnh cổng chọn).
+3. `alce train-fusion` → `alce tune-gate` → `alce calibrate` → `alce evaluate`.
+4. Ablation: lặp bước 1–3 phần collect + fusion với `--no-send-image` và/hoặc `--no-include-base-scores`;
+   `evaluate` thêm dòng `B9_fusion_full_call__<biến thể>`.
 
 ## Chưa làm (mở rộng của plan)
 

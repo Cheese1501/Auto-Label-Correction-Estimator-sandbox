@@ -34,12 +34,14 @@ alce build-targets            # Hungarian + taxonomy + Q + chi phí mô phỏng
 alce extract-features         # thủ công + DINOv3 (Kaggle: kaggle/predict_and_features.ipynb)
 alce train-estimator          # B4 direct, B5 operation, B6 +DINOv3 global, B7 +dense
 alce collect-jev --limit 100  # thử Jev trên 50–100 ảnh trước
-alce train-fusion
+alce train-fusion             # biến thể Jev: --no-send-image (chỉ chữ), --no-include-base-scores
 alce tune-gate                # chọn ngưỡng + gate trên estimator_val, khóa policy
 alce calibrate                # CQR + cận false acceptance trên calibration
 alce evaluate                 # chạy một lần trên final_test: B0–B11, bootstrap, subgroup
 alce sensitivity              # 1.000 bộ trọng số chi phí
 alce decide ; alce export-cvat --batch-id demo --limit 50
+alce cvat-round-trip          # sandbox: đưa GT lên, xuất về, so khớp
+alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 streamlit run dashboard/app.py
 ```
 

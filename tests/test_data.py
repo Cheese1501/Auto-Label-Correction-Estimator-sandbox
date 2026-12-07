@@ -156,3 +156,40 @@ def test_yolo_export_only_detector_splits(tmp_path):
 def test_yolo_label_line_is_normalized():
     frame = pd.DataFrame({"x1": [0.0], "y1": [0.0], "x2": [640.0], "y2": [360.0], "class_id": [2]})
     assert yolo_label_lines(frame, 1280, 720) == ["2 0.250000 0.250000 0.500000 0.500000"]
+
+
+def test_relocate_image_paths_moves_missing_folders_only(tmp_path):
+    from alce.data.prepare import relocate_image_paths
+
+    local_train = tmp_path / "train"
+    local_train.mkdir()
+    existing_folder = tmp_path / "already_here"
+    existing_folder.mkdir()
+    manifest = pd.DataFrame(
+        {
+            "image_id": ["a", "b", "c"],
+            "official_split": ["train", "val", "val"],
+            "path": [
+                "/kaggle/input/bdd/images/100k/train/a.jpg",
+                "/kaggle/input/bdd/images/100k/val/b.jpg",
+                str(existing_folder / "c.jpg"),
+            ],
+        }
+    )
+    relocated = relocate_image_paths(
+        manifest, {"train": local_train, "val": tmp_path / "val"}
+    ).set_index("image_id")["path"]
+    assert relocated["a"] == str(local_train / "a.jpg")
+    assert relocated["b"] == str(tmp_path / "val" / "b.jpg")
+    assert relocated["c"] == str(existing_folder / "c.jpg")  # folder exists here: kept
+    assert manifest["path"].iloc[0].startswith("/kaggle")  # input left untouched
+
+
+def test_relocate_image_paths_reads_windows_paths(tmp_path):
+    from alce.data.prepare import relocate_image_paths
+
+    manifest = pd.DataFrame(
+        {"image_id": ["a"], "official_split": ["val"], "path": ["D:\\bdd\\val\\a.jpg"]}
+    )
+    relocated = relocate_image_paths(manifest, {"val": tmp_path})
+    assert relocated["path"].iloc[0] == str(tmp_path / "a.jpg")

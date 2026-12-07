@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from alce.annotation.formats import (
+    TASK_NAME_PREFIX,
     FrameMapping,
     RoutedTaskPlan,
     map_frames_to_jobs,
@@ -124,7 +125,7 @@ class CvatAdapter:
             )
         )
 
-    def _find_task(self, name: str):
+    def find_task(self, name: str):
         matches = [task for task in self.client.tasks.list() if task.name == name]
         if len(matches) > 1:
             raise RuntimeError(f"several CVAT tasks named {name}: resolve by hand")
@@ -143,7 +144,7 @@ class CvatAdapter:
         project = self.ensure_project()
         mappings: list[FrameMapping] = []
         for plan in plans:
-            task = self._find_task(plan.name)
+            task = self.find_task(plan.name)
             if task is None:
                 task = with_retries(
                     lambda plan=plan: self.client.tasks.create_from_data(
@@ -205,7 +206,7 @@ class CvatAdapter:
     def sync_task_status(self, task_names: list[str]) -> pd.DataFrame:
         rows = []
         for name in task_names:
-            task = self._find_task(name)
+            task = self.find_task(name)
             if task is None:
                 rows.append({"task_name": name, "task_id": None, "status": "missing"})
                 continue
@@ -221,8 +222,15 @@ class CvatAdapter:
                 )
         return pd.DataFrame(rows)
 
+    def task_names_of_batch(self, batch_id: str) -> list[str]:
+        """Names of the tasks created for one batch (task names start with alce-<batch>-)."""
+        prefix = f"{TASK_NAME_PREFIX}-{batch_id}-"
+        return sorted(
+            task.name for task in self.client.tasks.list() if task.name.startswith(prefix)
+        )
+
     def export_annotations(self, task_name: str, output_file: Path, export_format: str) -> Path:
-        task = self._find_task(task_name)
+        task = self.find_task(task_name)
         if task is None:
             raise FileNotFoundError(f"no CVAT task {task_name}")
         task.export_dataset(export_format, str(output_file), include_images=False)

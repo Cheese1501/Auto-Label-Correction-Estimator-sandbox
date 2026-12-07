@@ -27,6 +27,19 @@ def read_parquet(path: str) -> pd.DataFrame:
     return parquet.read_table(path).to_pandas()
 
 
+@st.cache_data
+def read_manifest(path: str) -> pd.DataFrame:
+    """Manifest indexed by image id, image paths moved to this machine's BDD folders."""
+    from alce.data.prepare import relocate_image_paths
+
+    manifest = read_parquet(path)
+    directories = {
+        official_split: resolve_path(f"bdd_images_{official_split}")
+        for official_split in manifest["official_split"].unique()
+    }
+    return relocate_image_paths(manifest, directories).set_index("image_id")
+
+
 def existing(path: Path) -> Path | None:
     return path if path.exists() else None
 
@@ -72,7 +85,7 @@ elif page == "Image inspection":
         st.info(f"Run `alce decide --split {split}` first.")
     else:
         decisions = read_parquet(str(decisions_path))
-        manifest = read_parquet(str(data / "manifests" / "manifest.parquet")).set_index("image_id")
+        manifest = read_manifest(str(data / "manifests" / "manifest.parquet"))
         route = st.selectbox("Route", ["all", *ROUTES])
         shown = decisions if route == "all" else decisions[decisions["route"] == route]
         image_id = st.selectbox("Image", shown["image_id"].tolist())
@@ -117,7 +130,7 @@ elif page == "Offline evaluation":
         st.scatter_chart(joined, x="proxy_corr", y="cost_correction")
         image_id = st.selectbox("Image with GT overlay", joined.index.tolist())
         ground_truth = read_parquet(str(data / "targets" / "ground_truth.parquet"))
-        manifest = read_parquet(str(data / "manifests" / "manifest.parquet")).set_index("image_id")
+        manifest = read_manifest(str(data / "manifests" / "manifest.parquet"))
         st.image(
             draw_boxes(
                 manifest.at[image_id, "path"],

@@ -71,3 +71,61 @@ def test_frames_map_to_exactly_one_job(tmp_path):
     assert saved[0]["quality"] == 0.2
     with pytest.raises(ValueError):
         map_frames_to_jobs(7, "MANUAL", ["b.jpg"], {"b.jpg": "b"}, [(70, 0, 0), (71, 0, 1)])
+
+
+CVAT_XML = """<?xml version="1.0" encoding="utf-8"?>
+<annotations>
+  <version>1.1</version>
+  <image id="0" name="b1.jpg" width="1280" height="720">
+    <box label="car" source="manual" occluded="0" xtl="10.00" ytl="20.00" xbr="110.00"
+         ybr="80.00" z_order="0"/>
+    <box label="pedestrian" source="manual" occluded="0" xtl="300.00" ytl="200.00"
+         xbr="330.00" ybr="290.00" z_order="0"/>
+  </image>
+  <image id="1" name="b2.jpg" width="1280" height="720"/>
+</annotations>"""
+
+
+def test_read_cvat_export_from_xml_and_zip(tmp_path):
+    import zipfile
+
+    from alce.annotation.formats import read_cvat_export, read_cvat_image_annotations
+
+    boxes = read_cvat_image_annotations(CVAT_XML)
+    assert list(boxes["class_name"]) == ["car", "pedestrian"]
+    assert boxes.iloc[0][["x1", "y1", "x2", "y2"]].tolist() == [10.0, 20.0, 110.0, 80.0]
+    archive = tmp_path / "export.zip"
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("annotations.xml", CVAT_XML)
+    pd.testing.assert_frame_equal(read_cvat_export(archive), boxes)
+
+
+def test_round_trip_comparison_passes_and_catches_changes():
+    from alce.annotation.formats import compare_round_trip, read_cvat_image_annotations
+
+    exported = read_cvat_image_annotations(CVAT_XML)
+    sent = exported.iloc[::-1].copy()  # order does not matter
+    sent.loc[sent.index[0], "x1"] += 0.004  # CVAT rounds to 2 decimals
+    report = compare_round_trip(sent, exported)
+    assert report["passed"] and report["boxes_sent"] == 2
+
+    duplicated = pd.concat([sent, sent.iloc[:1]])
+    assert compare_round_trip(duplicated, exported)["images_with_count_mismatch"] == ["b1.jpg"]
+    relabelled = sent.assign(class_name=["car", "car"])
+    assert not compare_round_trip(relabelled, exported)["passed"]
+    moved = sent.assign(x2=sent["x2"] + 5)
+    assert compare_round_trip(moved, exported)["largest_coordinate_difference"] == 5.0
+
+
+def test_task_names_of_batch_only_lists_that_batch():
+    from types import SimpleNamespace
+
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings
+
+    names = ["alce-demo-accept-v1", "alce-demo-manual-v1", "alce-demo2-manual-v1", "other"]
+    client = SimpleNamespace(
+        tasks=SimpleNamespace(list=lambda: [SimpleNamespace(name=name) for name in names])
+    )
+    settings = CvatSettings("http://x", "alce-inference", "alce-sandbox-SIMULATED", 50, 95, 0, 0)
+    adapter = CvatAdapter(client, settings)
+    assert adapter.task_names_of_batch("demo") == ["alce-demo-accept-v1", "alce-demo-manual-v1"]

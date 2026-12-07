@@ -159,3 +159,31 @@ def build_manifest_and_ground_truth(
 def ground_truth_count_per_image(manifest: pd.DataFrame, ground_truth: pd.DataFrame) -> pd.Series:
     counts = ground_truth.groupby("image_id").size()
     return counts.reindex(manifest["image_id"], fill_value=0).set_axis(manifest.index)
+
+
+def relocate_image_paths(
+    manifest: pd.DataFrame, image_directory_by_official_split: Mapping[str, Path]
+) -> pd.DataFrame:
+    """Point `path` at the image folders of the current environment.
+
+    The manifest stores the paths seen by `prepare` (often /kaggle/input/...). BDD images sit
+    flat in one folder per official split, so a path is rebuilt as <folder>/<file name>. Paths
+    whose folder exists here are kept as they are; the image identity is still checked by
+    sha256 wherever an image is read for a model.
+    """
+    relocated = manifest.copy()
+    stored = relocated["path"].astype(str)
+    # PurePosixPath and PureWindowsPath both split "/"; Windows also splits "\"
+    folders = stored.map(lambda value: str(_pure_path(value).parent))
+    names = stored.map(lambda value: _pure_path(value).name)
+    folder_exists = {folder: Path(folder).is_dir() for folder in folders.unique()}
+    for official_split, directory in image_directory_by_official_split.items():
+        rows = (relocated["official_split"] == official_split) & ~folders.map(folder_exists)
+        relocated.loc[rows, "path"] = [str(Path(directory) / name) for name in names[rows]]
+    return relocated
+
+
+def _pure_path(value: str):
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    return PureWindowsPath(value) if "\\" in value else PurePosixPath(value)

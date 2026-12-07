@@ -75,12 +75,13 @@ class JevClient:
         self,
         settings: JevSettings,
         cache: JudgmentCache,
-        transport: Transport = urllib_transport,
+        transport: Transport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self.settings = settings
         self.cache = cache
-        self.transport = transport
+        # looked up at call time so tests can swap the module-level transport
+        self.transport = transport or (lambda *arguments: urllib_transport(*arguments))
         self.sleep = sleep
 
     def _api_key(self) -> str:

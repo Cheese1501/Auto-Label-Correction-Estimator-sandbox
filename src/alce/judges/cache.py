@@ -57,3 +57,61 @@ class JudgmentCache:
             file.write(json.dumps(record, sort_keys=True) + "\n")
         if record.get("status") == "ok":
             self.successful[record["request_hash"]] = record
+
+
+def jev_setting_name(send_image: bool, include_base_scores: bool) -> str:
+    """Name of one Jev input setting (ablation of PROJECT_PLAN §8.3)."""
+    return f"{'image' if send_image else 'text'}_{'scores' if include_base_scores else 'blind'}"
+
+
+def read_records(path: Path) -> list[dict]:
+    path = Path(path)
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in file if line.strip()]
+
+
+def latest_judgments_by_image(
+    records: list[dict], model: str, send_image: bool, include_base_scores: bool
+) -> dict[str, dict]:
+    """Per image: a successful record of this model and input setting if any, else the last
+    failure. Records of other settings are ignored so ablations never mix."""
+    chosen: dict[str, dict] = {}
+    for record in records:
+        if record.get("requested_model") != model:
+            continue
+        if bool(record.get("send_image", True)) != send_image:
+            continue
+        if bool(record.get("include_base_scores", True)) != include_base_scores:
+            continue
+        previous = chosen.get(record["image_id"])
+        if previous is None or previous["status"] != "ok":
+            chosen[record["image_id"]] = record
+    return chosen
+
+
+def usage_summary(records: list[dict]) -> dict:
+    """Call count, failure rate, latency and summed token usage of a set of Jev records."""
+    import numpy as np
+
+    if not records:
+        return {"call_count": 0}
+    latencies = np.array([float(record.get("latency_ms") or 0.0) for record in records])
+    tokens: dict[str, float] = {}
+    for record in records:
+        for key, value in (record.get("token_usage") or {}).items():
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                tokens[key] = tokens.get(key, 0) + value
+    statuses: dict[str, int] = {}
+    for record in records:
+        statuses[record["status"]] = statuses.get(record["status"], 0) + 1
+    return {
+        "call_count": len(records),
+        "failure_rate": 1.0 - statuses.get("ok", 0) / len(records),
+        "status_counts": statuses,
+        "latency_ms_median": float(np.median(latencies)),
+        "latency_ms_p95": float(np.percentile(latencies, 95)),
+        "token_usage_total": tokens,
+        "answering_versions": sorted({str(record.get("version")) for record in records}),
+    }

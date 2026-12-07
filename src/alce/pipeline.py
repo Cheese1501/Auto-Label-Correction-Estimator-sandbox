@@ -45,6 +45,12 @@ app.add_typer(config_app, name="config")
 
 ShardOption = Annotated[str, typer.Option(help="i/N: process the i-th of N slices of images")]
 DeviceOption = Annotated[str, typer.Option(help="cuda device index, 'cpu' or 'cuda'")]
+SendImageOption = Annotated[
+    bool | None, typer.Option(help="send the image overlay to Jev (default: configs/jev.yaml)")
+]
+IncludeBaseScoresOption = Annotated[
+    bool | None, typer.Option(help="show Jev the base estimate (default: configs/jev.yaml)")
+]
 
 
 # --- helpers -------------------------------------------------------------------------------------
@@ -113,7 +119,15 @@ def parse_splits(value: str) -> list[str]:
 
 
 def load_manifest() -> pd.DataFrame:
-    return read_table(data_path("manifests", "manifest.parquet"))
+    """Manifest with image paths moved to this environment's BDD image folders."""
+    from alce.data.prepare import relocate_image_paths
+
+    manifest = read_table(data_path("manifests", "manifest.parquet"))
+    directories = {
+        official_split: resolve_path(f"bdd_images_{official_split}")
+        for official_split in manifest["official_split"].unique()
+    }
+    return relocate_image_paths(manifest, directories)
 
 
 def load_predictions(split_name: str) -> pd.DataFrame:
@@ -138,6 +152,58 @@ def stop(message: str) -> None:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def compute_log_path() -> Path:
+    return experiment_path("compute_log.jsonl")
+
+
+def read_compute_log() -> list[dict]:
+    path = compute_log_path()
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in file if line.strip()]
+
+
+def log_compute(command: str, started_at: str, seconds: float, status: str) -> None:
+    """One line per command run: wall time is part of the reported compute cost."""
+    entry = {
+        "command": command,
+        "started_at": started_at,
+        "seconds": round(seconds, 3),
+        "status": status,
+        "environment": current_environment(),
+    }
+    try:
+        path = compute_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass  # logging must never break a stage
+
+
+def timed(command: str, function):
+    """Wrap a command so its wall time and outcome go to compute_log.jsonl."""
+    import functools
+    import time
+
+    @functools.wraps(function)
+    def wrapper(*arguments, **keyword_arguments):
+        started_at, start = now(), time.perf_counter()
+        status = "error"
+        try:
+            result = function(*arguments, **keyword_arguments)
+            status = "ok"
+            return result
+        except typer.Exit as exit_signal:
+            status = "ok" if exit_signal.exit_code == 0 else "stopped"
+            raise
+        finally:
+            log_compute(command, started_at, time.perf_counter() - start, status)
+
+    return wrapper
 
 
 # --- config --------------------------------------------------------------------------------------
@@ -526,8 +592,12 @@ def collect_jev_command(
     variant: str = "",
     selection: Annotated[str, typer.Option(help="development | gate | all")] = "development",
     limit: Annotated[int | None, typer.Option(help="call at most this many images")] = None,
+    send_image: SendImageOption = None,
+    include_base_scores: IncludeBaseScoresOption = None,
 ) -> None:
     """Call Jev on a fixed image selection; judgments cached in jev_cache.jsonl."""
+    from dataclasses import replace as replace_fields
+
     from alce.detectors.infer import prelabels_only
     from alce.judges.cache import JudgmentCache
     from alce.judges.jev_adapter import JevClient, JevSettings
@@ -568,9 +638,12 @@ def collect_jev_command(
     ).set_index("image_id")
     predictions = prelabels_only(load_predictions(split))
     boxes_by_image = dict(tuple(predictions.groupby("image_id", sort=False)))
-    client = JevClient(
-        JevSettings.from_configuration(), JudgmentCache(data_path("jev", "jev_cache.jsonl"))
+    send, include, setting_name = jev_setting(send_image, include_base_scores)
+    settings = replace_fields(
+        JevSettings.from_configuration(), send_image=send, include_base_scores=include
     )
+    typer.echo(f"Jev setting {setting_name}: {len(image_ids)} images")
+    client = JevClient(settings, JudgmentCache(data_path("jev", "jev_cache.jsonl")))
     by_image = rows.set_index("image_id")
     status_counts: dict[str, int] = {}
     for position, image_id in enumerate(image_ids, start=1):
@@ -593,24 +666,55 @@ def collect_jev_command(
             typer.echo(f"{position}/{len(image_ids)} {status_counts}")
 
 
-def load_judgments(image_ids) -> pd.DataFrame:
-    """Latest successful judgment per image for the current settings (any image otherwise
+def jev_setting(
+    send_image: bool | None = None, include_base_scores: bool | None = None
+) -> tuple[bool, bool, str]:
+    """(send_image, include_base_scores, setting name); unset flags come from configs/jev.yaml."""
+    from alce.judges.cache import jev_setting_name
+
+    configuration = load_configuration("jev")
+    send = bool(configuration["send_image"]) if send_image is None else send_image
+    include = (
+        bool(configuration["include_base_scores"])
+        if include_base_scores is None
+        else include_base_scores
+    )
+    return send, include, jev_setting_name(send, include)
+
+
+def jev_flags_of(setting_name: str | None) -> tuple[bool | None, bool | None]:
+    """Inverse of jev_setting_name; None = the configured setting."""
+    if setting_name is None:
+        return None, None
+    input_kind, scores = setting_name.split("_")
+    return input_kind == "image", scores == "scores"
+
+
+def fusion_directory(variant: str, setting_name: str | None = None) -> Path:
+    """The configured Jev setting drives the system; other settings are ablations."""
+    default_name = jev_setting()[2]
+    if setting_name is None or setting_name == default_name:
+        return model_path("fusion", variant)
+    return model_path("fusion", variant, "ablations", setting_name)
+
+
+def jev_records() -> list[dict]:
+    from alce.judges.cache import read_records
+
+    return read_records(data_path("jev", "jev_cache.jsonl"))
+
+
+def load_judgments(
+    image_ids, send_image: bool | None = None, include_base_scores: bool | None = None
+) -> pd.DataFrame:
+    """Latest successful judgment per image for one Jev input setting (any image otherwise
     gets status 'missing')."""
+    from alce.judges.cache import latest_judgments_by_image
     from alce.judges.questions import JUDGMENT_FIELDS
 
-    path = data_path("jev", "jev_cache.jsonl")
+    send, include, _ = jev_setting(send_image, include_base_scores)
     model = load_configuration("jev")["model"]
-    records = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            if record.get("requested_model") != model:
-                continue
-            previous = records.get(record["image_id"])
-            if previous is None or previous["status"] != "ok":
-                records[record["image_id"]] = record
+    records = latest_judgments_by_image(jev_records(), model, send, include)
     rows = []
     for image_id in image_ids:
         record = records.get(image_id, {"status": "missing", "normalized_judgments": {}})
@@ -626,7 +730,11 @@ def load_judgments(image_ids) -> pd.DataFrame:
 
 
 @app.command("train-fusion")
-def train_fusion_command(variant: str = "") -> None:
+def train_fusion_command(
+    variant: str = "",
+    send_image: SendImageOption = None,
+    include_base_scores: IncludeBaseScoresOption = None,
+) -> None:
     """Fusion of base OOF outputs + Jev judgments on the development subset; frozen fused
     predictions for every image of val / calibration / test that has a successful judgment."""
     from alce.estimators.base import LightGBMSettings
@@ -643,7 +751,8 @@ def train_fusion_command(variant: str = "") -> None:
     out_of_fold = read_table(
         model_path("estimator", variant, "out_of_fold_estimator_train.parquet")
     )
-    judgments = load_judgments(features["image_id"])
+    send, include, setting_name = jev_setting(send_image, include_base_scores)
+    judgments = load_judgments(features["image_id"], send, include)
     frame = fusion_input(features, out_of_fold, judgments)
     if len(frame) < int(fusion_settings["minimum_successful_judgments"]):
         stop(f"only {len(frame)} successful judgments: fusion not trained (base system stands)")
@@ -653,30 +762,34 @@ def train_fusion_command(variant: str = "") -> None:
         "operation", (*groups, "base", "jev"), LightGBMSettings.from_configuration(),
         load_cost_profile(),
     ).fit(frame, frame_targets, group_ids)  # fmt: skip
-    directory = model_path("fusion", variant)
+    directory = fusion_directory(variant, setting_name)
     fusion.save(directory / "fusion.pkl")
     for split_name in ("estimator_val", "calibration", "final_test"):
         split_features = load_split_features(split_name)
         base = read_table(model_path("estimator", variant, f"predictions_{split_name}.parquet"))
-        split_frame = fusion_input(split_features, base, load_judgments(split_features["image_id"]))
+        split_judgments = load_judgments(split_features["image_id"], send, include)
+        split_frame = fusion_input(split_features, base, split_judgments)
         fused = fusion.predict(split_frame) if len(split_frame) else pd.DataFrame()
         write_table(fused, directory / f"fused_{split_name}.parquet")
         typer.echo(f"{split_name}: fused {len(fused)} images")
-    typer.echo(f"fusion trained on {len(frame)} development images")
+    typer.echo(f"fusion ({setting_name}) trained on {len(frame)} development images")
 
 
 # --- 7. gate, policy, calibration ----------------------------------------------------------------
 
 
-def combined_estimates(variant: str, split_name: str, gate=None) -> pd.DataFrame:
+def combined_estimates(
+    variant: str, split_name: str, gate=None, setting_name: str | None = None
+) -> pd.DataFrame:
     """Base estimates, fused where the gate selects an image and its Jev call succeeded."""
     from alce.routing.decide import final_estimates
 
     base = read_table(model_path("estimator", variant, f"predictions_{split_name}.parquet"))
-    fused_path = model_path("fusion", variant, f"fused_{split_name}.parquet")
+    fused_path = fusion_directory(variant, setting_name) / f"fused_{split_name}.parquet"
     if gate is None or not fused_path.exists():
         return final_estimates(base, np.zeros(len(base), dtype=bool))
-    judgments = load_judgments(base["image_id"]).set_index("image_id")["status"]
+    send, include = jev_flags_of(setting_name)
+    judgments = load_judgments(base["image_id"], send, include).set_index("image_id")["status"]
     called = gate.select(base)
     fused = read_table(fused_path)
     return final_estimates(base, called, judgments, fused if len(fused) else None)
@@ -896,6 +1009,19 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             policy.decide(adaptive)["route"],
             float(adaptive["called_jev"].mean()),
         )
+        ablations = model_path("fusion", variant, "ablations")
+        for setting_directory in sorted(ablations.glob("*")) if ablations.exists() else []:
+            if not (setting_directory / f"fused_{split}.parquet").exists():
+                continue
+            ablated = aligned(
+                features,
+                combined_estimates(variant, split, full_gate, setting_directory.name),
+            )
+            record(
+                f"B9_fusion_full_call__{setting_directory.name}",
+                policy.decide(ablated)["route"],
+                float(ablated["fused"].mean()),
+            )
     record("B11_oracle", split_targets["oracle_route"].to_numpy(object))
 
     results = add_savings(pd.DataFrame(rows))
@@ -938,6 +1064,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "locked_policy": locked,
             "estimator_metrics": estimate_metrics,
             "paired_comparisons": comparisons,
+            "compute": compute_summary(locked["variant"], split, features),
             "disclaimer": "Simulated costs from GT-derived operations, not human annotation time",
         },
         output / "report.json",
@@ -948,6 +1075,43 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         "call_rate",
     ]  # fmt: skip
     typer.echo(results[[name for name in columns if name in results]].to_string(index=False))
+
+
+def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:
+    """Compute cost of the pipeline (PROJECT_PLAN §8.2, §12): stage wall times from
+    compute_log.jsonl, estimator inference time per image, Jev calls on this split."""
+    import time
+
+    from alce.estimators.estimator import ImageEstimator
+    from alce.judges.cache import usage_summary
+
+    stage_seconds: dict[str, float] = {}
+    for entry in read_compute_log():
+        if entry.get("status") == "ok":
+            stage_seconds[entry["command"]] = stage_seconds.get(entry["command"], 0.0) + float(
+                entry["seconds"]
+            )
+    estimator = ImageEstimator.load(model_path("estimator", variant, "estimator.pkl"))
+    start = time.perf_counter()
+    estimator.predict(features)
+    estimator_seconds = time.perf_counter() - start
+    send, include, setting_name = jev_setting()
+    split_images = set(features["image_id"])
+    model = load_configuration("jev")["model"]
+    calls = [
+        record
+        for record in jev_records()
+        if record["image_id"] in split_images
+        and record.get("requested_model") == model
+        and bool(record.get("send_image", True)) == send
+        and bool(record.get("include_base_scores", True)) == include
+    ]
+    return {
+        "stage_seconds_total": stage_seconds,
+        "estimator_inference_ms_per_image": 1000 * estimator_seconds / max(len(features), 1),
+        "jev": {"setting": setting_name, **usage_summary(calls)},
+        "note": "stage times sum every successful run logged on this machine or copied here",
+    }
 
 
 @app.command()
@@ -1050,6 +1214,114 @@ def export_cvat_command(
         typer.echo(f"{plan.name}: {len(plan.image_ids)} images, pre-labels {plan.import_prelabels}")
     typer.echo(f"mapping: {sidecar}")
 
+
+@app.command("cvat-round-trip")
+def cvat_round_trip_command(
+    split: str = "final_test",
+    limit: Annotated[
+        int | None, typer.Option(help="images; default smoke_test_image_count")
+    ] = None,
+    batch_id: str = "roundtrip",
+) -> None:
+    """Sandbox only: upload the GT boxes of a few images, export them back and check that
+    nothing was lost, duplicated or moved (PROJECT_PLAN §9.2 round trip)."""
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings, connect_to_cvat
+    from alce.annotation.formats import (
+        ROUND_TRIP_EXPORT_FORMAT,
+        RoutedTaskPlan,
+        compare_round_trip,
+        read_cvat_export,
+    )
+    from alce.data.schema import BDD_CLASSES, ROUTE_CORRECTION
+
+    settings = CvatSettings.from_configuration()
+    count = limit or int(load_configuration("cvat")["smoke_test_image_count"])
+    manifest = load_manifest()
+    rows = manifest[manifest["split"] == split].sort_values("image_id").head(count)
+    ground_truth = read_table(data_path("targets", "ground_truth.parquet"))
+    ground_truth = ground_truth[ground_truth["image_id"].isin(rows["image_id"])]
+    sizes = {row.image_id: (int(row.width), int(row.height)) for row in rows.itertuples()}
+    plan = RoutedTaskPlan(
+        name=f"alce-{batch_id}-roundtrip-ground-truth",
+        route=ROUTE_CORRECTION,
+        image_ids=tuple(rows["image_id"]),
+        image_paths=tuple(rows["path"]),
+        import_prelabels=False,
+    )
+    export_file = data_path("cvat", f"{batch_id}_roundtrip_export.zip")
+    export_file.parent.mkdir(parents=True, exist_ok=True)
+    with connect_to_cvat(settings.default_url) as client:
+        adapter = CvatAdapter(client, settings, project_name=settings.sandbox_project_name)
+        mappings = adapter.create_routed_tasks([plan], ground_truth.iloc[0:0], sizes)
+        frame_image_ids = [
+            mapping.image_id for mapping in sorted(mappings, key=lambda item: item.frame_index)
+        ]
+        task = adapter.find_task(plan.name)
+        imported = adapter.import_predictions(
+            task, frame_image_ids, ground_truth, sizes, ground_truth=True
+        )
+        adapter.export_annotations(plan.name, export_file, ROUND_TRIP_EXPORT_FORMAT)
+    file_names = {row.image_id: Path(row.path).name for row in rows.itertuples()}
+    expected = pd.DataFrame(
+        {
+            "file_name": ground_truth["image_id"].map(file_names),
+            "class_name": [BDD_CLASSES[int(value)] for value in ground_truth["class_id"]],
+            "x1": ground_truth["x1"].astype(float),
+            "y1": ground_truth["y1"].astype(float),
+            "x2": ground_truth["x2"].astype(float),
+            "y2": ground_truth["y2"].astype(float),
+        }
+    )
+    report = {
+        "task": plan.name,
+        "boxes_imported_now": imported,
+        **compare_round_trip(expected, read_cvat_export(export_file)),
+    }
+    write_json(report, data_path("cvat", f"{batch_id}_roundtrip_report.json"))
+    typer.echo(json.dumps(report, indent=1))
+    if not report["passed"]:
+        stop("round trip changed the boxes: see the report")
+
+
+@app.command("cvat-status")
+def cvat_status_command(batch_id: str = "demo", sandbox: bool = False) -> None:
+    """Job stage / state of every task of a batch -> data/cvat/<batch>_status.csv."""
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings, connect_to_cvat
+
+    settings = CvatSettings.from_configuration()
+    project = settings.sandbox_project_name if sandbox else settings.project_name
+    with connect_to_cvat(settings.default_url) as client:
+        adapter = CvatAdapter(client, settings, project_name=project)
+        status = adapter.sync_task_status(adapter.task_names_of_batch(batch_id))
+    path = data_path("cvat", f"{batch_id}_status.csv")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    status.to_csv(path, index=False)
+    typer.echo(status.to_string(index=False) if len(status) else f"no tasks for {batch_id}")
+
+
+@app.command("cvat-export")
+def cvat_export_command(
+    batch_id: str = "demo",
+    sandbox: bool = False,
+    export_format: str = "CVAT for images 1.1",
+) -> None:
+    """Export the annotations of every task of a batch to data/cvat/exports/ (no images)."""
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings, connect_to_cvat
+
+    settings = CvatSettings.from_configuration()
+    project = settings.sandbox_project_name if sandbox else settings.project_name
+    directory = data_path("cvat", "exports")
+    directory.mkdir(parents=True, exist_ok=True)
+    with connect_to_cvat(settings.default_url) as client:
+        adapter = CvatAdapter(client, settings, project_name=project)
+        for name in adapter.task_names_of_batch(batch_id):
+            output = adapter.export_annotations(name, directory / f"{name}.zip", export_format)
+            typer.echo(f"{name}: {output}")
+
+
+for _registered in app.registered_commands:
+    _name = _registered.name or _registered.callback.__name__.replace("_", "-")
+    _registered.callback = timed(_name, _registered.callback)
 
 if __name__ == "__main__":
     app()

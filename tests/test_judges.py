@@ -150,3 +150,53 @@ def test_request_never_contains_ground_truth_fields():
 
 def test_normalize_handles_missing_answers():
     assert normalize_answers({})["p_missing"] is None
+
+
+def test_judgments_of_one_setting_never_mix_with_another():
+    from alce.judges.cache import jev_setting_name, latest_judgments_by_image
+
+    def record(image_id, status, send_image, include_base_scores=True, model="jev-1.14.0"):
+        return {
+            "image_id": image_id,
+            "status": status,
+            "requested_model": model,
+            "send_image": send_image,
+            "include_base_scores": include_base_scores,
+        }
+
+    records = [
+        record("a", "error:500", True),
+        record("a", "ok", True),
+        record("a", "error:529", True),  # a later failure does not hide the success
+        record("b", "ok", False),  # text-only: another setting
+        record("c", "ok", True, model="jev-1.13.0"),  # another model
+        record("d", "ok", True, include_base_scores=False),
+    ]
+    chosen = latest_judgments_by_image(records, "jev-1.14.0", True, True)
+    assert set(chosen) == {"a"} and chosen["a"]["status"] == "ok"
+    assert set(latest_judgments_by_image(records, "jev-1.14.0", False, True)) == {"b"}
+    assert set(latest_judgments_by_image(records, "jev-1.14.0", True, False)) == {"d"}
+    assert jev_setting_name(True, True) == "image_scores"
+    assert jev_setting_name(False, False) == "text_blind"
+
+
+def test_usage_summary_counts_failures_latency_and_tokens():
+    from alce.judges.cache import usage_summary
+
+    records = [
+        {"status": "ok", "latency_ms": 100, "token_usage": {"input_tokens": 10}, "version": "v"},
+        {"status": "ok", "latency_ms": 300, "token_usage": {"input_tokens": 5}, "version": "v"},
+        {"status": "timeout", "latency_ms": 60000, "token_usage": None, "version": None},
+    ]
+    summary = usage_summary(records)
+    assert summary["call_count"] == 3
+    assert summary["failure_rate"] == pytest.approx(1 / 3)
+    assert summary["latency_ms_median"] == 300
+    assert summary["token_usage_total"] == {"input_tokens": 15}
+    assert usage_summary([]) == {"call_count": 0}
+
+
+def test_overlay_draws_inverted_boxes_without_failing():
+    image = Image.new("RGB", (1280, 720))
+    overlay = render_overlay(image, [[120, 50, 100, 90], [10, 10, 40, 40]], [2, 0], 1568)
+    assert overlay.size == (1280, 720)

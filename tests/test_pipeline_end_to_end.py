@@ -154,3 +154,86 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     decisions = parquet.read_table(root / "data" / "decisions" / "decisions_final_test.parquet")
     assert decisions.num_rows == 8
     assert "ACCEPT" not in set(decisions.column("route").to_pylist())
+
+
+def fake_jev_transport(url, headers, body, timeout):
+    """Typed answers that depend on the pre-label so fusion has something to learn."""
+    request = json.loads(body)
+    share = min(1.0, len(request["state"]["boxes"]) / 20)
+    answers = {
+        question: {"type": "noul", "noul": share}
+        for question in ("missing", "many_missing", "extra_box", "localization", "wrong_class")
+    }
+    answers["needs_fix"] = {"type": "noul", "noul": 1 - share}
+    answers["route"] = {
+        "type": "choice",
+        "probabilities": {"accept": 0.2, "correction": 0.5, "manual": 0.3},
+    }
+    response = {"model": request["model"], "answers": answers, "usage": {"input_tokens": 120}}
+    return 200, {}, json.dumps(response).encode()
+
+
+def test_pipeline_with_jev_fusion_and_text_only_ablation(workspace, monkeypatch, tmp_path):
+    import shutil
+
+    import yaml
+
+    import alce.judges.jev_adapter as jev_adapter
+    from alce.configuration import configuration_directory
+
+    root = workspace
+    configs = tmp_path / "configs"
+    shutil.copytree(configuration_directory(), configs)
+    estimator_configuration = yaml.safe_load((configs / "estimator.yaml").read_text("utf-8"))
+    estimator_configuration["fusion"]["minimum_successful_judgments"] = 10
+    (configs / "estimator.yaml").write_text(yaml.safe_dump(estimator_configuration), "utf-8")
+    monkeypatch.setenv("ALCE_CONFIG_DIR", str(configs))
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(jev_adapter, "urllib_transport", fake_jev_transport)
+
+    run(["build-targets"], root, monkeypatch)
+    run(["extract-features", "--no-with-dinov3"], root, monkeypatch)
+    run(["train-estimator", "--variants", "B5_operation"], root, monkeypatch)
+    variant = ["--variant", "B5_operation"]
+    run(["collect-jev", *variant], root, monkeypatch)
+    for split_name in ("estimator_val", "calibration", "final_test"):
+        run(
+            ["collect-jev", *variant, "--split", split_name, "--selection", "all"],
+            root,
+            monkeypatch,
+        )
+    # text-only ablation, kept apart from the configured (image) judgments
+    run(["collect-jev", *variant, "--no-send-image"], root, monkeypatch)
+    run(
+        ["collect-jev", *variant, "--no-send-image", "--split", "final_test", "--selection", "all"],
+        root,
+        monkeypatch,
+    )
+    run(["train-fusion", *variant], root, monkeypatch)
+    output = run(["train-fusion", *variant, "--no-send-image"], root, monkeypatch)
+    assert "text_scores" in output
+    fusion = root / "models" / "fusion" / "B5_operation"
+    assert (fusion / "fused_final_test.parquet").is_file()
+    assert (fusion / "ablations" / "text_scores" / "fused_final_test.parquet").is_file()
+
+    run(["tune-gate", *variant], root, monkeypatch)
+    locked_path = root / "models" / "policy" / "locked_policy.json"
+    assert json.loads(locked_path.read_text(encoding="utf-8"))["fusion_enabled"] is True
+    run(["calibrate"], root, monkeypatch)
+    run(["evaluate", "--resamples", "20"], root, monkeypatch)
+
+    results = pd.read_csv(root / "experiments" / "final_test" / "policy_results.csv")
+    methods = set(results["method"])
+    assert {
+        "B8_jev_direct_decision",
+        "B9_fusion_full_call",
+        "B10_adaptive_fusion",
+        "B9_fusion_full_call__text_scores",
+    } <= methods
+    report = json.loads((root / "experiments" / "final_test" / "report.json").read_text("utf-8"))
+    jev_usage = report["compute"]["jev"]
+    assert jev_usage["setting"] == "image_scores"
+    assert jev_usage["call_count"] == 8 and jev_usage["failure_rate"] == 0.0
+    assert jev_usage["token_usage_total"] == {"input_tokens": 960}
+    assert report["compute"]["estimator_inference_ms_per_image"] > 0
+    assert report["compute"]["stage_seconds_total"]["train-estimator"] > 0

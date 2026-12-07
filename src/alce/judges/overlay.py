@@ -45,7 +45,10 @@ def render_overlay(
         image = image.resize(size, Image.Resampling.BILINEAR)
     draw = ImageDraw.Draw(image)
     for index, (box, class_id) in enumerate(zip(boxes_xyxy, class_ids, strict=True), start=1):
-        x1, y1, x2, y2 = (float(value) * scale for value in box)
+        left, top, right, bottom = (float(value) * scale for value in box)
+        # an inverted box is drawn as its normalized rectangle; numbering stays as in `boxes`
+        x1, x2 = sorted((left, right))
+        y1, y2 = sorted((top, bottom))
         color = CLASS_COLORS[int(class_id) % len(CLASS_COLORS)]
         draw.rectangle([x1, y1, x2, y2], outline=color, width=2)
         label = f"{index} {BDD_CLASSES[int(class_id)]}"

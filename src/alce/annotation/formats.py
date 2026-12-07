@@ -148,3 +148,81 @@ def write_sidecar(path: Path, mappings: Sequence[FrameMapping], decisions: pd.Da
         records.append(record)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(records, indent=1), encoding="utf-8")
+
+
+ROUND_TRIP_EXPORT_FORMAT = "CVAT for images 1.1"
+
+
+def read_cvat_image_annotations(xml_text: str) -> pd.DataFrame:
+    """Rectangles of a "CVAT for images 1.1" annotations.xml -> one row per box."""
+    from xml.etree import ElementTree
+
+    rows = []
+    for image in ElementTree.fromstring(xml_text).iter("image"):
+        for box in image.iter("box"):
+            rows.append(
+                {
+                    "file_name": Path(image.get("name", "")).name,
+                    "class_name": box.get("label"),
+                    "x1": float(box.get("xtl")),
+                    "y1": float(box.get("ytl")),
+                    "x2": float(box.get("xbr")),
+                    "y2": float(box.get("ybr")),
+                }
+            )
+    columns = ["file_name", "class_name", "x1", "y1", "x2", "y2"]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def read_cvat_export(path: Path) -> pd.DataFrame:
+    """Boxes of an exported CVAT dataset: a zip holding annotations.xml, or the xml itself."""
+    import zipfile
+
+    path = Path(path)
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            name = next(name for name in archive.namelist() if name.endswith("annotations.xml"))
+            return read_cvat_image_annotations(archive.read(name).decode("utf-8"))
+    return read_cvat_image_annotations(path.read_text(encoding="utf-8"))
+
+
+def compare_round_trip(
+    expected: pd.DataFrame, exported: pd.DataFrame, tolerance_pixels: float = 0.5
+) -> dict:
+    """Boxes sent to CVAT vs boxes exported back, image by image.
+
+    Both frames: file_name, class_name, x1, y1, x2, y2. Boxes are compared after sorting by
+    class and position; any count, class or coordinate difference fails the check.
+    """
+    columns = ["class_name", "x1", "y1", "x2", "y2"]
+    images = sorted(set(expected["file_name"]) | set(exported["file_name"]))
+    count_mismatch, class_mismatch, largest_difference = [], [], 0.0
+    expected_groups = dict(tuple(expected.groupby("file_name")))
+    exported_groups = dict(tuple(exported.groupby("file_name")))
+    empty = expected.iloc[0:0]
+    for image in images:
+        sent = expected_groups.get(image, empty)[columns].sort_values(columns)
+        back = exported_groups.get(image, empty)[columns].sort_values(columns)
+        if len(sent) != len(back):
+            count_mismatch.append(image)
+            continue
+        if list(sent["class_name"]) != list(back["class_name"]):
+            class_mismatch.append(image)
+            continue
+        if len(sent):
+            difference = np.abs(
+                sent[["x1", "y1", "x2", "y2"]].to_numpy(np.float64)
+                - back[["x1", "y1", "x2", "y2"]].to_numpy(np.float64)
+            ).max()
+            largest_difference = max(largest_difference, float(difference))
+    return {
+        "image_count": len(images),
+        "boxes_sent": len(expected),
+        "boxes_exported": len(exported),
+        "images_with_count_mismatch": count_mismatch,
+        "images_with_class_mismatch": class_mismatch,
+        "largest_coordinate_difference": largest_difference,
+        "passed": not count_mismatch
+        and not class_mismatch
+        and largest_difference <= tolerance_pixels,
+    }
