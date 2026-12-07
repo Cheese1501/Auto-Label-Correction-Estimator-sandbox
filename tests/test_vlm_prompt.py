@@ -24,8 +24,8 @@ MARKS = [
 def _answer(**overrides) -> str:
     answer = {
         "boxes": [
-            {"mark": 2, "verdict": "wrong_class", "correct_class": "rider"},
-            {"mark": 1, "verdict": "correct", "correct_class": None},
+            {"mark": 2, "verdict": "wrong_class", "new_class": "rider"},
+            {"mark": 1, "verdict": "correct", "new_class": None},
         ],
         "missed_per_cell": [[0, 0, 1], [2, 0, 0], [0, 0, 0]],
         "occlusion_level": "partial",
@@ -90,22 +90,22 @@ def test_wrong_class_needs_a_different_class():
     same_class = _answer(
         boxes=[
             {"mark": 1, "verdict": "correct"},
-            {"mark": 2, "verdict": "wrong_class", "correct_class": "pedestrian"},
+            {"mark": 2, "verdict": "wrong_class", "new_class": "pedestrian"},
         ]
     )
     assert not parse_verdict(same_class, MARKS).valid_json
 
 
-def test_correct_class_on_other_verdicts_is_dropped():
+def test_new_class_on_other_verdicts_is_dropped():
     answer = _answer(
         boxes=[
-            {"mark": 1, "verdict": "loose_box", "correct_class": "truck"},
+            {"mark": 1, "verdict": "loose_box", "new_class": "truck"},
             {"mark": 2, "verdict": "correct"},
         ]
     )
     parsed = parse_verdict(answer, MARKS)
     assert parsed.valid_json
-    assert parsed.verdict["boxes"][0]["correct_class"] is None
+    assert parsed.verdict["boxes"][0]["new_class"] is None
 
 
 def test_schema_violations_are_invalid():
@@ -146,3 +146,11 @@ def test_prompt_checksum_is_stable_and_schema_is_json():
     assert prompt_sha256() == prompt_sha256()
     assert len(prompt_sha256()) == 64
     json.dumps(verdict_json_schema())
+
+
+def test_invalid_answers_are_classified():
+    assert parse_verdict("no json here", MARKS).error_kind == "no_json"
+    assert parse_verdict(_answer(lighting="sunny"), MARKS).error_kind == "schema"
+    missing = _answer(boxes=[{"mark": 1, "verdict": "correct"}])
+    assert parse_verdict(missing, MARKS).error_kind == "consistency"
+    assert parse_verdict(_answer(), MARKS).error_kind is None

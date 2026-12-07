@@ -20,7 +20,6 @@ summary. The first batch is a warm-up and is left out of the timing.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import platform
 import time
@@ -38,9 +37,9 @@ from alce.vlm.prompt import (
     build_chat_messages,
     parse_verdict,
     prompt_sha256,
-    verdict_json_schema,
 )
 from alce.vlm.render_som import load_marks
+from alce.vlm.teacher_backends import load_teacher_backend
 
 DEFAULT_MODEL_NAME = "Qwen/Qwen3-VL-8B-Instruct"
 DEFAULT_MAX_PIXELS = 1280 * 720  # BDD images unchanged; lower it to trade accuracy for speed
@@ -74,132 +73,6 @@ def load_samples(directory: Path, limit: int) -> list[Sample]:
             )
         )
     return samples[:limit] if limit else samples
-
-
-@dataclass
-class Generation:
-    text: str
-    input_token_count: int
-    output_token_count: int
-
-
-class TransformersTeacher:
-    def __init__(self, model_name: str, quantization: str, max_pixels: int) -> None:
-        from transformers import (
-            AutoModelForImageTextToText,
-            AutoProcessor,
-            BitsAndBytesConfig,
-        )
-
-        quantization_configuration = None
-        if quantization == "4bit":
-            quantization_configuration = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=torch.float16,
-                bnb_4bit_use_double_quant=True,
-            )
-        self.model = AutoModelForImageTextToText.from_pretrained(
-            model_name,
-            dtype=torch.float16,
-            device_map="auto",
-            quantization_config=quantization_configuration,
-            use_kernels=False,  # hub kernels need triton (absent on Windows)
-        ).eval()
-        self.processor = AutoProcessor.from_pretrained(model_name)
-        self.processor.tokenizer.padding_side = "left"  # batched generation
-        self.processor.image_processor.size = {
-            "shortest_edge": 32 * 32,
-            "longest_edge": max_pixels,
-        }
-
-    def generate(self, conversations: list[list[dict]], max_new_tokens: int) -> list[Generation]:
-        inputs = self.processor.apply_chat_template(
-            conversations,
-            tokenize=True,
-            add_generation_prompt=True,
-            return_dict=True,
-            return_tensors="pt",
-            processor_kwargs={"padding": True},
-        ).to(self.model.device)
-        with torch.inference_mode():
-            output_ids = self.model.generate(
-                **inputs, max_new_tokens=max_new_tokens, do_sample=False
-            )
-        prompt_length = inputs["input_ids"].shape[1]
-        new_ids = output_ids[:, prompt_length:]
-        texts = self.processor.batch_decode(new_ids, skip_special_tokens=True)
-        pad_id = self.processor.tokenizer.pad_token_id
-        return [
-            Generation(
-                text=text,
-                input_token_count=int(inputs["attention_mask"][index].sum()),
-                output_token_count=int((new_ids[index] != pad_id).sum()),
-            )
-            for index, text in enumerate(texts)
-        ]
-
-
-def _image_as_data_url(path: Path) -> str:
-    return "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
-
-
-def to_openai_messages(conversation: list[dict]) -> list[dict]:
-    """Hugging Face chat format (image paths) -> OpenAI format with data URLs (vLLM chat)."""
-    converted = []
-    for message in conversation:
-        parts = []
-        for part in message["content"]:
-            if part["type"] == "image":
-                url = _image_as_data_url(Path(part["image"]))
-                parts.append({"type": "image_url", "image_url": {"url": url}})
-            else:
-                parts.append(part)
-        converted.append({"role": message["role"], "content": parts})
-    return converted
-
-
-class VllmTeacher:
-    def __init__(self, model_name: str, max_pixels: int, max_new_tokens: int) -> None:
-        from vllm import LLM, SamplingParams
-
-        self.llm = LLM(
-            model=model_name,
-            dtype="half",
-            tensor_parallel_size=max(torch.cuda.device_count(), 1),
-            max_model_len=8192,
-            limit_mm_per_prompt={"image": 2},
-            mm_processor_kwargs={"max_pixels": max_pixels},
-            gpu_memory_utilization=0.9,
-            seed=0,
-        )
-        schema = verdict_json_schema()
-        try:  # vLLM >= 0.11
-            from vllm.sampling_params import StructuredOutputsParams
-
-            constraint = {"structured_outputs": StructuredOutputsParams(json=schema)}
-        except ImportError:
-            from vllm.sampling_params import GuidedDecodingParams
-
-            constraint = {"guided_decoding": GuidedDecodingParams(json=schema)}
-        self.sampling_parameters = SamplingParams(
-            temperature=0.0, max_tokens=max_new_tokens, **constraint
-        )
-
-    def generate(self, conversations: list[list[dict]], max_new_tokens: int) -> list[Generation]:
-        outputs = self.llm.chat(
-            [to_openai_messages(conversation) for conversation in conversations],
-            self.sampling_parameters,
-            use_tqdm=False,
-        )
-        return [
-            Generation(
-                text=output.outputs[0].text,
-                input_token_count=len(output.prompt_token_ids or []),
-                output_token_count=len(output.outputs[0].token_ids),
-            )
-            for output in outputs
-        ]
 
 
 def compare_with_reference(answers: list[dict], samples: list[Sample]) -> dict:
@@ -263,10 +136,9 @@ def main() -> None:
     print(f"{len(samples)} samples from {samples_directory}; GPUs {gpu_names}; run {run_name}")
 
     load_start = time.perf_counter()
-    if arguments.backend == "transformers":
-        teacher = TransformersTeacher(arguments.model_name, quantization, arguments.max_pixels)
-    else:
-        teacher = VllmTeacher(arguments.model_name, arguments.max_pixels, arguments.max_new_tokens)
+    teacher = load_teacher_backend(
+        arguments.backend, arguments.model_name, quantization, arguments.max_pixels
+    )
     load_seconds = time.perf_counter() - load_start
     print(f"model loaded in {load_seconds:.0f} s")
     if torch.cuda.is_available():
@@ -289,7 +161,7 @@ def main() -> None:
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         start = time.perf_counter()
-        generations = teacher.generate(conversations, arguments.max_new_tokens)
+        generations = teacher.generate(conversations, arguments.max_new_tokens, None)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         seconds_per_image = (time.perf_counter() - start) / len(batch)
@@ -306,6 +178,7 @@ def main() -> None:
                     "verdict": parsed.verdict,
                     "agree_score": None,
                     "error": parsed.error,
+                    "error_kind": parsed.error_kind,
                     "mark_count": len(sample.marks),
                     "seconds": seconds_per_image,
                     "input_tokens": generation.input_token_count,
@@ -347,6 +220,14 @@ def main() -> None:
         "platform": platform.platform(),
         "image_count": len(answers),
         "valid_json_fraction": valid_fraction,
+        # S3 gate counts broken JSON / schema; consistency = parsable but self-contradictory
+        "parsable_json_fraction": float(
+            np.mean([answer["error_kind"] not in ("no_json", "schema") for answer in answers])
+        ),
+        "invalid_by_kind": {
+            kind: sum(answer["error_kind"] == kind for answer in answers)
+            for kind in ("no_json", "schema", "consistency")
+        },
         "seconds_per_image_mean": float(seconds.mean()),
         "seconds_per_image_p50": float(np.percentile(seconds, 50)),
         "seconds_per_image_p95": float(np.percentile(seconds, 95)),

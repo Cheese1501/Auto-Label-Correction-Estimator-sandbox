@@ -10,7 +10,7 @@ Qwen3-VL-8B 4-bit trên Kaggle T4: giây/ảnh (2 ảnh/prompt), % JSON hợp l�
 
 ## Đầu vào
 
-20 ảnh mẫu từ `alce vlm render-samples` (P2-T2, prompt `v1`, sha256 `5a0cdba4…`): mỗi ảnh = ảnh lưới 3×3 + ảnh box đánh số + `*_marks.json` (để chấm câu trả lời không cần `yolo_preds`) + `*_reference.json` (đáp án từ GT để so sơ bộ). Ảnh giữ 1280×720 → **~2.480 token đầu vào/ảnh** (2 ảnh × ~920 token thị giác + ~600 token chữ).
+20 ảnh mẫu từ `alce vlm render-samples` (P2-T2, prompt `v2`, sha256 `29b99e0d…`): mỗi ảnh = ảnh lưới 3×3 + ảnh box đánh số + `*_marks.json` (để chấm câu trả lời không cần `yolo_preds`) + `*_reference.json` (đáp án từ GT để so sơ bộ). Ảnh giữ 1280×720 → **~2.480 token đầu vào/ảnh** (2 ảnh × ~920 token thị giác + ~600 token chữ).
 
 ## Chạy thử pipeline trên RTX 4050 (Qwen3-VL-**2B**, chỉ để kiểm code)
 
@@ -18,11 +18,12 @@ transformers 5.26, bitsandbytes 0.50 NF4, fp16, greedy, 4 ảnh đầu:
 
 | Cấu hình | s/ảnh | JSON hợp lệ | VRAM đỉnh | Token ra |
 |---|---|---|---|---|
-| batch 1 | 13,0 (P50 12,4) | 3/4 | 2,0 GB | 61–269 |
-| batch 2 | 9,5 | 3/4 (câu trả lời giống hệt batch 1) | — | 61–269 |
+| prompt v1, batch 1, 4 ảnh | 13,0 (P50 12,4) | 3/4 | 2,0 GB | 61–269 |
+| prompt v1, batch 2, 4 ảnh | 9,5 | 3/4 (câu trả lời giống hệt batch 1) | — | 61–269 |
+| prompt v2, batch 2, 20 ảnh | 9,8 | 12/20 — 1 lỗi JSON, 7 tự mâu thuẫn | — | 61–697 |
 
 - Pipeline chạy thông: nạp model, 2 ảnh/prompt, batch có padding trái (kết quả greedy không đổi theo batch), kiểm JSON, ghi `answers.jsonl` + `summary.json`.
-- Câu không hợp lệ: model 2B trả `wrong_class` với `correct_class` **trùng** lớp đang hiện (tự mâu thuẫn) → luật kiểm tra giữ nguyên, đây là lỗi chất lượng của model nhỏ.
+- Câu không hợp lệ: model 2B trả `wrong_class` với lớp mới **trùng** lớp đang hiện (tự mâu thuẫn). Prompt `v2` đổi tên trường `correct_class` → `new_class` và nói rõ chỉ điền khi `wrong_class`; 2B vẫn mắc → lỗi chất lượng của model nhỏ, luật giữ nguyên. Bảng tóm tắt tách `parsable_json_fraction` (JSON + schema đúng — **dùng cho cổng S3**) khỏi `invalid_by_kind.consistency`.
 - 2B **yếu về nội dung**: khớp phán quyết box với GT 50% (14 box), đếm sót 0 trong khi GT có 17 → không dùng 2B làm teacher; đúng kỳ vọng, model chính là 8B.
 - Tốc độ sinh token của bitsandbytes 4-bit thấp (~20 token/s): ảnh đông (29 box) cần ~700 token ra → 8B trên T4 có nguy cơ **vượt 10 s/ảnh** với transformers. Vì vậy notebook đo thêm batch 4 và vLLM.
 - Windows: transformers 5 tự nạp kernel từ Hub cần `triton` → script truyền `use_kernels=False` (trên Kaggle/Linux không ảnh hưởng).

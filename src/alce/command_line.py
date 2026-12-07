@@ -716,6 +716,164 @@ def render_vlm_samples(
     )
 
 
+@vlm_app.command("run-teacher")
+def run_vlm_teacher(
+    shard: str = typer.Option("1/1", help="i/N, 1-based: this run's share of the images."),
+    resume_from: list[str] | None = typer.Option(  # noqa: B008 (typer default)
+        None, help="Partial outputs of earlier sessions (repeatable); copied in, then skipped."
+    ),
+    time_limit_hours: float = typer.Option(0.0, help="Stop cleanly after this; 0 = no limit."),
+    image_limit: int = typer.Option(0, help="Dry run: only the first N images of the shard."),
+    model_name: str = typer.Option("", help="Dry run with another model; empty = config."),
+    predictions_path: str = "",
+    output_path: str = "",
+) -> None:
+    """VLM teacher on the BDD images -> vlm_labels_shard<i>of<N>.jsonl, resumable (P2-T3)."""
+    import dataclasses
+    import platform
+    import subprocess
+    from datetime import UTC, datetime
+
+    from alce.data import schemas
+    from alce.vlm.prompt import PROMPT_VERSION, prompt_sha256
+    from alce.vlm.render_som import RenderSettings, build_marks, render_teacher_images
+    from alce.vlm.run_teacher import (
+        TeacherOutputFile,
+        TeacherParameters,
+        choose_extra_sample_image_ids,
+        parameters_as_dict,
+        parse_shard,
+        plan_teacher_requests,
+        run_teacher,
+        select_shard_image_ids,
+        write_run_metadata,
+    )
+    from alce.vlm.teacher_backends import load_teacher_backend
+
+    try:
+        shard_index, shard_count = parse_shard(shard)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    parameters = TeacherParameters.from_configuration()
+    if model_name:
+        parameters = dataclasses.replace(parameters, model_name=model_name)
+    settings = RenderSettings.from_configuration()
+    images_directory = configuration.resolve_path("bdd_images")
+    all_image_ids = sorted(path.stem for path in images_directory.glob("*.jpg"))
+    if not all_image_ids:
+        typer.echo(f"no images in {images_directory.as_posix()}", err=True)
+        raise typer.Exit(code=1)
+    shard_image_ids = select_shard_image_ids(all_image_ids, shard_index, shard_count)
+    if image_limit:
+        shard_image_ids = shard_image_ids[:image_limit]
+    extra_image_ids = choose_extra_sample_image_ids(
+        all_image_ids, parameters.extra_sample_image_count, parameters.seed
+    )
+    requests = plan_teacher_requests(
+        shard_image_ids, extra_image_ids, parameters.extra_samples_per_image
+    )
+
+    source = (
+        Path(predictions_path) if predictions_path else _default_output_path("yolo_preds.parquet")
+    )
+    predictions_table = schemas.read_parquet(source, schemas.YOLO_PREDICTIONS_SCHEMA)
+    yolo_model_sha256 = predictions_table.schema.metadata.get(b"model_sha256", b"").decode()
+    predictions = predictions_table.to_pandas()
+    prelabels = predictions[predictions["is_prelabel"]]
+    boxes_by_image = dict(tuple(prelabels.groupby("image_id")))
+    empty_boxes = prelabels.iloc[0:0]
+
+    def render(image_id: str):
+        marks = build_marks(boxes_by_image.get(image_id, empty_boxes))
+        images = render_teacher_images(images_directory / f"{image_id}.jpg", marks, settings)
+        return images.clean, images.marked, marks
+
+    destination = (
+        Path(output_path)
+        if output_path
+        else _default_output_path(f"vlm_labels_shard{shard_index}of{shard_count}.jsonl")
+    )
+    try:
+        output = TeacherOutputFile(
+            destination, [Path(path) for path in resume_from or []], parameters.model_name
+        )
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    git_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    write_run_metadata(
+        destination.with_suffix(".meta.json"),
+        {
+            "shard": shard,
+            "parameters": parameters_as_dict(parameters),
+            "render": settings.__dict__,
+            "prompt_version": PROMPT_VERSION,
+            "prompt_sha256": prompt_sha256(),
+            "yolo_preds_model_sha256": yolo_model_sha256,
+            "git_commit": git_commit,
+            "platform": platform.platform(),
+            "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        },
+    )
+    typer.echo(
+        f"shard {shard}: {len(shard_image_ids)} images, {len(requests)} requests "
+        f"({len(output.done)} already done, {output.copied_line_count} copied from "
+        f"--resume-from) -> {destination.as_posix()}"
+    )
+    if len(output.done & set(requests)) == len(requests):
+        typer.echo("nothing left to do")
+        return
+    backend = load_teacher_backend(
+        parameters.backend, parameters.model_name, parameters.quantization, parameters.max_pixels
+    )
+    report = run_teacher(
+        requests,
+        backend,
+        render,
+        output,
+        parameters,
+        time_limit_seconds=time_limit_hours * 3600 if time_limit_hours else None,
+        progress=typer.echo,
+    )
+    remaining = len(requests) - len(output.done & set(requests))
+    typer.echo(
+        f"wrote {report.written} answers ({report.valid} valid) in {report.seconds / 3600:.2f} h; "
+        f"{remaining} requests left"
+        + (" (stopped by --time-limit-hours: resume next session)" if remaining else "")
+    )
+
+
+@vlm_app.command("merge-teacher")
+def merge_vlm_teacher(
+    input_directory: str = typer.Option("", help="Folder with vlm_labels_shard*.jsonl files."),
+    output_path: str = "",
+) -> None:
+    """Join teacher shard files -> vlm_labels.jsonl and report validity."""
+    import json
+
+    from alce.vlm.run_teacher import merge_teacher_outputs
+
+    source = Path(input_directory) if input_directory else configuration.resolve_path("outputs")
+    destination = Path(output_path) if output_path else _default_output_path("vlm_labels.jsonl")
+    paths = sorted(source.glob("vlm_labels_shard*.jsonl"))
+    if not paths:
+        typer.echo(f"no vlm_labels_shard*.jsonl in {source.as_posix()}", err=True)
+        raise typer.Exit(code=1)
+    try:
+        lines, summary = merge_teacher_outputs(paths)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    destination.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    for path in paths:
+        typer.echo(f"  {path.name}")
+    typer.echo(json.dumps(summary, indent=1))
+    typer.echo(f"wrote {len(lines)} lines -> {destination.as_posix()}")
+
+
 def image_statistics_version(path: Path) -> str:
     import pyarrow.parquet as parquet
 

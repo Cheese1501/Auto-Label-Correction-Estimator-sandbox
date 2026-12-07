@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # v2: correct_class -> new_class (models copied the shown class)
 GRID_ROWS = GRID_COLUMNS = 3  # schema: missed_per_cell[3][3], row-major from the top-left
 MAXIMUM_MISSED_PER_CELL = 50
 
@@ -63,7 +63,7 @@ class BoxVerdict(BaseModel):
 
     mark: int = Field(ge=1, description="Number drawn on the box in image 2")
     verdict: BoxVerdictName
-    correct_class: BddClassName | None = Field(
+    new_class: BddClassName | None = Field(
         default=None, description="Only for wrong_class: the class the object really is"
     )
 
@@ -128,12 +128,13 @@ Tasks:
 1. For EVERY numbered box give one verdict:
    - "correct": right object, right class, box fits well (a few pixels off is fine).
    - "wrong_class": the box is on a real object but the class is wrong (whether or not \
-the box fits); set "correct_class".
+the box fits); put the right class in "new_class".
    - "loose_box": right object and class, but the box is clearly shifted, too small or \
 too large (for example it misses an occluded part).
-   Check "wrong_class" before "loose_box".
    - "duplicate": another numbered box already covers the same object.
    - "false_positive": there is no object of the 10 classes there.
+   Check "wrong_class" before "loose_box". "new_class" is null for every verdict except \
+"wrong_class", and then it must differ from the class listed for that mark.
 2. Count objects of the 10 classes that have NO box (missed objects), per grid cell of \
 the object's center: "missed_per_cell"[row][column], 3 rows x 3 columns.
 3. "occlusion_level": how much the labelled objects are hidden: "none", "partial", "heavy".
@@ -141,7 +142,7 @@ the object's center: "missed_per_cell"[row][column], 3 rows x 3 columns.
 5. "lighting": "good", "dim", "dark" or "glare".
 
 Answer with ONLY this JSON object, no text before or after it:
-{{"boxes": [{{"mark": 1, "verdict": "correct", "correct_class": null}}, ...], \
+{{"boxes": [{{"mark": 1, "verdict": "correct", "new_class": null}}, ...], \
 "missed_per_cell": [[0, 0, 0], [0, 0, 0], [0, 0, 0]], "occlusion_level": "none", \
 "scene_difficulty": "easy", "lighting": "good"}}
 List every mark from 1 to {box_count} exactly once.{empty_note}"""
@@ -198,6 +199,7 @@ class ParsedVerdict:
     valid_json: bool
     verdict: dict[str, Any] | None  # TeacherVerdict as plain dict when valid
     error: str | None
+    error_kind: str | None = None  # no_json | schema (JSON/schema broken) | consistency
 
 
 _THINKING_BLOCK = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
@@ -216,36 +218,43 @@ def parse_verdict(response_text: str, marks: Sequence[Mark]) -> ParsedVerdict:
     """Validate a teacher answer against the schema AND the marks that were shown.
 
     Valid only if every shown mark gets exactly one verdict and a wrong_class verdict names a
-    class different from the pre-label class. correct_class on other verdicts is dropped.
+    class different from the pre-label class. new_class on other verdicts is dropped.
     """
     json_text = extract_json_text(response_text)
     if json_text is None:
-        return ParsedVerdict(False, None, "no JSON object in the answer")
+        return ParsedVerdict(False, None, "no JSON object in the answer", "no_json")
     try:
         verdict = TeacherVerdict.model_validate_json(json_text)
     except ValidationError as error:
         first = error.errors()[0]
         location = ".".join(str(part) for part in first["loc"])
-        return ParsedVerdict(False, None, f"schema: {location}: {first['msg']}")
+        return ParsedVerdict(False, None, f"schema: {location}: {first['msg']}", "schema")
 
     class_by_mark = {mark.mark: mark.bdd_cls for mark in marks}
     answered = [box.mark for box in verdict.boxes]
     if len(answered) != len(set(answered)):
-        return ParsedVerdict(False, None, "a mark is answered more than once")
+        return ParsedVerdict(False, None, "a mark is answered more than once", "consistency")
     if set(answered) != set(class_by_mark):
         missing = sorted(set(class_by_mark) - set(answered))
         unknown = sorted(set(answered) - set(class_by_mark))
-        return ParsedVerdict(False, None, f"marks missing {missing}, unknown {unknown}")
+        return ParsedVerdict(
+            False, None, f"marks missing {missing}, unknown {unknown}", "consistency"
+        )
     for box in verdict.boxes:
         if box.verdict == "wrong_class":
-            if box.correct_class is None:
-                return ParsedVerdict(False, None, f"mark {box.mark}: wrong_class without class")
-            if box.correct_class == class_by_mark[box.mark]:
+            if box.new_class is None:
                 return ParsedVerdict(
-                    False, None, f"mark {box.mark}: wrong_class repeats the shown class"
+                    False, None, f"mark {box.mark}: wrong_class without class", "consistency"
+                )
+            if box.new_class == class_by_mark[box.mark]:
+                return ParsedVerdict(
+                    False,
+                    None,
+                    f"mark {box.mark}: wrong_class repeats the shown class",
+                    "consistency",
                 )
         else:
-            box.correct_class = None
+            box.new_class = None
     verdict.boxes.sort(key=lambda box: box.mark)
     return ParsedVerdict(True, verdict.model_dump(), None)
 
