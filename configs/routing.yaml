@@ -7,3 +7,7 @@ tau_manual_grid:
   stop: 1.6
   step: 0.05
 audit_fraction: 0.03      # share of Auto-Accept sent to audit (P7-T4)
+calibration:              # src/alce/calibration (P5-T2)
+  isotonic_fraction: 0.5  # share of calib_ids fitting q_hat -> q_cal; CRC picks τ_accept on the rest
+  split_seed: 0
+  t90_coverage: 0.9       # CQR: share of real times at or below t90_cqr

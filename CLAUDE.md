@@ -15,7 +15,8 @@ src/alce/
   pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian
   baseline/       A0 LightGBM
   train/          dữ liệu huấn luyện, augment nhãn, stage1 (vòng huấn luyện GĐ1 + MLflow)
-  calibration/ evaluation/ routing/ export/   (chưa code)
+  calibration/    isotonic (q_cal), CQR (t90_cqr), CRC (τ_accept)
+  evaluation/ routing/ export/   (chưa code)
   command_line.py lệnh `alce`
 kaggle/           notebook mỏng: clone repo -> gọi `alce ...` -> lưu output
 spikes/           script thử nghiệm Phase 0 (kết quả ghi ở docs/spikes/)
