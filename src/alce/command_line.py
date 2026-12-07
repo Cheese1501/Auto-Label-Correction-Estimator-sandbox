@@ -20,7 +20,9 @@ targets_app = typer.Typer(no_args_is_help=True, help="Per-image targets (Q_proxy
 app.add_typer(targets_app, name="targets")
 splits_app = typer.Typer(no_args_is_help=True, help="splits.json: create once (I1), inspect.")
 app.add_typer(splits_app, name="splits")
-features_app = typer.Typer(no_args_is_help=True, help="Per-image features (64 statistics).")
+features_app = typer.Typer(
+    no_args_is_help=True, help="Per-image features: 64 statistics, YOLO + DINO cache."
+)
 app.add_typer(features_app, name="features")
 baseline_app = typer.Typer(no_args_is_help=True, help="Baselines (A0 LightGBM).")
 app.add_typer(baseline_app, name="baseline")
@@ -315,6 +317,117 @@ def build_image_statistics(
         },
     )
     typer.echo(f"wrote {table.num_rows} rows x 64 statistics -> {destination.as_posix()}")
+
+
+def _feature_extractor(device: str):
+    from alce.data.yolo_inference import YoloRunner
+    from alce.features.cache_dino import DinoRunner
+    from alce.features.feature_cache import make_feature_extractor
+
+    yolo_runner = YoloRunner.from_configuration(device=device)
+    dino_runner = DinoRunner.from_configuration(device=device)
+    metadata = {
+        "yolo_model": yolo_runner.weights_path.name,
+        "yolo_sha256": yolo_runner.sha256,
+        "dino_model": dino_runner.model_name,
+        "dino_revision": dino_runner.revision,
+        "dino_sha256": dino_runner.sha256,
+        "preprocessing": "OpenCV decode; YOLO rectangular letterbox 640x384; "
+        "DINO PIL bilinear 640x352 + ImageNet normalisation; fp32 compute, fp16 storage",
+    }
+    return make_feature_extractor(yolo_runner, dino_runner), metadata
+
+
+@features_app.command("cache")
+def build_feature_cache_command(
+    shard: str = typer.Option("1/1", help="i/N, 1-based: this store's share of the images."),
+    device: str = "cuda",
+    time_limit_hours: float = typer.Option(0.0, help="Stop cleanly after this; 0 = no limit."),
+    image_limit: int = typer.Option(0, help="Dry run: only the first N images of the shard."),
+    output_path: str = "",
+) -> None:
+    """YOLO26 P3/P4/P5 + DINOv3 tokens -> fp16 zarr store per shard, resumable (P2-T1)."""
+    from alce.features.feature_cache import FeatureCacheParameters, build_feature_cache
+    from alce.vlm.run_teacher import parse_shard, select_shard_image_ids
+
+    try:
+        shard_index, shard_count = parse_shard(shard)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    images_directory = configuration.resolve_path("bdd_images")
+    all_image_ids = sorted(path.stem for path in images_directory.glob("*.jpg"))
+    if not all_image_ids:
+        typer.echo(f"no images in {images_directory.as_posix()}", err=True)
+        raise typer.Exit(code=1)
+    image_ids = select_shard_image_ids(all_image_ids, shard_index, shard_count)
+    if image_limit:
+        image_ids = image_ids[:image_limit]
+    destination = (
+        Path(output_path)
+        if output_path
+        else configuration.resolve_path("cache")
+        / f"features_shard{shard_index}of{shard_count}.zarr"
+    )
+    parameters = FeatureCacheParameters.from_configuration()
+    extract, metadata = _feature_extractor(device)
+    metadata["shard"] = shard
+    typer.echo(f"shard {shard}: {len(image_ids)} images -> {destination.as_posix()}")
+    try:
+        report = build_feature_cache(
+            destination,
+            image_ids,
+            images_directory,
+            extract,
+            parameters,
+            metadata,
+            time_limit_seconds=time_limit_hours * 3600 if time_limit_hours else None,
+            progress=typer.echo,
+        )
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(
+        f"wrote {report.images_written} images in {report.seconds / 60:.1f} min; "
+        f"{report.blocks_left} blocks left"
+        + (" (resume with the same command)" if report.blocks_left else "")
+    )
+
+
+@features_app.command("verify-cache")
+def verify_feature_cache_command(
+    store_path: str = typer.Option(..., help="A features_shard<i>of<N>.zarr store."),
+    sample_count: int = typer.Option(0, help="0 = verify.sample_count of configs/features.yaml."),
+    device: str = "cuda",
+) -> None:
+    """Read random images back from the cache and compare with a direct recomputation."""
+    from alce.features.feature_cache import FeatureCacheStore, verify_feature_cache
+
+    verify_configuration = configuration.load_configuration("features")["verify"]
+    store = FeatureCacheStore.open(Path(store_path))
+    extract, metadata = _feature_extractor(device)
+    for key in ("yolo_sha256", "dino_sha256", "dino_revision"):
+        if store.manifest.get(key) != metadata[key]:
+            typer.echo(
+                f"store {key} {store.manifest.get(key)} != current {metadata[key]}", err=True
+            )
+            raise typer.Exit(code=1)
+    report = verify_feature_cache(
+        store,
+        configuration.resolve_path("bdd_images"),
+        extract,
+        sample_count or verify_configuration["sample_count"],
+        verify_configuration["seed"],
+    )
+    for name, value in report.maximum_absolute_difference.items():
+        typer.echo(
+            f"  {name:<8} max |difference| {value:.2e}  "
+            f"max relative {report.maximum_relative_difference[name]:.2e}"
+        )
+    verdict = "PASSED" if report.passed else "FAILED"
+    typer.echo(f"{verdict}: {report.image_count} images read back vs recomputed")
+    if not report.passed:
+        raise typer.Exit(code=1)
 
 
 @baseline_app.command("a0")

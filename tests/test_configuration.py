@@ -59,3 +59,12 @@ def test_configuration_directory_override(monkeypatch, tmp_path):
     monkeypatch.setenv("ALCE_CONFIG_DIR", str(tmp_path))
     assert configuration.configuration_directory() == Path(tmp_path)
     assert configuration.load_configuration("only") == {"value": 1}
+
+
+def test_environment_variable_overrides_a_path(monkeypatch, tmp_path):
+    from alce.configuration import resolve_path
+
+    monkeypatch.setenv("ALCE_PATH_WEIGHTS", str(tmp_path))
+    assert resolve_path("weights") == tmp_path
+    monkeypatch.delenv("ALCE_PATH_WEIGHTS")
+    assert resolve_path("weights") != tmp_path

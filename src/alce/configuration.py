@@ -71,7 +71,15 @@ def environment_paths(environment: str | None = None) -> dict[str, Path]:
     return {key: _resolve_raw_path(str(value)) for key, value in profiles[environment].items()}
 
 
+PATH_OVERRIDE_PREFIX = "ALCE_PATH_"
+
+
 def resolve_path(key: str, environment: str | None = None) -> Path:
+    """paths.yaml entry; environment variable ALCE_PATH_<KEY> wins (e.g. ALCE_PATH_WEIGHTS on
+    Kaggle, where attached datasets mount under paths that depend on the owner)."""
+    override = os.environ.get(PATH_OVERRIDE_PREFIX + key.upper())
+    if override:
+        return _resolve_raw_path(override)
     paths = environment_paths(environment)
     if key not in paths:
         raise KeyError(f"Path key '{key}' not in paths.yaml; available: {sorted(paths)}")

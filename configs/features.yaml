@@ -1,0 +1,9 @@
+# Feature cache (P2-T1): YOLO26 P3/P4/P5 + DINOv3 tokens, fp16 zarr, one store per shard.
+# Model names / revisions / sha256 live in data.yaml (detector, dino).
+cache:
+  batch_size: 16          # images per GPU forward pass
+  block_images: 256       # images per zarr shard file = write / resume unit
+  reader_threads: 8       # JPEG decoding threads
+verify:
+  sample_count: 100       # P2-V1 done-when: 100 random images read back == recomputed
+  seed: 0

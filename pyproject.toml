@@ -24,13 +24,13 @@ dependencies = [
 
 [project.optional-dependencies]
 # ultralytics pinned: head selection behaviour differs between versions (S1).
-vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers", "accelerate", "zarr"]
+vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers>=4.56", "accelerate", "zarr>=3"]   # transformers 4.56+: DINOv3
 vlm = ["transformers", "accelerate", "bitsandbytes"]
 train = ["lightgbm", "scikit-learn", "mlflow"]
 pilot = ["cvat-sdk==2.74.1"]   # must match the CVAT server version (spike S4)
 export = ["onnx", "onnxscript", "onnxruntime-gpu", "tensorrt-cu13==11.5.0.63"]   # S5: strongly typed fp16
 service = ["fastapi", "uvicorn", "redis", "rq", "psycopg", "prometheus-client"]
-dev = ["pytest>=8", "ruff>=0.6", "lightgbm"]   # lightgbm: A0 tests run in CI
+dev = ["pytest>=8", "ruff>=0.6", "lightgbm", "zarr>=3"]   # A0 + feature cache tests run in CI
 
 [project.scripts]
 alce = "alce.command_line:app"
