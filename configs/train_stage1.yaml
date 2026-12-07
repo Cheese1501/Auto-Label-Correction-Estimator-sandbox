@@ -25,3 +25,11 @@ loss:                            # src/alce/model/losses.py
   l1_weight: 5.0                 # FN box L1, in matching cost and loss (DETR)
   giou_weight: 2.0               # FN box GIoU, in matching cost and loss (DETR)
   matching_class_weight: 1.0
+augmentation:                    # src/alce/train/augment.py (label augmentation, P4-T1)
+  image_probability: 0.5         # share of samples augmented at all
+  delete_probability: 0.1        # per pre-label -> usually a FN
+  jitter_probability: 0.15       # per pre-label -> loc, or TP -> FP + FN
+  jitter_scale: 0.15             # centre noise in box sizes, log-size noise
+  class_change_probability: 0.05 # per pre-label -> cls
+  promote_maximum: 2             # real o2o candidates below tau_pre made pre-labels -> usually FP
+  promote_minimum_confidence: 0.1
