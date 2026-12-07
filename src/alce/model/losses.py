@@ -3,7 +3,7 @@
 L = λ_T (Huber_δ(log1p T) + pinball_0.9(log1p T)) + λ_R RankNet(m) + λ_Q BCE(q_proxy)
   + λ_C Poisson(n_fp, n_fn, n_loc, n_cls) + λ_B (BCE p_TP + SmoothL1 IoU + BCE p_swapped)
   + λ_F (Focal objectness + CE class + L1 + GIoU, after Hungarian matching)
-  + λ_A attributes + λ_KD w_i KL(VLM teacher || Student)
+  + λ_A attributes (soft CE with the VLM teacher's context attributes)
 
 Every target group is optional (`None` = that term is skipped): stage 1 has proxies and FN
 boxes for every image but VLM labels only where the teacher answered; stage 2 has measured
@@ -118,28 +118,6 @@ def soft_cross_entropy(
     return masked_mean(loss, mask)
 
 
-def categorical_kl_divergence(
-    logits: torch.Tensor, teacher_distribution: torch.Tensor
-) -> torch.Tensor:
-    """KL(teacher || student) over the last dimension, element-wise over the rest."""
-    log_student = functional.log_softmax(logits, dim=-1)
-    teacher_entropy_term = torch.xlogy(teacher_distribution, teacher_distribution)
-    return (teacher_entropy_term - teacher_distribution * log_student).sum(dim=-1)
-
-
-def poisson_kl_divergence(
-    student_log_rates: torch.Tensor, teacher_rates: torch.Tensor
-) -> torch.Tensor:
-    """KL(Poisson(teacher) || Poisson(student)) element-wise; 0 when the rates agree."""
-    student_rates = student_log_rates.exp()
-    return (
-        torch.xlogy(teacher_rates, teacher_rates)
-        - teacher_rates * student_log_rates
-        - teacher_rates
-        + student_rates
-    )
-
-
 # ---- targets -------------------------------------------------------------------------------
 
 
@@ -153,9 +131,8 @@ class StudentTargets:
         label (not padding, not `ignore`); box_matched_mask = box paired with a GT (tp, loc,
         cls) so IoU and class-swap are defined.
     false_negative_*: (B, M, 4) boxes, (B, M) class index 0-9, (B, M) valid slots.
-    attributes: name -> (B, K) distribution (VLM context: occlusion_level, ...).
-    box_verdict_distribution (B, N, 5), missed_per_cell (B, 3, 3): VLM teacher answers,
-        averaged over samples; distillation_weight (B,) = w_i, 0 where no teacher answer.
+    attributes: name -> (B, K) distribution (VLM context: occlusion_level, ...), averaged
+        over the teacher's samples; attribute_mask (B,) = image has a teacher answer.
     """
 
     quality: torch.Tensor | None = None
@@ -178,9 +155,6 @@ class StudentTargets:
     false_negative_mask: torch.Tensor | None = None
     attributes: dict[str, torch.Tensor] | None = None
     attribute_mask: torch.Tensor | None = None
-    box_verdict_distribution: torch.Tensor | None = None
-    missed_per_cell: torch.Tensor | None = None
-    distillation_weight: torch.Tensor | None = None
 
     def without_nan(self) -> StudentTargets:
         """NaN (missing) -> 0 in every float target; the masks decide what counts.
@@ -217,7 +191,6 @@ class LossWeights:
     per_box: float = 0.5
     false_negative_queries: float = 1.0
     attributes: float = 0.2
-    distillation: float = 0.2
 
     @classmethod
     def from_mapping(cls, values: dict[str, Any]) -> LossWeights:
@@ -430,36 +403,6 @@ class StudentLoss:
             for name, distribution in targets.attributes.items()
         )
 
-    def distillation_term(self, outputs: dict, targets: StudentTargets) -> torch.Tensor | None:
-        if targets.distillation_weight is None:
-            return None
-        weight = targets.distillation_weight
-        parts = []
-        if targets.box_verdict_distribution is not None:
-            box_kl = categorical_kl_divergence(
-                outputs["box_verdict_logits"], targets.box_verdict_distribution
-            )
-            box_mask = (
-                torch.ones_like(box_kl, dtype=torch.bool)
-                if targets.box_mask is None
-                else targets.box_mask.bool()
-            )
-            box_mask = box_mask & (targets.box_verdict_distribution.sum(dim=-1) > 0)
-            box_kl = torch.where(box_mask, box_kl, torch.zeros_like(box_kl))
-            per_image = box_kl.sum(dim=-1) / box_mask.sum(dim=-1).clamp(min=1)
-            parts.append(per_image)
-        if targets.missed_per_cell is not None:
-            cell_kl = poisson_kl_divergence(
-                outputs["missed_per_cell_log_rates"], targets.missed_per_cell
-            )
-            parts.append(cell_kl.flatten(1).mean(dim=-1))
-        if not parts:
-            return None
-        per_image = sum(parts)
-        has_teacher = weight > 0
-        weighted = torch.where(has_teacher, per_image * weight, torch.zeros_like(per_image))
-        return weighted.sum() / has_teacher.sum().clamp(min=1)
-
     def __call__(self, outputs: dict[str, torch.Tensor], targets: StudentTargets) -> LossResult:
         targets = targets.without_nan()
         term_functions = {
@@ -470,7 +413,6 @@ class StudentLoss:
             "per_box": self.per_box_term,
             "false_negative_queries": self.false_negative_term,
             "attributes": self.attribute_term,
-            "distillation": self.distillation_term,
         }
         total = None
         terms: dict[str, float] = {}

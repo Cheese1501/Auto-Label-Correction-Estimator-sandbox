@@ -14,7 +14,6 @@ loss_weights:
   per_box: 0.5                   # λ_B
   false_negative_queries: 1.0    # λ_F
   attributes: 0.2                # λ_A
-  distillation: 0.2              # λ_KD, 0.1–0.3
 loss:                            # src/alce/model/losses.py
   huber_delta: 0.3
   pinball_quantile: 0.9

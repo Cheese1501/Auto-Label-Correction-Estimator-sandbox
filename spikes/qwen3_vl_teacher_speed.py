@@ -1,11 +1,13 @@
 """Spike S3: Qwen3-VL as VLM teacher - seconds per image, % valid JSON, VRAM (PROJECT_PLAN §4).
 
-Input: a folder made by `alce vlm render-samples` (per image: *_1_grid.jpg, *_2_marks.jpg,
-*_marks.json, optional *_reference.json). On Kaggle the folder comes as a private dataset.
+Prompt v4: one plain BDD photo -> occlusion level, scene difficulty, lighting. The images
+and labels come from `bdd_images` / `bdd_labels` of configs/paths.yaml (on Kaggle: attach
+the solesensei/solesensei_bdd100k dataset). Images are drawn evenly from the BDD
+`timeofday` groups (daytime, night, dawn/dusk) so the lighting answer can be checked.
 
-    python spikes/qwen3_vl_teacher_speed.py --samples-directory outputs/vlm_samples \
+    python spikes/qwen3_vl_teacher_speed.py [--image-count 60] [--seed 0] \
         [--model-name Qwen/Qwen3-VL-8B-Instruct] [--backend transformers|vllm] \
-        [--quantization 4bit|none] [--batch-size 1] [--max-pixels 921600]
+        [--quantization 4bit|none] [--batch-size 4] [--max-pixels 921600]
 
 Backends
 - transformers: bitsandbytes 4-bit NF4 (default) on one GPU, greedy decoding.
@@ -13,8 +15,10 @@ Backends
   constrained to the verdict JSON schema.
 T4 has no bfloat16: everything runs in float16.
 
-Writes <outputs>/spikes/s3_qwen3_vl/<run name>/answers.jsonl + summary.json and prints the
-summary. The first batch is a warm-up and is left out of the timing.
+The answers are compared with what BDD already records (`compare_with_bdd`): lighting vs the
+image's `timeofday`, occlusion vs the share of GT boxes flagged occluded, difficulty vs the
+number of GT boxes. Writes <outputs>/spikes/s3_qwen3_vl/<run name>/answers.jsonl +
+summary.json and prints the summary. The first batch is a warm-up, left out of the timing.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import argparse
 import json
 import platform
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,113 +36,139 @@ import torch
 from scipy.stats import spearmanr
 
 from alce import configuration
+from alce.data.bdd_labels import BDDImage, load_bdd_labels
 from alce.vlm.prompt import (
+    CONTEXT_ATTRIBUTE_VALUES,
     PROMPT_VERSION,
-    Mark,
     build_chat_messages,
     parse_verdict,
     prompt_sha256,
 )
-from alce.vlm.render_som import load_marks
 from alce.vlm.teacher_backends import load_teacher_backend
 
 DEFAULT_MODEL_NAME = "Qwen/Qwen3-VL-8B-Instruct"
 DEFAULT_MAX_PIXELS = 1280 * 720  # BDD images unchanged; lower it to trade accuracy for speed
+MINIMUM_SHORT_SIDE_PIXELS = 10  # objects below this are ignored (guideline, I6)
+TIME_OF_DAY_GROUPS = ("daytime", "night", "dawn/dusk")  # BDD timeofday values used
 
 
 @dataclass
 class Sample:
     image_id: str
-    grid_image_path: Path
-    marked_image_path: Path
-    marks: list[Mark]
-    reference: dict | None
+    photo_path: Path
+    time_of_day: str
+    object_count: int  # GT boxes of at least 10 px
+    occluded_fraction: float  # share of those flagged occluded by BDD
 
 
-def load_samples(directory: Path, limit: int) -> list[Sample]:
-    samples = []
-    for marks_path in sorted(directory.glob("*_marks.json")):
-        image_id = marks_path.name.removesuffix("_marks.json")
-        reference_path = directory / f"{image_id}_reference.json"
-        samples.append(
-            Sample(
-                image_id=image_id,
-                grid_image_path=directory / f"{image_id}_1_grid.jpg",
-                marked_image_path=directory / f"{image_id}_2_marks.jpg",
-                marks=load_marks(marks_path),
-                reference=(
-                    json.loads(reference_path.read_text(encoding="utf-8"))
-                    if reference_path.is_file()
-                    else None
-                ),
-            )
-        )
-    return samples[:limit] if limit else samples
-
-
-def compare_with_reference(answers: list[dict], samples: list[Sample]) -> dict:
-    """Rough teacher-vs-GT agreement on the valid answers (20 images: indicative only)."""
-    sample_by_id = {sample.image_id: sample for sample in samples}
-    agreeing_boxes = total_boxes = 0
-    teacher_missed, reference_missed = [], []
-    teacher_verdicts: Counter = Counter()
-    reference_verdict_counts: Counter = Counter()
-    attributes: Counter = Counter()
-    for answer in answers:
-        reference = sample_by_id[answer["image_id"]].reference
-        if not answer["valid_json"] or reference is None:
-            continue
-        reference_verdicts = {box["mark"]: box["verdict"] for box in reference["boxes"]}
-        reference_verdict_counts.update(reference_verdicts.values())
-        for name in ("occlusion_level", "scene_difficulty", "lighting"):
-            attributes[f"{name}={answer['verdict'][name]}"] += 1
-        for box in answer["verdict"]["boxes"]:
-            teacher_verdicts[box["verdict"]] += 1
-            total_boxes += 1
-            agreeing_boxes += box["verdict"] == reference_verdicts[box["mark"]]
-        teacher_missed.append(int(np.sum(answer["verdict"]["missed_per_cell"])))
-        reference_missed.append(int(np.sum(reference["missed_per_cell"])))
-    correlation = (
-        float(spearmanr(teacher_missed, reference_missed).statistic)
-        if len(teacher_missed) >= 3 and len(set(reference_missed)) > 1
-        else float("nan")
+def describe_image(image: BDDImage, images_directory: Path) -> Sample:
+    kept = [
+        box
+        for box in image.boxes
+        if min(box.x2 - box.x1, box.y2 - box.y1) >= MINIMUM_SHORT_SIDE_PIXELS
+    ]
+    return Sample(
+        image_id=image.image_id,
+        photo_path=images_directory / image.file_name,
+        time_of_day=image.time_of_day,
+        object_count=len(kept),
+        occluded_fraction=float(np.mean([box.occluded for box in kept])) if kept else 0.0,
     )
+
+
+def choose_images(images: list[BDDImage], image_count: int, seed: int) -> list[BDDImage]:
+    """Same number of images from each timeofday group (fewer if a group is small)."""
+    random_generator = np.random.default_rng(seed)
+    groups: dict[str, list[BDDImage]] = defaultdict(list)
+    for image in sorted(images, key=lambda image: image.image_id):
+        if image.time_of_day in TIME_OF_DAY_GROUPS:
+            groups[image.time_of_day].append(image)
+    per_group = max(1, image_count // max(1, len(groups)))
+    chosen = []
+    for name in sorted(groups):
+        members = groups[name]
+        picked = random_generator.choice(len(members), min(per_group, len(members)), replace=False)
+        chosen.extend(members[index] for index in sorted(picked))
+    return chosen
+
+
+def _spearman(first: list[float], second: list[float]) -> float:
+    if len(first) < 3 or len(set(first)) < 2 or len(set(second)) < 2:
+        return float("nan")
+    return float(spearmanr(first, second).statistic)
+
+
+def compare_with_bdd(answers: list[dict], samples: list[Sample]) -> dict:
+    """Teacher answers vs BDD metadata (indicative on ~60 images; full check in P2-T4)."""
+    sample_by_id = {sample.image_id: sample for sample in samples}
+    valid = [answer for answer in answers if answer["valid_json"]]
+    lighting_by_time_of_day: dict[str, Counter] = defaultdict(Counter)
+    answer_counts: Counter = Counter()
+    occlusion_ranks, occluded_fractions = [], []
+    difficulty_ranks, object_counts = [], []
+    occluded_by_level: dict[str, list[float]] = defaultdict(list)
+    objects_by_level: dict[str, list[int]] = defaultdict(list)
+    occlusion_values = CONTEXT_ATTRIBUTE_VALUES["occlusion_level"]
+    difficulty_values = CONTEXT_ATTRIBUTE_VALUES["scene_difficulty"]
+    for answer in valid:
+        sample, verdict = sample_by_id[answer["image_id"]], answer["verdict"]
+        for name, value in verdict.items():
+            answer_counts[f"{name}={value}"] += 1
+        lighting_by_time_of_day[sample.time_of_day][verdict["lighting"]] += 1
+        occlusion_ranks.append(occlusion_values.index(verdict["occlusion_level"]))
+        occluded_fractions.append(sample.occluded_fraction)
+        occluded_by_level[verdict["occlusion_level"]].append(sample.occluded_fraction)
+        difficulty_ranks.append(difficulty_values.index(verdict["scene_difficulty"]))
+        object_counts.append(sample.object_count)
+        objects_by_level[verdict["scene_difficulty"]].append(sample.object_count)
+    night = lighting_by_time_of_day.get("night", Counter())
+    daytime = lighting_by_time_of_day.get("daytime", Counter())
     return {
-        "box_verdict_agreement": agreeing_boxes / total_boxes if total_boxes else float("nan"),
-        "boxes_compared": total_boxes,
-        "missed_total_spearman": correlation,
-        "teacher_missed_total": int(np.sum(teacher_missed)),
-        "reference_missed_total": int(np.sum(reference_missed)),
-        # a teacher that answers the same thing for every image shows up here at once
-        "teacher_missed_per_image": teacher_missed,
-        "reference_missed_per_image": reference_missed,
-        "teacher_verdict_counts": dict(sorted(teacher_verdicts.items())),
-        "reference_verdict_counts": dict(sorted(reference_verdict_counts.items())),
-        "teacher_attribute_counts": dict(sorted(attributes.items())),
+        "answer_counts": dict(sorted(answer_counts.items())),
+        "lighting_by_bdd_time_of_day": {
+            time_of_day: dict(sorted(counts.items()))
+            for time_of_day, counts in sorted(lighting_by_time_of_day.items())
+        },
+        "night_answered_dark_fraction": night["dark"] / sum(night.values()) if night else None,
+        "daytime_answered_dark_fraction": (
+            daytime["dark"] / sum(daytime.values()) if daytime else None
+        ),
+        "occlusion_spearman_vs_occluded_fraction": _spearman(occlusion_ranks, occluded_fractions),
+        "mean_occluded_fraction_by_level": {
+            level: float(np.mean(values)) for level, values in sorted(occluded_by_level.items())
+        },
+        "difficulty_spearman_vs_object_count": _spearman(difficulty_ranks, object_counts),
+        "mean_object_count_by_level": {
+            level: float(np.mean(values)) for level, values in sorted(objects_by_level.items())
+        },
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--samples-directory", default="")
+    parser.add_argument("--image-count", type=int, default=60)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME)
     parser.add_argument("--backend", choices=["transformers", "vllm"], default="transformers")
     parser.add_argument("--quantization", choices=["4bit", "none"], default="4bit")
-    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-pixels", type=int, default=DEFAULT_MAX_PIXELS)
-    parser.add_argument("--max-new-tokens", type=int, default=1024)
-    parser.add_argument("--image-limit", type=int, default=0)
+    parser.add_argument("--max-new-tokens", type=int, default=128)
     parser.add_argument("--run-name", default="")
     arguments = parser.parse_args()
 
-    samples_directory = (
-        Path(arguments.samples_directory)
-        if arguments.samples_directory
-        else configuration.resolve_path("outputs") / "vlm_samples"
-    )
-    samples = load_samples(samples_directory, arguments.image_limit)
-    if not samples:
-        raise SystemExit(f"no *_marks.json in {samples_directory} (run alce vlm render-samples)")
+    images_directory = configuration.resolve_path("bdd_images")
+    labelled = [
+        image
+        for image in load_bdd_labels(configuration.resolve_path("bdd_labels"))
+        if (images_directory / image.file_name).is_file()
+    ]
+    if not labelled:
+        raise SystemExit(f"no labelled BDD images in {images_directory} (attach the BDD dataset)")
+    samples = [
+        describe_image(image, images_directory)
+        for image in choose_images(labelled, arguments.image_count, arguments.seed)
+    ]
     quantization = arguments.quantization if arguments.backend == "transformers" else "none"
     run_name = arguments.run_name or (
         f"{arguments.model_name.split('/')[-1]}_{arguments.backend}_{quantization}"
@@ -147,7 +177,8 @@ def main() -> None:
     destination = configuration.resolve_path("outputs") / "spikes" / "s3_qwen3_vl" / run_name
     destination.mkdir(parents=True, exist_ok=True)
     gpu_names = [torch.cuda.get_device_name(index) for index in range(torch.cuda.device_count())]
-    print(f"{len(samples)} samples from {samples_directory}; GPUs {gpu_names}; run {run_name}")
+    time_of_day_counts = Counter(sample.time_of_day for sample in samples)
+    print(f"{len(samples)} images {dict(time_of_day_counts)}; GPUs {gpu_names}; run {run_name}")
 
     load_start = time.perf_counter()
     teacher = load_teacher_backend(
@@ -166,12 +197,7 @@ def main() -> None:
         for start in range(0, len(samples), arguments.batch_size)
     ]
     for batch_index, batch in enumerate(batches):
-        conversations = [
-            build_chat_messages(
-                str(sample.grid_image_path), str(sample.marked_image_path), sample.marks
-            )
-            for sample in batch
-        ]
+        conversations = [build_chat_messages(str(sample.photo_path)) for sample in batch]
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         start = time.perf_counter()
@@ -182,7 +208,7 @@ def main() -> None:
         if batch_index > 0 or len(batches) == 1:
             timed_seconds_per_image.extend([seconds_per_image] * len(batch))
         for sample, generation in zip(batch, generations, strict=True):
-            parsed = parse_verdict(generation.text, sample.marks)
+            parsed = parse_verdict(generation.text)
             answers.append(
                 {
                     "image_id": sample.image_id,
@@ -193,7 +219,9 @@ def main() -> None:
                     "agree_score": None,
                     "error": parsed.error,
                     "error_kind": parsed.error_kind,
-                    "mark_count": len(sample.marks),
+                    "bdd_time_of_day": sample.time_of_day,
+                    "bdd_object_count": sample.object_count,
+                    "bdd_occluded_fraction": sample.occluded_fraction,
                     "seconds": seconds_per_image,
                     "input_tokens": generation.input_token_count,
                     "output_tokens": generation.output_token_count,
@@ -201,10 +229,9 @@ def main() -> None:
                 }
             )
             print(
-                f"{sample.image_id}: {len(sample.marks):>2} marks  "
-                f"{seconds_per_image:6.1f} s  in {generation.input_token_count:>5} "
-                f"out {generation.output_token_count:>4} tokens  "
-                f"{'valid' if parsed.valid_json else 'INVALID: ' + str(parsed.error)}"
+                f"{sample.image_id} ({sample.time_of_day}, {sample.object_count} objects)  "
+                f"{seconds_per_image:6.1f} s  out {generation.output_token_count:>3} tokens  "
+                f"{parsed.verdict if parsed.valid_json else 'INVALID: ' + str(parsed.error)}"
             )
 
     with (destination / "answers.jsonl").open("w", encoding="utf-8") as file:
@@ -218,7 +245,6 @@ def main() -> None:
         if arguments.backend == "transformers" and torch.cuda.is_available()
         else None  # vLLM pre-allocates gpu_memory_utilization of each GPU
     )
-    valid_fraction = float(np.mean([answer["valid_json"] for answer in answers]))
     seconds = np.array(timed_seconds_per_image)
     summary = {
         "run_name": run_name,
@@ -233,14 +259,11 @@ def main() -> None:
         "torch": torch.__version__,
         "platform": platform.platform(),
         "image_count": len(answers),
-        "valid_json_fraction": valid_fraction,
-        # S3 gate counts broken JSON / schema; consistency = parsable but self-contradictory
-        "parsable_json_fraction": float(
-            np.mean([answer["error_kind"] not in ("no_json", "schema") for answer in answers])
-        ),
+        "images_per_time_of_day": dict(sorted(time_of_day_counts.items())),
+        "valid_json_fraction": float(np.mean([answer["valid_json"] for answer in answers])),
         "invalid_by_kind": {
             kind: sum(answer["error_kind"] == kind for answer in answers)
-            for kind in ("no_json", "schema", "consistency")
+            for kind in ("no_json", "schema")
         },
         "seconds_per_image_mean": float(seconds.mean()),
         "seconds_per_image_p50": float(np.percentile(seconds, 50)),
@@ -253,7 +276,7 @@ def main() -> None:
         "truncated_answers": sum(
             answer["output_tokens"] >= arguments.max_new_tokens for answer in answers
         ),
-        "reference_comparison": compare_with_reference(answers, samples),
+        "comparison_with_bdd": compare_with_bdd(answers, samples),
     }
     try:
         import transformers

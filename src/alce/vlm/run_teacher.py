@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from alce.configuration import load_configuration
-from alce.vlm.prompt import PROMPT_VERSION, Mark, build_chat_messages, parse_verdict
+from alce.vlm.prompt import PROMPT_VERSION, build_chat_messages, parse_verdict
 from alce.vlm.teacher_backends import SamplingSettings, TeacherBackend
 
 
@@ -168,7 +168,7 @@ class TeacherOutputFile:
         self.done.update(request_key(line) for line in lines)
 
 
-RenderFunction = Callable[[str], tuple[object, object, list[Mark]]]
+PhotoFunction = Callable[[str], object]  # image_id -> photo (file path or PIL image)
 
 
 def batched(requests: Sequence[TeacherRequest], batch_size: int) -> Iterator[list]:
@@ -185,11 +185,9 @@ def batched(requests: Sequence[TeacherRequest], batch_size: int) -> Iterator[lis
         yield batch
 
 
-def build_teacher_line(
-    request: TeacherRequest, teacher_name: str, text: str, marks: list[Mark]
-) -> dict:
+def build_teacher_line(request: TeacherRequest, teacher_name: str, text: str) -> dict:
     """One vlm_labels.jsonl line (§7) + prompt_version; raw text kept only when invalid."""
-    parsed = parse_verdict(text, marks)
+    parsed = parse_verdict(text)
     line = {
         "image_id": request.image_id,
         "teacher": teacher_name,
@@ -219,7 +217,7 @@ class TeacherRunReport:
 def run_teacher(
     requests: Sequence[TeacherRequest],
     backend: TeacherBackend,
-    render: RenderFunction,
+    photo: PhotoFunction,
     output: TeacherOutputFile,
     parameters: TeacherParameters,
     time_limit_seconds: float | None = None,
@@ -238,10 +236,7 @@ def run_teacher(
         ):
             stopped = True
             break
-        rendered = [render(request.image_id) for request in batch]
-        conversations = [
-            build_chat_messages(clean, marked, marks) for clean, marked, marks in rendered
-        ]
+        conversations = [build_chat_messages(photo(request.image_id)) for request in batch]
         sampling = None
         if batch[0].sample_idx > 0:
             sampling = SamplingSettings(
@@ -251,8 +246,8 @@ def run_teacher(
             )
         generations = backend.generate(conversations, parameters.max_new_tokens, sampling)
         lines = [
-            build_teacher_line(request, parameters.model_name, generation.text, marks)
-            for request, generation, (_, _, marks) in zip(batch, generations, rendered, strict=True)
+            build_teacher_line(request, parameters.model_name, generation.text)
+            for request, generation in zip(batch, generations, strict=True)
         ]
         output.append(lines)
         written += len(lines)

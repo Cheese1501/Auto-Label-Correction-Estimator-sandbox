@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from alce.vlm.prompt import Mark
 from alce.vlm.run_teacher import (
     TeacherOutputFile,
     TeacherParameters,
@@ -22,11 +21,8 @@ from alce.vlm.run_teacher import (
 from alce.vlm.teacher_backends import Generation
 
 IMAGE_IDS = [f"image{index:02d}" for index in range(10)]
-MARKS = [Mark(mark=1, box_id=0, bdd_cls="car", cx=0.5, cy=0.5, w=0.1, h=0.1)]
 VALID_ANSWER = json.dumps(
     {
-        "boxes": [{"mark": 1, "verdict": "correct", "new_class": None}],
-        "missed_objects": [{"category": "car", "row": 2, "column": 2}],
         "occlusion_level": "none",
         "scene_difficulty": "easy",
         "lighting": "good",
@@ -58,8 +54,8 @@ class FakeBackend:
         ]
 
 
-def render(image_id):
-    return image_id, image_id, MARKS  # the fake backend reads the image id back
+def photo(image_id):
+    return image_id  # the fake backend reads the image id back
 
 
 def test_parse_shard():
@@ -106,7 +102,7 @@ def test_run_writes_every_request_once_with_greedy_then_sampling(tmp_path):
     output = TeacherOutputFile(tmp_path / "shard.jsonl")
     requests = plan_teacher_requests(IMAGE_IDS[:5], {"image00", "image04"}, 2)
     backend = FakeBackend(invalid_ids={"image02"})
-    report = run_teacher(requests, backend, render, output, PARAMETERS, progress=lambda _: None)
+    report = run_teacher(requests, backend, photo, output, PARAMETERS, progress=lambda _: None)
     lines = read_teacher_lines(tmp_path / "shard.jsonl")
     assert report.written == len(lines) == len(requests) == 9
     assert {(line["image_id"], line["sample_idx"]) for line in lines} == {
@@ -124,14 +120,14 @@ def test_restart_skips_done_requests_and_survives_a_cut_line(tmp_path):
     path = tmp_path / "shard.jsonl"
     requests = plan_teacher_requests(IMAGE_IDS[:6], set(), 0)
     run_teacher(
-        requests[:4], FakeBackend(), render, TeacherOutputFile(path), PARAMETERS, progress=print
+        requests[:4], FakeBackend(), photo, TeacherOutputFile(path), PARAMETERS, progress=print
     )
     with path.open("a", encoding="utf-8") as file:
         file.write('{"image_id": "image04", "sample_')  # session killed mid-write
     output = TeacherOutputFile(path)
     assert len(output.done) == 4
     backend = FakeBackend()
-    report = run_teacher(requests, backend, render, output, PARAMETERS, progress=lambda _: None)
+    report = run_teacher(requests, backend, photo, output, PARAMETERS, progress=lambda _: None)
     assert report.already_done == 4 and report.written == 2
     assert len(read_teacher_lines(path)) == 6
     assert path.read_text(encoding="utf-8").count("\n") == 6  # cut line dropped
@@ -143,14 +139,14 @@ def test_resume_from_previous_session_file(tmp_path):
     run_teacher(
         requests[:3],
         FakeBackend(),
-        render,
+        photo,
         TeacherOutputFile(previous),
         PARAMETERS,
         progress=lambda _: None,
     )
     output = TeacherOutputFile(tmp_path / "session2" / "shard.jsonl", [previous])
     assert output.copied_line_count == 3
-    report = run_teacher(requests, FakeBackend(), render, output, PARAMETERS, progress=print)
+    report = run_teacher(requests, FakeBackend(), photo, output, PARAMETERS, progress=print)
     assert report.written == 2
     assert len(read_teacher_lines(output.path)) == 5
 
@@ -161,7 +157,7 @@ def test_time_limit_stops_between_batches(tmp_path):
     report = run_teacher(
         requests,
         FakeBackend(),
-        render,
+        photo,
         output,
         PARAMETERS,
         time_limit_seconds=0.0,

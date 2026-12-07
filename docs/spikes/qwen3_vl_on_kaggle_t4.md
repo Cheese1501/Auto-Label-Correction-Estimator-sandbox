@@ -2,7 +2,7 @@
 
 Ngày: 2026-12-07 · Script: [`spikes/qwen3_vl_teacher_speed.py`](../../spikes/qwen3_vl_teacher_speed.py) · Notebook: [`kaggle/spike_s3_qwen3_vl.ipynb`](../../kaggle/spike_s3_qwen3_vl.ipynb)
 
-**Trạng thái:** đã đo Qwen3-VL-8B trên T4 với prompt `v2` (2026-12-07): chạy được, JSON tốt, nhưng **model chép câu trả lời mẫu** → prompt `v3`; **chờ đo lại** cấu hình B với `v3`.
+**Trạng thái:** prompt `v2` → model chép câu trả lời mẫu; prompt `v3` → hết chép nhưng vẫn **không tìm được vật sót / box sai**. Trưởng nhóm chốt (2026-12-07): VLM **chỉ gắn 3 thuộc tính ảnh** (prompt `v4`, 1 ảnh gốc). **Chờ đo** cấu hình B với `v4`.
 
 ## Câu hỏi (PROJECT_PLAN §4)
 
@@ -55,10 +55,26 @@ Qwen3-VL-8B-Instruct, transformers 5.20, torch 2.11, 2 × T4, 20 ảnh, `max_pix
 - **Sửa (prompt `v3`)**: (1) mẫu định dạng chỉ còn chỗ trống `<...>`, không còn giá trị nào để chép (có test chặn); (2) model **liệt kê từng vật bị sót** `{category, row, column}` thay vì tự điền bảng đếm, code đếm thành `missed_per_cell` → dòng `vlm_labels` lưu như cũ (mục 7 không đổi); (3) nhắc rằng pre-label tự động thường có lỗi và hay sót vật nhỏ / xa / tối / bị che. vLLM ràng buộc theo schema câu trả lời mới (`answer_json_schema`). Tóm tắt spike ghi thêm phân bố phán quyết, số sót từng ảnh và thuộc tính để thấy ngay nếu model lại trả lời một kiểu.
 - **Tốc độ**: B nhanh nhất nhưng vẫn ~52 h/10k ảnh cho một tiến trình, vượt xa cổng ≤ 10 s/ảnh. 4-bit chỉ dùng ~5 GB nên chạy **mỗi GPU một tiến trình** (`--shard`) sẽ ≈ 26 h/10k ảnh trên một máy T4 ×2; chia 4 thành viên ≈ 6–7 h mỗi người. Chốt sau khi `v3` cho nội dung dùng được (v3 sinh thêm token cho danh sách sót → chậm hơn một chút).
 
+## Kết quả Kaggle, prompt v3 (2026-12-07, cấu hình B)
+
+| Cấu hình | s/ảnh P50 (TB) | JSON hợp lệ | VRAM đỉnh / GPU | Khớp box | Sót: VLM / GT | Giờ/10k ảnh (1 tiến trình) |
+|---|---|---|---|---|---|---|
+| B 4-bit batch 4, v3 | 12,8 (15,2) | 90% (1 thiếu `]`, 1 `wrong_class` trùng lớp) | 5,3 / 5,3 GB | 49% (123 box) | **0 / 167** | 42 |
+
+- **Thuộc tính ngữ cảnh giờ thay đổi theo ảnh** (ánh sáng good 8 / dark 5 / dim 4 / glare 1; che khuất partial 14 / none 4; độ khó easy 12 / medium 6) → không còn chép mẫu.
+- **Vật bị sót: vẫn 0 ở 18/18 ảnh hợp lệ**, trong khi GT có 2–29 vật/ảnh (tổng 167): model không tìm được vật thiếu box bằng cách so 2 ảnh, kể cả khi phải liệt kê từng vật.
+- **Phán quyết box gần như luôn "correct"** (113/123; GT chỉ 60/123 đúng — 33 loose, 21 FP, 5 duplicate, 4 cls): model không thấy box lệch hay box sai.
+- Kết luận: Qwen3-VL-8B một lượt, 2 ảnh/prompt **không làm được thầy cho box và vật sót**; chỉ thuộc tính ngữ cảnh có vẻ dùng được (chưa đo độ đúng).
+
 ## Quy tắc chọn
 
 1. Loại cấu hình có % JSON hợp lệ < 90%.
 2. Trong số còn lại, chọn s/ảnh nhỏ nhất **nếu** khớp GT không kém cấu hình C quá 5 điểm %.
 3. `hours_for_10000_images` của cấu hình chọn > ngân sách ROADMAP §5 (15–30 h) → chạy VLM trên tập con ~3k (cổng S3) hoặc giảm `--max-pixels`.
 
-**Quyết định:** _(chờ số đo prompt `v3`, cấu hình B)_ → ghi mục 13 + `configs/vlm.yaml`.
+## Prompt v4: chỉ thuộc tính ảnh (quyết định 2026-12-07, PROJECT_PLAN §13)
+
+- VLM nhìn **1 ảnh gốc** (không lưới, không box), trả `{occlusion_level, scene_difficulty, lighting}`; Set-of-Mark (`render_som.py`, `alce vlm render-samples`) bỏ. Student bỏ head + loss distill; box sai / vật sót học từ GT của mọi ảnh.
+- Spike v4 đọc thẳng ảnh + nhãn BDD (dataset `solesensei_bdd100k`, không cần `alce-vlm-samples`), 60 ảnh chia đều ngày / đêm / chạng vạng, so câu trả lời với thông tin BDD: ánh sáng vs `timeofday`, che khuất vs tỉ lệ box GT cờ `occluded`, độ khó vs số box GT (≥ 10 px). Kết quả ở `comparison_with_bdd` của `summary.json`.
+
+**Quyết định cấu hình:** _(chờ số đo prompt `v4`, cấu hình B)_ → ghi mục 13 + `configs/vlm.yaml`.

@@ -12,5 +12,4 @@ loss_weights:
   time: 1.0                      # λ_T
   ranking: 0.5                   # λ_R
   auxiliary: 0.15                # 0.1–0.2
-  distillation: 0.0              # λ_KD
 ranknet_pairs: within_annotator

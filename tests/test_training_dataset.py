@@ -47,21 +47,16 @@ def make_record(teacher_lines=()) -> ImageRecord:
     other_o2o.confidence[:] = [0.2, 0.3]
     o2m = boxes_from_pixels([*GROUND_TRUTH[:3]])
     record = ImageRecord(make_image(), prelabels, other_o2o, o2m, np.zeros(20))
-    record.teacher = teacher_soft_labels(teacher_lines, prelabels.box_ids)
+    record.teacher = teacher_soft_labels(teacher_lines)
     return record
 
 
-def teacher_line(verdicts, occlusion="partial", valid=True):
+def teacher_line(occlusion="partial", valid=True):
     return {
         "image_id": "image",
         "sample_idx": 0,
         "valid_json": valid,
         "verdict": {
-            "boxes": [
-                {"mark": mark, "verdict": verdict, "new_class": None}
-                for mark, verdict in enumerate(verdicts, start=1)
-            ],
-            "missed_per_cell": [[0, 0, 0], [0, 0, 1], [0, 0, 2]],
             "occlusion_level": occlusion,
             "scene_difficulty": "easy",
             "lighting": "good",
@@ -112,18 +107,17 @@ def test_heatmap_marks_only_uncovered_o2m_candidates():
 # ---- teacher soft labels ---------------------------------------------------------------------
 
 
-def test_teacher_soft_labels_average_valid_samples_and_map_marks():
+def test_teacher_soft_labels_average_valid_samples():
     lines = [
-        teacher_line(["correct", "false_positive"]),
-        teacher_line(["correct", "correct"], occlusion="heavy"),
-        teacher_line(["duplicate", "duplicate"], valid=False),
+        teacher_line(),
+        teacher_line(occlusion="heavy"),
+        teacher_line(occlusion="none", valid=False),
     ]
-    soft = teacher_soft_labels(lines, prelabel_box_ids=[7, 3])  # mark 1 = box 3 (box_id order)
-    np.testing.assert_allclose(soft.box_verdicts[3], [1, 0, 0, 0, 0])
-    np.testing.assert_allclose(soft.box_verdicts[7], [0.5, 0, 0, 0, 0.5])
+    soft = teacher_soft_labels(lines)
     np.testing.assert_allclose(soft.attributes["occlusion_level"], [0, 0.5, 0.5])
-    assert soft.missed_per_cell[2, 2] == 2.0
-    assert teacher_soft_labels([lines[2]], [3, 7]) is None
+    np.testing.assert_allclose(soft.attributes["lighting"], [1, 0, 0, 0])
+    assert set(soft.attributes) == {"occlusion_level", "scene_difficulty", "lighting"}
+    assert teacher_soft_labels([lines[2]]) is None
 
 
 # ---- samples ---------------------------------------------------------------------------------
@@ -141,18 +135,17 @@ def test_sample_targets_without_augmentation():
     assert not sample["augmented"] and "attributes" not in sample
 
 
-def test_augmented_sample_drops_distillation_but_keeps_attributes():
-    record = make_record([teacher_line(["correct", "correct"])])
+def test_augmented_sample_keeps_the_scene_attributes():
+    record = make_record([teacher_line()])
     plain = build_sample(record, fake_features(""), SETTINGS, NORMALIZER, None, None)
-    assert plain["distillation_weight"] == 1.0
-    np.testing.assert_allclose(plain["box_verdict_distribution"][:, 0], [1, 1])
+    np.testing.assert_allclose(plain["attributes"]["occlusion_level"], [0, 1, 0])
     always = AugmentationSettings(image_probability=1.0, delete_probability=1.0)
     augmented = build_sample(
         record, fake_features(""), SETTINGS, NORMALIZER, always, np.random.default_rng(0)
     )
-    assert augmented["augmented"] and augmented["distillation_weight"] == 0.0
+    assert augmented["augmented"]
     assert augmented["error_counts"][1] >= 3  # every pre-label deleted
-    assert "attributes" in augmented
+    np.testing.assert_allclose(augmented["attributes"]["occlusion_level"], [0, 1, 0])
 
 
 def test_dataset_augmentation_changes_with_the_epoch():
@@ -186,7 +179,7 @@ def test_batch_runs_through_student_and_loss():
     from alce.train.dataset import collate_student_batch
 
     records = {
-        "image": make_record([teacher_line(["correct", "loose_box"])]),
+        "image": make_record([teacher_line()]),
         "empty": make_record(),
         "other": make_record(),
     }

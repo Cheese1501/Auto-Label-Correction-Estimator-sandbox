@@ -6,7 +6,6 @@ torch = pytest.importorskip("torch")
 
 from alce.configuration import load_configuration  # noqa: E402
 from alce.model.student import (  # noqa: E402
-    BOX_VERDICT_NAMES,
     CONTEXT_ATTRIBUTES,
     ERROR_COUNT_NAMES,
     Student,
@@ -66,8 +65,6 @@ def test_every_head_has_its_shape_and_is_finite(model):
         "box_true_positive_logit": (BATCH, BOXES),
         "box_iou_logit": (BATCH, BOXES),
         "box_class_swapped_logit": (BATCH, BOXES),
-        "box_verdict_logits": (BATCH, BOXES, len(BOX_VERDICT_NAMES)),
-        "missed_per_cell_log_rates": (BATCH, 3, 3),
         "branch_gates": (BATCH, 4),
         "false_negative_objectness_logit": (BATCH, queries),
         "false_negative_class_logits": (BATCH, queries, CONFIGURATION.number_of_classes),

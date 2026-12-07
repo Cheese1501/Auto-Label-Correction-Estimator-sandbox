@@ -24,14 +24,14 @@ Blocks:
 
 Heads: quality logit (Q), log1p(seconds) of time P50 and P90 (P90 = P50 + softplus, never below),
 log1p manual time, Poisson log-rates of (n_fp, n_fn, n_loc, n_cls), per box (p_TP, IoU,
-p_swapped), FN queries, VLM context attributes and VLM distillation (box verdicts,
-missed objects per 3x3 cell). Losses are P4-T3.
+p_swapped), FN queries and the three VLM context attributes (occlusion, scene difficulty,
+lighting). Losses are P4-T3.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import Any, get_args
+from typing import Any
 
 import torch
 from torch import nn
@@ -54,22 +54,10 @@ from alce.model.token_geometry import (
     region_of_interest_align,
     sinusoidal_position_encoding,
 )
-from alce.vlm.prompt import (
-    GRID_COLUMNS,
-    GRID_ROWS,
-    BoxVerdictName,
-    Lighting,
-    OcclusionLevel,
-    SceneDifficulty,
-)
+from alce.vlm.prompt import CONTEXT_ATTRIBUTE_VALUES
 
 ERROR_COUNT_NAMES = ("n_fp", "n_fn", "n_loc", "n_cls")  # order of error_count_log_rates
-BOX_VERDICT_NAMES = get_args(BoxVerdictName)
-CONTEXT_ATTRIBUTES = {
-    "occlusion_level": get_args(OcclusionLevel),
-    "scene_difficulty": get_args(SceneDifficulty),
-    "lighting": get_args(Lighting),
-}
+CONTEXT_ATTRIBUTES = CONTEXT_ATTRIBUTE_VALUES  # one head per attribute, same value order
 NO_OBJECT_CLASS = len(BDD_CLASSES)  # FN class index after the 10 BDD classes
 PERSON_CLASS_INDICES = (BDD_CLASSES.index("pedestrian"), BDD_CLASSES.index("rider"))
 BRANCH_NAMES = ("image", "box", "false_negative", "statistics")  # order of block 4 gates
@@ -264,11 +252,9 @@ class Student(nn.Module):
 
         # heads
         self.per_box_head = nn.Linear(dimension, 3)  # p_TP, IoU, p_swapped (logits)
-        self.box_verdict_head = nn.Linear(dimension, len(BOX_VERDICT_NAMES))
         self.quality_head = nn.Linear(dimension, 1)
         self.time_head = nn.Linear(dimension, 3)  # log1p T50, gap to log1p T90, log1p T_manual
         self.error_count_head = nn.Linear(dimension, len(ERROR_COUNT_NAMES))
-        self.missed_per_cell_head = nn.Linear(dimension, GRID_ROWS * GRID_COLUMNS)
         self.context_heads = nn.ModuleDict(
             {name: nn.Linear(dimension, len(values)) for name, values in CONTEXT_ATTRIBUTES.items()}
         )
@@ -315,7 +301,6 @@ class Student(nn.Module):
         heatmap: torch.Tensor,
         image_statistics: torch.Tensor,
     ) -> dict[str, torch.Tensor]:
-        batch = yolo_p3.shape[0]
         box_padding_mask = box_padding_mask.bool()
 
         # input tokens
@@ -380,10 +365,6 @@ class Student(nn.Module):
             "box_true_positive_logit": per_box[..., 0],
             "box_iou_logit": per_box[..., 1],
             "box_class_swapped_logit": per_box[..., 2],
-            "box_verdict_logits": self.box_verdict_head(boxes),
-            "missed_per_cell_log_rates": self.missed_per_cell_head(fused).view(
-                batch, GRID_ROWS, GRID_COLUMNS
-            ),
             "branch_gates": gates.mean(dim=-1),  # (B, 4) for analysis of block 4
             **false_negative_outputs,
         }

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from alce.vlm.prompt import answer_json_schema
+from alce.vlm.prompt import verdict_json_schema
 
 
 @dataclass(frozen=True)
@@ -141,12 +141,12 @@ class VllmTeacher:
             dtype="half",
             tensor_parallel_size=max(torch.cuda.device_count(), 1),
             max_model_len=8192,
-            limit_mm_per_prompt={"image": 2},
+            limit_mm_per_prompt={"image": 1},
             mm_processor_kwargs={"max_pixels": max_pixels},
             gpu_memory_utilization=0.9,
             seed=0,
         )
-        schema = answer_json_schema()
+        schema = verdict_json_schema()
         try:  # vLLM >= 0.11
             from vllm.sampling_params import StructuredOutputsParams
 

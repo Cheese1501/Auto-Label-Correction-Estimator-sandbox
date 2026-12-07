@@ -19,7 +19,7 @@
 | 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
 | 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
 | 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | 🟡 đang làm | công cụ xong, chạy thử 300 ảnh đạt kiểm tra; license đã chốt (dataset riêng tư); còn chạy 2 shard trên Kaggle |
-| 7 | Mô hình VLM làm "thầy" | Đức Anh | 2–5 | 🟡 đang làm | đo thử trên Kaggle: chạy tốt nhưng model chép câu trả lời mẫu (box nào cũng đúng, không vật nào bị sót) → đã sửa prompt (v3), chờ chạy lại notebook S3; sau đó chốt cấu hình rồi chạy thật; còn đo độ khớp |
+| 7 | Mô hình VLM làm "thầy" | Đức Anh | 2–5 | 🟡 đang làm | đo trên Kaggle: VLM không tìm được box sai hay vật bị sót → nhóm chốt chỉ dùng VLM cho 3 thuộc tính ảnh (che khuất, độ khó, ánh sáng), prompt v4; chờ chạy lại notebook S3 để đo tốc độ + so với thông tin BDD, rồi chạy thật |
 | 8 | Chuẩn bị đo thời gian gán nhãn | Chi, cả nhóm | 3 | 🟡 đang làm | công cụ xong; còn bấm đồng hồ 10 ảnh, gán thử chung 20 ảnh, khóa hướng dẫn |
 | 9 | Đo thời gian gán nhãn (cả nhóm) | cả nhóm | 4–7 | ⬜ chưa bắt đầu | chỉ bắt đầu khi việc 8 xong |
 | 10 | Ước lượng công thức thời gian từ số đo | Chi | 8 | ⬜ chưa bắt đầu | |
@@ -152,10 +152,9 @@ alce/
 │   │   ├── heatmap.py             # 12 kênh
 │   │   └── image_statistics.py    # 64 thống kê
 │   ├── vlm/
-│   │   ├── render_som.py          # Set-of-Mark
 │   │   ├── prompt.py              # prompt + JSON schema
 │   │   ├── run_teacher.py         # có checkpoint, chạy tiếp được
-│   │   └── agreement.py           # độ khớp teacher–GT
+│   │   └── agreement.py           # thuộc tính VLM so với thông tin BDD
 │   ├── pilot/
 │   │   ├── sample.py              # lấy mẫu phân tầng → pilot_manifest.csv
 │   │   ├── cvat_setup.py          # tạo task 50 ảnh/job, import nhãn, gán job
@@ -220,7 +219,7 @@ Khóa chính chung: `image_id` (str, tên file BDD không đuôi). Lưu Parquet;
 
 **cvat_times.parquet** — `image_id, annotator, branch, job_id, active_seconds:float, n_events:int, n_actions:int, n_visits:int, start_ts, end_ts (timestamp ms UTC), excluded:bool, exclude_reason:str|null{warmup,in_progress,skimmed}, s_hat:float|null, t_norm:float|null` (null tới P3-T6); khóa `(image_id, annotator, branch)`; `excluded` ⇔ có `exclude_reason`
 
-**vlm_labels.jsonl** — mỗi dòng: `image_id, teacher, sample_idx, valid_json:bool, verdict:{boxes[], missed_per_cell[3][3], occlusion_level, scene_difficulty, lighting}, agree_score:float|null`
+**vlm_labels.jsonl** — mỗi dòng: `image_id, teacher, sample_idx, valid_json:bool, verdict:{occlusion_level, scene_difficulty, lighting}, agree_score:float|null`
 
 **predictions.parquet** — `image_id, model_version, fold:int|null, q_hat, q_cal, t50, t90, t90_cqr, t_manual, n_fp_hat, n_fn_hat, n_loc_hat, n_cls_hat, p_fn_person, route:str`
 
@@ -324,10 +323,10 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 - [ ] **Trích sẵn đặc trưng ảnh** · `P2-V1` (TV4). **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
   - [ ] **P2-T1** `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`. — code xong 2026-12-07 (`alce features cache --shard i/N`, `alce features verify-cache`, notebook `kaggle/feature_cache.ipynb`; YOLO dùng lại `YoloRunner` nên không tách `cache_yolo.py`). Chạy thử 300 ảnh trên RTX 4050: 13,8 ảnh/s (10k ảnh ≈ 12 phút), ~2 MB/ảnh, kiểm 100 ảnh **đạt**; **còn chờ** chạy đủ 2 shard.
-- [ ] **Mô hình VLM làm "thầy"** · `P2-V2` (TV3). **Xong khi:** ≥ 95% JSON hợp lệ và có kết luận độ khớp VLM–FN ghi ở mục 13.
-  - [ ] **P2-T2** `render_som.py` + `prompt.py` (JSON schema cố định): 20 ảnh mẫu render đúng, prompt duyệt bởi 1 người khác. — code xong 2026-12-07 (`alce vlm render-samples` → `outputs/vlm_samples/`: ảnh lưới, ảnh đánh số, prompt, đáp án chuẩn từ targets); **còn chờ** 1 người duyệt prompt `v1`.
+- [ ] **Mô hình VLM làm "thầy"** · `P2-V2` (TV3). **Xong khi:** ≥ 95% JSON hợp lệ và có kết luận độ khớp thuộc tính VLM với thông tin BDD ghi ở mục 13. (2026-12-07: VLM chỉ còn gắn 3 thuộc tính ảnh — mục 13.)
+  - [ ] **P2-T2** `prompt.py` (JSON schema cố định), prompt duyệt bởi 1 người khác. — prompt `v4` 2026-12-07: 1 ảnh gốc → 3 thuộc tính (Set-of-Mark `render_som.py` + `alce vlm render-samples` đã bỏ, xem mục 13); **còn chờ** 1 người duyệt prompt `v4`.
   - [ ] **P2-T3** `run_teacher.py` có checkpoint JSONL, chạy tiếp sau khi phiên Kaggle bị ngắt; greedy toàn bộ ảnh, thêm 2 mẫu cho ~3.000 ảnh. — code xong 2026-12-07 (`alce vlm run-teacher --shard i/N`, `alce vlm merge-teacher`, notebook `kaggle/vlm_teacher.ipynb`; chạy thử đầu-cuối bằng Qwen3-VL-2B); **còn chờ** S3 chốt cấu hình rồi chạy thật trên Kaggle.
-  - [ ] **P2-T4** `agreement.py`: Spearman giữa tổng `missed_per_cell` của VLM và FN thật trên ~500 ảnh. **Quy tắc:** < 0.3 → chỉ dùng thuộc tính ngữ cảnh.
+  - [ ] **P2-T4** `agreement.py`: thuộc tính VLM so với thông tin BDD trên ~500 ảnh — ánh sáng vs `timeofday`, che khuất vs tỉ lệ box GT cờ `occluded` (Spearman), độ khó vs số box GT. **Quy tắc:** thuộc tính nào gần như không khớp (Spearman < 0.3, hoặc đêm ít khi trả "dark") → bỏ đầu ra đó (λ_A của nó = 0). (Đo VLM–FN cũ bỏ: S3 cho thấy VLM không đếm được vật sót, mục 13.)
 
 ### Đo thời gian gán nhãn thật · Phase 3 (Tuần 3–8)
 
@@ -388,9 +387,9 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - **Khối ②** self-attn giữa box, không positional encoding thứ tự, có key padding mask.
 - **Khối ③** 24 FN-query cross-attn lên patch, bias `−γ·coverage`; mỗi query: p_obj, lớp (11), box (cx,cy,w,h); `n_fn_hat = Σ p_obj`.
 - **Khối ④** attention-pool → z_img, z_box, z_fn, z_stat; `g = sigmoid(W_g[z...])`; `z = Σ g_k ⊙ z_k` → MLP 256→256→256.
-- **Heads:** Q (logit), log T P50/P90, T_manual, đếm Poisson (4), ngữ cảnh, distill VLM.
-- **Loss:** `L = λ_T·(Huber_δ=0.3(log1p) + pinball_0.9) + λ_R·RankNet(m=0.05) + λ_Q·BCE + λ_C·Poisson + λ_B·(BCE+SmoothL1+BCE) + λ_F·(Focal+CE+L1+GIoU, Hungarian) + λ_A·attr + λ_KD·w_i·KL`.
-- **λ Giai đoạn 1:** T 1, R 0.5, Q 0.5, C 0.5, B 0.5, F 1, A 0.2, KD 0.1–0.3. **Giai đoạn 2:** T 1, R 0.5, phụ 0.1–0.2, KD 0.
+- **Heads:** Q (logit), log T P50/P90, T_manual, đếm Poisson (4), ngữ cảnh (3 thuộc tính VLM). (Head distill phán quyết box + `missed_per_cell` đã bỏ 2026-12-07, mục 13.)
+- **Loss:** `L = λ_T·(Huber_δ=0.3(log1p) + pinball_0.9) + λ_R·RankNet(m=0.05) + λ_Q·BCE + λ_C·Poisson + λ_B·(BCE+SmoothL1+BCE) + λ_F·(Focal+CE+L1+GIoU, Hungarian) + λ_A·attr`.
+- **λ Giai đoạn 1:** T 1, R 0.5, Q 0.5, C 0.5, B 0.5, F 1, A 0.2. **Giai đoạn 2:** T 1, R 0.5, phụ 0.1–0.2.
 - **Optim:** AdamW lr 3e-4 cosine, 30–50 epoch, batch 64 (GĐ1); lr 1e-4, early stop 5-fold (GĐ2).
 
 ---
@@ -472,6 +471,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-07 | — | Mục 9 gộp ~40 task thành **16 việc lớn** (`P<phase>-V<n>`), mỗi việc có owner + điều kiện "Xong khi"; task cũ thành **bước** con, **giữ nguyên mã** (`P1-T4`…) để commit và mục 13 vẫn tra được. Một phiên Claude Code = một bước. ROADMAP (Gantt, đường găng, phân công) chuyển sang việc lớn | Kế hoạch và báo cáo mentor bị lẻ tẻ việc nhỏ | Trưởng nhóm |
 | 2026-12-07 | P2-T2 | **Đầu vào VLM**: 2 ảnh/prompt — (1) ảnh gốc + lưới 3×3 có nhãn "row r / column c", (2) cùng ảnh + mọi box pre-label (o2o, conf ≥ τ_pre, lớp map được) viền theo màu lớp, đánh số 1..K theo `box_id`, tag số tránh đè nhau. Prompt `v1` nhắc lại quy tắc guideline (10 lớp, < 10 px bỏ qua, rider/pedestrian, box ôm cả phần bị che). `verdict.boxes[]` = `{mark, verdict ∈ {correct, wrong_class, loose_box, duplicate, false_positive}, new_class}` (prompt `v2`: đổi tên từ `correct_class` vì model chép lớp đang hiện vào trường này) — ánh xạ 1–1 sang nhãn matching tp/cls/loc/dup/fp (box trên GT nhỏ ⇒ `correct`); `missed_per_cell[hàng][cột]` đếm theo tâm vật; `occlusion_level` none/partial/heavy, `scene_difficulty` easy/medium/hard, `lighting` good/dim/dark/glare. Hợp lệ khi đúng schema **và** mỗi mark trả lời đúng một lần, `wrong_class` phải nêu lớp khác lớp đang hiện; câu không hợp lệ được phân loại `no_json` / `schema` (tính cho cổng S3) / `consistency` (tự mâu thuẫn). Mục 7 chưa định nghĩa phần tử `boxes[]` nên đây là lần đầu ghi, không tăng `SCHEMA_VERSION`. Tham số vẽ ở `configs/vlm.yaml` | Phán quyết khớp nhãn matching thì P2-T4 đo độ khớp trực tiếp được | Claude Code (P2-T2), chờ duyệt |
 | 2026-12-07 | P2-T2 | **Prompt `v3`**: mẫu định dạng câu trả lời chỉ còn chỗ trống `<...>` (v2 có mẫu điền sẵn "correct" / sót 0 / none / easy / good và Qwen3-VL-8B chép nguyên cho 20/20 ảnh ở S3); model liệt kê từng vật bị sót `missed_objects[] = {category, row, column}` (hàng/cột 1–3 như nhãn trên lưới), code đếm thành `missed_per_cell` → `verdict` lưu trong `vlm_labels.jsonl` giữ nguyên mục 7, không tăng `SCHEMA_VERSION`; thêm câu nhắc pre-label tự động hay sai và hay sót vật nhỏ/xa/tối/bị che. vLLM ràng buộc theo schema câu trả lời (`answer_json_schema`) | Đếm theo ô dễ trả 0 cho xong; liệt kê từng vật buộc model nhìn ảnh, và danh sách có lớp từng vật | Claude Code (P2-T2), chờ đo lại S3 |
+| 2026-12-07 | P2-T2 | **VLM chỉ còn gắn 3 thuộc tính ảnh (prompt `v4`)**. S3 với prompt v3 (Qwen3-VL-8B 4-bit, 20 ảnh): hết chép mẫu, thuộc tính thay đổi theo ảnh, nhưng **vật bị sót 0/167** và 113/123 box "correct" (GT: 60) → không dùng được cho box / vật sót. Chốt: VLM nhìn **1 ảnh gốc** (bỏ lưới + box đánh số, bỏ `render_som.py` và `alce vlm render-samples`), trả `{occlusion_level, scene_difficulty, lighting}`; `vlm_labels.jsonl` `verdict` chỉ còn 3 trường này (mục 7 sửa; **không tăng `SCHEMA_VERSION`** vì phiên bản này gắn với file parquet và chưa có file `vlm_labels` nào được tạo). Student bỏ head + loss distill (phán quyết box, `missed_per_cell`; λ_KD); box sai và vật sót học từ target GT của mọi ảnh như trước. Thuộc tính vẫn là nhãn mềm (trung bình các mẫu), giữ cả khi tăng cường nhãn (ảnh không đổi). P2-T4 đổi thành so thuộc tính với thông tin BDD (`timeofday`, cờ `occluded`, số box). Đã cân nhắc dùng VLM làm máy phát hiện vật để tìm vật sót: chậm (~60–80 h/10k ảnh, ước), dễ sót đúng chỗ YOLO sót, và GT đã có cho mọi ảnh → không làm | VLM 8B không tìm được lỗi box / vật sót; quy tắc dự phòng của P2-T4 | Trưởng nhóm (Hiếu) |
 | 2026-12-07 | P2-T3 | **Chạy VLM thầy**: `--shard i/N` (đánh số từ 1) chia vòng tròn danh sách `image_id` đã sắp; mỗi yêu cầu = (`image_id`, `sample_idx`): `sample_idx` 0 = greedy cho mọi ảnh, 1..2 = lấy mẫu (T 0.7, top-p 0.9) cho **3.000 ảnh cố định theo seed trên toàn bộ ảnh** (không phụ thuộc cách chia shard); greedy chạy hết trước. Ghi JSONL sau mỗi batch (flush + fsync); chạy lại bỏ qua cặp đã có; `--resume-from` chép file phiên Kaggle trước vào; `--time-limit-hours` dừng gọn; **từ chối** file có teacher/prompt khác. Dòng `vlm_labels` thêm `prompt_version`, và `error`, `error_kind`, `raw_text` chỉ khi không hợp lệ (lần đầu ghi file, không tăng `SCHEMA_VERSION`). Tham số ở `configs/vlm.yaml` → `teacher` | Phiên Kaggle ≤ 12 h và hay bị ngắt; greedy trước để hết giờ vẫn đủ mỗi ảnh một câu | Claude Code (P2-T3) |
 | 2026-12-07 | P0-T4 | **S2 đạt → giữ DINOv3 ViT-S/16** (`facebook/dinov3-vits16-pretrain-lvd1689m`, revision `114c1379…`, sha256 trọng số ghi ở `configs/data.yaml` → `dino`). Tiền xử lý: resize thẳng 640×352 (không letterbox), chuẩn hóa ImageNet; patch token = `last_hidden_state[:, 5:]` (bỏ CLS + 4 register) → `(880, 384)`, lưới 22×40; cache lưu CLS + 880 patch fp16 = 0,645 MiB/ảnh. Cache tổng (YOLO + DINO) ≈ 23,7 GB/10k ảnh → 2 shard (S6). Cache và dịch vụ online dùng **cùng một** hàm tiền xử lý | Số đo thật S2 | Claude Code (P0-T4) |
 | 2026-12-07 | P0-T6 | **S5 đạt → giữ DINO trong đường online.** TensorRT 11.5 (chỉ mạng định kiểu chặt): engine fp16 dựng từ ONNX của mô hình `.half()`; **DINOv3 phải giữ LayerNorm và khối attention ở fp32** (kích hoạt ~1.700 làm tràn fp16 → NaN); chuỗi YOLO → DINO → Student P95 18,3 ms. So khớp engine phải đếm NaN/Inf. Tiền xử lý CPU ~12 ms ngoài ngân sách mạng → dịch vụ chạy tiền xử lý song song với GPU (P7) | Số đo thật S5 | Claude Code (P0-T6) |
@@ -488,7 +488,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 - [x] Tên + số kênh layer neck YOLO26-s (S1): layer 16/19/22, kênh 128/256/512 — `docs/spikes/yolo_neck_and_head_hooks.md`
 - [x] CVAT bản nào, log thời gian theo job lấy thế nào (S4): **2.74.1** + analytics; `POST /api/events/export` → CSV có `job_id` + timestamp; CVAT tự tính `send:working_time` — `docs/spikes/cvat_time_logging.md`
 - [x] Ngưỡng loại ảnh "bị lướt qua" — chốt ở P0-T7: < 3 s **và** không có thao tác; kiểm lại ở P3-T4
-- [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3)
+- [ ] Qwen3-VL qua vLLM hay transformers trên T4 (S3) — chờ số đo prompt v4
 - [x] Ảnh đo "cả 2 nhánh": người làm Manual có được thấy ảnh trước đó không — chốt **không** (người khác làm) ở P0-T7
 - [ ] Máy chủ production sau giai đoạn đồ án
 

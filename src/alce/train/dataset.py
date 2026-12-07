@@ -4,7 +4,7 @@ One sample = one BDD image:
   inputs   cached YOLO P3/P4/P5 + DINO tokens (P2-T1), F_box (box_tokens.py), box geometry,
            heatmap (heatmap.py), 64 image statistics (normalised)
   targets  q_proxy, log1p(t_proxy), (fp, fn, n_loc, n_cls), per-box labels, FN boxes, and,
-           when the VLM teacher answered, its soft labels (attributes + distillation)
+           when the VLM teacher answered, its context attributes as soft labels
 
 With augmentation (augment.py) the pre-label set changes, so the targets, F_box, heatmap and
 the 44 box statistics are all recomputed from that set; the 20 pixel statistics and the
@@ -21,7 +21,6 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import get_args
 
 import numpy as np
 import pandas as pd
@@ -39,27 +38,10 @@ from alce.features.image_statistics import (
     compute_box_statistics,
 )
 from alce.train.augment import AugmentationSettings, augment_boxes, compute_targets
-from alce.vlm.prompt import (
-    GRID_COLUMNS,
-    GRID_ROWS,
-    BoxVerdictName,
-    Lighting,
-    OcclusionLevel,
-    SceneDifficulty,
-)
+from alce.vlm.prompt import CONTEXT_ATTRIBUTE_VALUES
 
 FEATURE_INPUT_NAMES = ("yolo_p3", "yolo_p4", "yolo_p5", "dino")
 STATISTICS_CLIP = 10.0  # normalised statistics are clipped to +-10 standard deviations
-
-
-def _vlm_value_names() -> dict[str, tuple[str, ...]]:
-    """Category orders of the VLM answer, identical to the Student heads (model/student.py)."""
-    return {
-        "box_verdict": get_args(BoxVerdictName),
-        "occlusion_level": get_args(OcclusionLevel),
-        "scene_difficulty": get_args(SceneDifficulty),
-        "lighting": get_args(Lighting),
-    }
 
 
 # ---- per-image records -----------------------------------------------------------------------
@@ -69,10 +51,7 @@ def _vlm_value_names() -> dict[str, tuple[str, ...]]:
 class TeacherSoftLabels:
     """VLM answers of one image averaged over its valid samples (greedy + sampled)."""
 
-    box_verdicts: dict[int, np.ndarray]  # pre-label box_id -> (5,) verdict distribution
-    missed_per_cell: np.ndarray  # (3, 3) mean missed count per cell
     attributes: dict[str, np.ndarray]  # occlusion_level / scene_difficulty / lighting -> dist.
-    weight: float = 1.0  # w_i (agree_score when P2-T4 fills it)
 
 
 @dataclass
@@ -93,33 +72,18 @@ def _mappable(boxes: ImageBoxes) -> ImageBoxes:
     return boxes.select(np.array([name is not None for name in boxes.classes], dtype=bool))
 
 
-def teacher_soft_labels(
-    lines: Sequence[dict], prelabel_box_ids: Sequence[int]
-) -> TeacherSoftLabels | None:
-    """Valid vlm_labels.jsonl lines of one image -> averaged soft labels.
-
-    Mark k (1-based) is the k-th pre-label in box_id order (render_som.build_marks).
-    """
+def teacher_soft_labels(lines: Sequence[dict]) -> TeacherSoftLabels | None:
+    """Valid vlm_labels.jsonl lines of one image -> attribute distributions (category order of
+    CONTEXT_ATTRIBUTE_VALUES = the Student heads)."""
     valid = [line["verdict"] for line in lines if line.get("valid_json") and line.get("verdict")]
     if not valid:
         return None
-    names = _vlm_value_names()
-    ordered_ids = sorted(int(box_id) for box_id in prelabel_box_ids)
-    box_verdicts: dict[int, np.ndarray] = defaultdict(lambda: np.zeros(len(names["box_verdict"])))
-    attributes = {name: np.zeros(len(names[name])) for name in names if name != "box_verdict"}
-    missed = np.zeros((GRID_ROWS, GRID_COLUMNS))
+    attributes = {name: np.zeros(len(values)) for name, values in CONTEXT_ATTRIBUTE_VALUES.items()}
     for verdict in valid:
-        for box in verdict["boxes"]:
-            mark = int(box["mark"])
-            if 1 <= mark <= len(ordered_ids):
-                box_verdicts[ordered_ids[mark - 1]][names["box_verdict"].index(box["verdict"])] += 1
-        missed += np.asarray(verdict["missed_per_cell"], dtype=np.float64)
-        for name in attributes:
-            attributes[name][names[name].index(verdict[name])] += 1
+        for name, values in CONTEXT_ATTRIBUTE_VALUES.items():
+            attributes[name][values.index(verdict[name])] += 1
     return TeacherSoftLabels(
-        box_verdicts={box_id: counts / counts.sum() for box_id, counts in box_verdicts.items()},
-        missed_per_cell=missed / len(valid),
-        attributes={name: counts / counts.sum() for name, counts in attributes.items()},
+        attributes={name: counts / counts.sum() for name, counts in attributes.items()}
     )
 
 
@@ -165,7 +129,7 @@ def load_image_records(
             other_o2o=other_o2o,
             o2m=o2m,
             pixel_statistics=statistics.loc[image_id, pixel_names].to_numpy(np.float64),
-            teacher=teacher_soft_labels(lines_by_image[image_id], prelabels.box_ids)
+            teacher=teacher_soft_labels(lines_by_image[image_id])
             if lines_by_image.get(image_id)
             else None,
         )
@@ -324,24 +288,10 @@ def build_sample(
         "false_negative_classes": targets.false_negative_classes,
     }
     teacher = record.teacher
-    if teacher is not None:
-        verdict_count = len(_vlm_value_names()["box_verdict"])
-        # after augmentation only boxes the teacher saw unchanged keep its verdict, and its
-        # missed-object counts no longer describe the shown set: no distillation then
-        verdicts = [
-            teacher.box_verdicts.get(int(box_id), np.zeros(verdict_count))
-            for box_id in prelabels.box_ids
-        ]
-        sample["box_verdict_distribution"] = (
-            np.stack(verdicts).astype(np.float32)
-            if verdicts
-            else np.zeros((0, verdict_count), np.float32)
-        )
-        sample["missed_per_cell"] = teacher.missed_per_cell.astype(np.float32)
+    if teacher is not None:  # scene attributes: still valid after label augmentation
         sample["attributes"] = {
             name: value.astype(np.float32) for name, value in teacher.attributes.items()
         }
-        sample["distillation_weight"] = np.float32(0.0 if changed else teacher.weight)
     return sample
 
 
@@ -466,28 +416,4 @@ def collate_student_batch(samples: Sequence[dict]):
             for name in reference["attributes"]
         }
         targets.attribute_mask = tensor(has_teacher)
-        verdict_count = reference["box_verdict_distribution"].shape[-1]
-        targets.box_verdict_distribution = tensor(
-            _pad(
-                [
-                    sample.get(
-                        "box_verdict_distribution",
-                        np.zeros((len(sample["box_geometry"]), verdict_count), np.float32),
-                    )
-                    for sample in samples
-                ],
-                box_count,
-            )
-        )
-        targets.missed_per_cell = tensor(
-            np.stack(
-                [
-                    sample.get("missed_per_cell", np.zeros((GRID_ROWS, GRID_COLUMNS), np.float32))
-                    for sample in samples
-                ]
-            )
-        )
-        targets.distillation_weight = tensor(
-            np.array([sample.get("distillation_weight", 0.0) for sample in samples], np.float32)
-        )
     return inputs, targets, [sample["image_id"] for sample in samples]

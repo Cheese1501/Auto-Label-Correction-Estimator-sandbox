@@ -126,7 +126,7 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | S4 | 11/12 | Tạo task + xuất log thời gian bằng script (**đạt** 06/12; tách thời gian từng ảnh bằng `change:frame`) | Bấm giờ phía app (không cần nữa) |
 | S5 | 11/12 | YOLO + DINO + Student ≤ 30 ms (TRT FP16) | Bỏ DINO khỏi đường online, giữ trong ablation |
 | M1 | 20/12 | `splits.json` commit + `assert_no_leak` có test | **Không** bắt đầu pilot cho tới khi đạt |
-| P2-T4 | 10/01 | Spearman(VLM missed, FN) ≥ 0.3 | Chỉ dùng thuộc tính ngữ cảnh (quy tắc có sẵn) |
+| P2-T4 | 10/01 | Thuộc tính VLM khớp thông tin BDD (Spearman ≥ 0.3) | Bỏ thuộc tính không khớp (λ = 0); VLM đã chỉ còn gắn thuộc tính từ 2026-12-07 |
 | Pilot giữa kỳ | 17/01 | ≥ 500 ảnh đã đo hợp lệ | Dừng ở 600 ảnh thay vì 1000 |
 | M3 | 24/01 | A4 vượt A0 trên tập kiểm tra nội bộ | A0 + routing là kết quả chính; Student là phụ |
 | M4 | 02/02 | Bộ ngưỡng routing gắn model_version | Dùng A0 cho routing; ablation giảm còn 1 seed |

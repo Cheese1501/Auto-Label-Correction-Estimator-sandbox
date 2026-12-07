@@ -10,7 +10,7 @@ configs/          YAML theo chủ đề (paths, data, student, vlm, features, ..
 src/alce/
   data/           đọc nhãn BDD, class map, YOLO inference, matching, targets, splits, schemas
   features/       64 thống kê ảnh, cache đặc trưng zarr (YOLO P3/P4/P5 + DINOv3)
-  vlm/            vẽ Set-of-Mark, prompt + JSON schema, chạy teacher có checkpoint
+  vlm/            prompt + JSON schema (3 thuộc tính ảnh), chạy teacher có checkpoint
   model/          Student: attention, token_geometry, fn_queries, student
   pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian
   baseline/       A0 LightGBM

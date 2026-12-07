@@ -14,11 +14,9 @@ from alce.model.losses import (  # noqa: E402
     LossWeights,
     StudentLoss,
     StudentTargets,
-    categorical_kl_divergence,
     huber_loss,
     masked_mean,
     pinball_loss,
-    poisson_kl_divergence,
     poisson_loss,
     ranknet_loss,
     sigmoid_focal_loss,
@@ -89,16 +87,6 @@ def test_poisson_matches_formula_and_is_minimal_at_the_count():
     assert float(log_rate.grad.abs().max()) < 1e-6
 
 
-def test_kl_divergences_are_zero_only_when_equal():
-    teacher = torch.tensor([[0.7, 0.2, 0.1]])
-    assert float(categorical_kl_divergence(teacher.log(), teacher)) == pytest.approx(0, abs=1e-6)
-    assert float(categorical_kl_divergence(torch.zeros(1, 3), teacher)) > 0
-    rates = torch.tensor([0.0, 2.0])
-    same = poisson_kl_divergence(torch.log(torch.tensor([1e-8, 2.0])), rates)
-    assert float(same.abs().max()) < 1e-6
-    assert float(poisson_kl_divergence(torch.tensor([0.0, 0.0]), rates).min()) > 0
-
-
 def test_focal_loss_reduces_to_weighted_bce():
     logits, targets = torch.tensor([0.3, -1.2]), torch.tensor([1.0, 0.0])
     bce = torch.nn.functional.binary_cross_entropy_with_logits(logits, targets, reduction="none")
@@ -164,7 +152,6 @@ def full_targets() -> StudentTargets:
     slot_mask = torch.zeros(BATCH, 4, dtype=torch.bool)
     slot_mask[0, :2] = True
     slot_mask[1, :4] = True  # image 2 has no missed object
-    verdicts = torch.rand(BATCH, BOXES, 5, generator=generator)
     return StudentTargets(
         quality=torch.rand(BATCH, generator=generator),
         time_log1p=torch.log1p(torch.tensor([20.0, 45.0, 90.0])),
@@ -185,9 +172,6 @@ def full_targets() -> StudentTargets:
             "lighting": torch.tensor([[1.0, 0, 0, 0]] * BATCH),
         },
         attribute_mask=torch.tensor([True, True, False]),
-        box_verdict_distribution=verdicts / verdicts.sum(dim=-1, keepdim=True),
-        missed_per_cell=torch.rand(BATCH, 3, 3, generator=generator) * 2,
-        distillation_weight=torch.tensor([1.0, 0.5, 0.0]),
     )
 
 
@@ -209,7 +193,6 @@ def test_full_loss_is_finite_and_reaches_every_head(student):
         "per_box",
         "false_negative_queries",
         "attributes",
-        "distillation",
     }
     assert torch.isfinite(result.total)
     student.zero_grad()
@@ -218,7 +201,7 @@ def test_full_loss_is_finite_and_reaches_every_head(student):
     assert gradients and all(torch.isfinite(g).all() for g in gradients)
     assert student.quality_head.weight.grad.abs().sum() > 0
     assert student.false_negative_block.box_head[-1].weight.grad.abs().sum() > 0
-    assert student.missed_per_cell_head.weight.grad.abs().sum() > 0
+    assert student.context_heads["lighting"].weight.grad.abs().sum() > 0
 
 
 def test_stage2_only_time_terms_with_nan_masked_out(student):
@@ -268,6 +251,5 @@ def test_false_negative_loss_is_lower_for_a_perfect_prediction(student):
 def test_loss_weights_from_configuration():
     stage2 = LossWeights.from_mapping({"time": 1.0, "ranking": 0.5, "auxiliary": 0.15})
     assert stage2.quality == stage2.per_box == stage2.attributes == 0.15
-    assert stage2.distillation == LossWeights().distillation  # not auxiliary
     with pytest.raises(KeyError):
         LossWeights.from_mapping({"tiem": 1.0})
