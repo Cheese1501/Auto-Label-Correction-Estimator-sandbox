@@ -253,6 +253,14 @@ def prepare(
         images, directories, worker_count=worker_count, show_progress=True
     )
     typer.echo(report.summary())
+    allowed_missing = float(
+        load_configuration("dataset").get("maximum_missing_image_fraction", 0.01)
+    )
+    if report.missing_fraction() > allowed_missing:
+        stop(
+            f"{report.missing_fraction():.1%} of labelled images have no file (allowed "
+            f"{allowed_missing:.1%}): check the bdd_images_* folders before splitting"
+        )
     parameters = SplitParameters.from_configuration()
     manifest = assign_splits(
         manifest, ground_truth_count_per_image(manifest, ground_truth).tolist(), parameters

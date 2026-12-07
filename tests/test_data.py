@@ -193,3 +193,41 @@ def test_relocate_image_paths_reads_windows_paths(tmp_path):
     )
     relocated = relocate_image_paths(manifest, {"val": tmp_path})
     assert relocated["path"].iloc[0] == str(tmp_path / "a.jpg")
+
+
+def test_images_spread_over_subfolders_are_found_under_a_shared_root(tmp_path):
+    """Layout of the Kaggle copy: train images also under test/trainA, test/trainB."""
+    import shutil
+
+    from alce.data.prepare import choose_image_path, index_image_files
+
+    images = load_bdd_labels(FIXTURE_DIRECTORY / "labels.json")[:6]
+    source = FIXTURE_DIRECTORY / "images"
+    root = tmp_path / "100k"
+    folders = ["train", "test/trainA", "test/trainB", "val", "test/trainA", "train"]
+    for image, folder in zip(images, folders, strict=True):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        shutil.copy(source / image.file_name, root / folder / image.file_name)
+    # the same file also copied into val: the train folder copy must win for train labels
+    shutil.copy(source / images[0].file_name, root / "val" / images[0].file_name)
+
+    manifest, _, report = build_manifest_and_ground_truth(
+        {"train": images[:3] + images[4:], "val": images[3:4]}, {"train": root, "val": root}
+    )
+    assert report.missing_image_files == []
+    assert report.file_names_in_several_folders == 1
+    paths = manifest.set_index("image_id")["path"]
+    assert Path(paths[images[0].image_id]).parent == root / "train"
+    assert Path(paths[images[1].image_id]).parent == root / "test" / "trainA"
+    assert Path(paths[images[3].image_id]).parent == root / "val"
+
+    index = index_image_files(root)
+    assert len(index[images[0].file_name]) == 2
+    assert choose_image_path(index[images[0].file_name], "val").parent == root / "val"
+
+
+def test_missing_fraction_counts_labelled_images_without_files(tmp_path):
+    images = load_bdd_labels(FIXTURE_DIRECTORY / "labels.json")[:4]
+    _, _, report = build_manifest_and_ground_truth({"train": images}, {"train": tmp_path})
+    assert report.missing_fraction() == 1.0
+    assert "image files found on disk: train 0" in report.summary()

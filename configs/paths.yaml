@@ -14,8 +14,10 @@ local:
   detector_weights: models/detector/yolo26s_bdd/weights/best.pt
 
 kaggle:   # dataset solesensei/solesensei_bdd100k attached as input
-  bdd_images_train: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k/train
-  bdd_images_val: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k/val
+  # This copy spreads train images over train/, test/trainA, test/trainB...: both splits point
+  # at the images/100k root and `prepare` finds every labelled file name under it.
+  bdd_images_train: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k
+  bdd_images_val: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k
   bdd_labels_train: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k_labels_release/bdd100k/labels/bdd100k_labels_images_train.json
   bdd_labels_val: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k_labels_release/bdd100k/labels/bdd100k_labels_images_val.json
   data: /kaggle/working/data

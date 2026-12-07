@@ -24,5 +24,9 @@ splits:
 # they always stay in the same split. Identical files (same sha256) are merged into one group.
 group_separator: "-"
 
+# `prepare` stops when more labelled images than this have no file on disk (wrong folder,
+# images split over subfolders, incomplete download), instead of silently splitting a subset.
+maximum_missing_image_fraction: 0.01
+
 # Metadata (weather, scene, time of day) is a feature only in the metadata ablation (§8.3).
 use_metadata_features: false
