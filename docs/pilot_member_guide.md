@@ -230,13 +230,13 @@ Trong mỗi job:
 3. Hết job: Save → **Menu → Finish the job**.
 
 Quy tắc đo:
-- Mỗi phiên (một lần ngồi làm liên tục) **≤ 60 phút**, sau đó nghỉ **≥ 10 phút** rồi mới làm phiên sau. Một ngày làm bao nhiêu phiên cũng được, ai xong sớm thì nghỉ sớm.
+- Không giới hạn thời gian ngồi làm hay số lần làm mỗi ngày. **Thấy mệt hoặc mất tập trung thì nghỉ**: làm khi mệt sẽ chậm và ẩu, làm sai số đo.
 - Muốn nghỉ thì **làm xong ảnh đang mở** rồi mới nghỉ.
 - Không làm việc khác khi đang mở job: không điện thoại, không chat, không tab khác.
 - Làm đúng như gán nhãn thật: không cố nhanh, không cố kỹ quá mức.
 - Nhắc lại quy tắc dễ sai nhất: **box ôm toàn bộ vật, kể cả phần bị che**; pickup = `truck`; người đi xe = `rider` + box xe riêng; vật < 10 px bỏ qua.
 
-**Dừng giữa job và làm tiếp** (hết phiên, mệt, có việc):
+**Dừng giữa job và làm tiếp** (mệt, có việc):
 1. Làm xong ảnh đang mở (việc gấp thì dừng ngay cũng được, thỉnh thoảng thôi).
 2. **Ctrl+S**, rồi ghi lại số ảnh đang làm (ví dụ "correct 2, ảnh 23"). **Không** bấm Finish the job.
 3. Đóng tab.

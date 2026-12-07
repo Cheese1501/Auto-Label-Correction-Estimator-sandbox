@@ -18,7 +18,7 @@ Pilot đo **mất bao nhiêu giây để người sửa xong một ảnh**. Số
 | Lưu | **Ctrl+S** sau mỗi ảnh (hoặc vài ảnh). Hết 50 ảnh: Save → Menu → **Finish the job** |
 | Khởi động = vòng gán thử chung | 20 ảnh **giống nhau cho cả 5 người**, lấy ngoài pilot (từ `stage1_ids`), làm trước khi đo; **không tính** vào dữ liệu. Dùng để so cách làm giữa các người và bổ sung guideline trước khi khóa |
 | Khoảng nghỉ | Khoảng không có sự kiện > 60 s bị loại khỏi thời gian làm việc |
-| Phiên | Một lần ngồi làm liên tục ≤ 60 phút, sau đó nghỉ ≥ 10 phút. **Không** giới hạn số phiên mỗi ngày |
+| Nghỉ | **Không** giới hạn cứng độ dài phiên hay số phiên mỗi ngày. Thấy mệt hoặc mất tập trung thì nghỉ (làm xong ảnh đang mở trước) |
 | Dừng giữa job | Xong ảnh đang mở → Ctrl+S → đóng. Quay lại: mở job, nhảy ngay tới ảnh còn dở (gõ số ảnh), không lướt xem lại ảnh đã làm |
 | Hai nhánh | **Correct** (75% ảnh): có sẵn pre-label YOLO, sửa lại cho đúng. **Manual** (25% ảnh): ảnh trống, vẽ từ đầu |
 | Người đo | Cả 5 thành viên, chia đều |

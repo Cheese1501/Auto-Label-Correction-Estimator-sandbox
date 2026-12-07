@@ -76,7 +76,7 @@ Dựng CVAT, chốt cách đo ─► Chuẩn bị đo ─► Đo thời gian gá
 **Pilot đo người là tài nguyên chậm nhất.** Ước lượng:
 - Lấy mẫu 1000 ảnh, đo **một đợt** theo thứ tự ngẫu nhiên; mục tiêu 1000, tối thiểu 600. 10% làm cả 2 nhánh, 15% làm đôi → ≈ 1250 lượt nếu đo đủ 1000.
 - Correction ~60 s, Manual ~120 s (⚠ ước lượng) → ≈ 28 giờ người thuần cho 1000 ảnh (≈ 17 giờ cho 600), cộng 20 ảnh khởi động × 5 người.
-- Chia 5 người × 4 tuần (tuần 4–7) → **~1,5 giờ/người/tuần** (tổng ~5–6 giờ/người). Phiên ≤ 60 phút theo P3-T1.
+- Chia 5 người × 4 tuần (tuần 4–7) → **~1,5 giờ/người/tuần** (tổng ~5–6 giờ/người). Không giới hạn cứng độ dài phiên, mệt thì nghỉ (P3-T1).
 - Theo dõi hằng tuần: số lượt hợp lệ (sau lọc khoảng nghỉ > 60 s) theo nhánh × tầng.
 
 ---
