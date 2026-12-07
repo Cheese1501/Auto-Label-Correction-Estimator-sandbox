@@ -1,4 +1,5 @@
-# Stage 1 training (PROJECT_PLAN §10). Loss weight keys are the λ names of §10.
+# Stage 1 training (PROJECT_PLAN §10; code: src/alce/train/stage1.py, `alce train stage1`).
+# Loss weight keys are the λ names of §10. Fit on stage1_ids, report on stage1_val_ids.
 seed: 0
 epochs: 40                       # 30–50
 batch_size: 64
@@ -6,6 +7,27 @@ optimizer:
   name: adamw
   learning_rate: 3.0e-4
   schedule: cosine
+  weight_decay: 0.01
+  warmup_epochs: 1               # linear warm-up, then cosine to 0
+  gradient_clip_norm: 1.0
+mixed_precision: true            # fp16 autocast on CUDA (Kaggle T4 has no bf16); loss in fp32
+data_loader_workers: 4           # Kaggle: 4 CPU cores
+selection_metric: mean_spearman  # best epoch = mean of q_proxy and t_proxy Spearman (stage1_val)
+# Ablation ladder A1 -> A4 (P4-T4; no VLM, decision 2026-12-07). Each variant overrides
+# `loss_weights` above and switches label augmentation on or off.
+variants:
+  A1:                            # main heads only: T (Huber + pinball), RankNet, Q
+    loss_weights: {error_counts: 0, per_box: 0, false_negative_queries: 0, attributes: 0}
+    augmentation: false
+  A2:                            # + error counts (Poisson) + per-box heads
+    loss_weights: {false_negative_queries: 0, attributes: 0}
+    augmentation: false
+  A3:                            # + FN queries (Hungarian) + BDD scene context
+    loss_weights: {}
+    augmentation: false
+  A4:                            # A3 + label augmentation (full model)
+    loss_weights: {}
+    augmentation: true
 loss_weights:
   time: 1.0                      # λ_T
   ranking: 0.5                   # λ_R

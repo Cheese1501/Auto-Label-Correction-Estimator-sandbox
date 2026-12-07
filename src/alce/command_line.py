@@ -26,6 +26,8 @@ features_app = typer.Typer(
 app.add_typer(features_app, name="features")
 baseline_app = typer.Typer(no_args_is_help=True, help="Baselines (A0 LightGBM).")
 app.add_typer(baseline_app, name="baseline")
+train_app = typer.Typer(no_args_is_help=True, help="Student training (stage 1: proxy targets).")
+app.add_typer(train_app, name="train")
 pilot_app = typer.Typer(no_args_is_help=True, help="Pilot: manifest (lead) and packages.")
 app.add_typer(pilot_app, name="pilot")
 cvat_app = typer.Typer(no_args_is_help=True, help="Pilot tasks in your local CVAT (members).")
@@ -476,6 +478,212 @@ def run_a0_baseline(
     typer.echo(f"wrote models, metrics.json, stage1_val_predictions -> {destination.as_posix()}")
 
 
+@train_app.command("stage1")
+def train_stage1_command(
+    variant: str = typer.Option("A4", help="Ablation variant of configs/train_stage1.yaml."),
+    seed: int = typer.Option(-1, help="-1 = seed of configs/train_stage1.yaml."),
+    epochs: int = typer.Option(0, help="0 = epochs of the config (dry run: 1-2)."),
+    batch_size: int = typer.Option(0, help="0 = batch_size of the config."),
+    data_loader_workers: int = typer.Option(-1, help="-1 = value of the config."),
+    device: str = "cuda",
+    feature_cache_directory: list[str] | None = typer.Option(  # noqa: B008
+        None, help="Folders searched for features_shard*.zarr (repeatable); default: paths 'cache'."
+    ),
+    allow_partial_cache: bool = typer.Option(
+        False, help="Dry run: train / validate only on the images present in the cache."
+    ),
+    predictions_path: str = "",
+    statistics_path: str = "",
+    a0_metrics_path: str = typer.Option("", help="A0 metrics.json, shown next to the result."),
+    output_directory: str = "",
+    resume_from: str = typer.Option("", help="checkpoint_last.pt (or its directory)."),
+    time_limit_hours: float = typer.Option(0.0, help="Stop cleanly between epochs; 0 = none."),
+) -> None:
+    """Train the Student on stage1_ids, keep the best epoch on stage1_val_ids (P4-T4)."""
+    import dataclasses
+    import json
+
+    from alce.data import schemas
+    from alce.data.bdd_labels import load_bdd_labels
+    from alce.data.splits import load_splits
+    from alce.features.image_statistics import IMAGE_STATISTICS_SCHEMA
+    from alce.train.dataset import FeatureCacheCollection, find_feature_stores
+    from alce.train.stage1 import (
+        Stage1Settings,
+        build_stage1_data,
+        summarize_stage1,
+        train_stage1,
+    )
+
+    try:
+        settings = Stage1Settings.from_configuration(variant)
+    except KeyError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    overrides = {
+        "seed": seed if seed >= 0 else None,
+        "epochs": epochs or None,
+        "batch_size": batch_size or None,
+        "data_loader_workers": data_loader_workers if data_loader_workers >= 0 else None,
+    }
+    settings = dataclasses.replace(
+        settings, **{name: value for name, value in overrides.items() if value is not None}
+    )
+
+    roots = [Path(item) for item in feature_cache_directory or []] or [
+        configuration.resolve_path("cache")
+    ]
+    store_paths = find_feature_stores(roots)
+    if not store_paths:
+        typer.echo(f"no features_shard*.zarr under {[root.as_posix() for root in roots]}", err=True)
+        raise typer.Exit(code=1)
+    features = FeatureCacheCollection(store_paths)
+    for store in features.stores:
+        typer.echo(f"feature store {store.path.as_posix()}: {len(store.image_ids)} images")
+    if features.duplicate_image_ids:
+        typer.echo(
+            f"warning: {features.duplicate_image_ids} images appear in two stores "
+            "(same shard attached twice?); the first store is used",
+            err=True,
+        )
+
+    predictions_source = (
+        Path(predictions_path) if predictions_path else _default_output_path("yolo_preds.parquet")
+    )
+    statistics_source = (
+        Path(statistics_path)
+        if statistics_path
+        else _default_output_path("image_statistics.parquet")
+    )
+    yolo_predictions = schemas.read_parquet(
+        predictions_source, schemas.YOLO_PREDICTIONS_SCHEMA
+    ).to_pandas()
+    image_statistics = schemas.read_parquet(statistics_source, IMAGE_STATISTICS_SCHEMA).to_pandas()
+    splits = load_splits()
+    try:
+        data = build_stage1_data(
+            yolo_predictions,
+            load_bdd_labels(configuration.resolve_path("bdd_labels")),
+            image_statistics,
+            splits,
+            features,
+            features.image_ids,
+            settings,
+            allow_partial_cache,
+        )
+    except (KeyError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(
+        f"variant {settings.variant}, seed {settings.seed}: train {len(data.training_image_ids)} "
+        f"(stage1), validate {len(data.validation_image_ids)} (stage1_val)"
+        + (
+            f"; {data.images_without_features} images without features skipped"
+            if data.images_without_features
+            else ""
+        )
+    )
+
+    first_manifest = features.stores[0].manifest
+    run_metadata = {
+        "statistics_normalizer": data.normalizer.to_dict(),
+        "splits_sha256": splits.sha256,
+        "image_statistics_version": image_statistics_version(statistics_source),
+        "feature_cache_version": first_manifest.get("feature_cache_version"),
+        "yolo_sha256": first_manifest.get("yolo_sha256"),
+        "dino_sha256": first_manifest.get("dino_sha256"),
+        "git_commit": _git_commit(),
+        "partial_cache": allow_partial_cache,
+    }
+    destination = (
+        Path(output_directory)
+        if output_directory
+        else _default_output_path("stage1") / f"{settings.variant}_seed{settings.seed}"
+    )
+    run = _start_mlflow_run(
+        "student_stage1",
+        f"{settings.variant}_seed{settings.seed}",
+        settings.to_parameters(),
+        {key: str(value) for key, value in run_metadata.items() if key != "statistics_normalizer"},
+    )
+
+    def log_epoch(epoch: int, metrics: dict) -> None:
+        if run is not None:
+            run.log_metrics(
+                {name: float(value) for name, value in metrics.items() if value == value},
+                step=epoch,
+            )
+
+    report = train_stage1(
+        data.training_dataset,
+        data.validation_dataset,
+        settings,
+        destination,
+        run_metadata,
+        device=device,
+        resume_from=Path(resume_from) if resume_from else None,
+        time_limit_seconds=time_limit_hours * 3600 if time_limit_hours else None,
+        on_epoch_end=log_epoch,
+        progress=typer.echo,
+    )
+    if run is not None:  # the resumable checkpoint stays out of MLflow (it is 3x the model)
+        for name in ("metrics.json", "model_best.pt", "stage1_val_predictions.parquet"):
+            if (destination / name).is_file():
+                run.log_artifact(str(destination / name))
+        run.end_run()
+    a0_source = (
+        Path(a0_metrics_path) if a0_metrics_path else _default_output_path("a0/metrics.json")
+    )
+    a0_metrics = (
+        json.loads(a0_source.read_text(encoding="utf-8"))["metrics"]
+        if a0_source.is_file()
+        else None
+    )
+    typer.echo(summarize_stage1(report, a0_metrics))
+    typer.echo(f"wrote model_best.pt, checkpoint_last.pt, metrics.json -> {destination.as_posix()}")
+
+
+def _git_commit() -> str:
+    import subprocess
+
+    # run inside the package: on Kaggle the working directory is not the repository
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parent,
+    ).stdout.strip()
+
+
+def _use_mlflow_experiment(mlflow, experiment: str) -> None:
+    """Tracking in <mlruns>/mlflow.db (MLflow 3 no longer writes the plain-folder store),
+    artifacts in <mlruns>/artifacts/<experiment>. One file to download from Kaggle; open it
+    with `mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db`."""
+    directory = configuration.resolve_path("mlruns")
+    directory.mkdir(parents=True, exist_ok=True)
+    mlflow.set_tracking_uri(f"sqlite:///{(directory / 'mlflow.db').as_posix()}")
+    if mlflow.get_experiment_by_name(experiment) is None:
+        mlflow.create_experiment(
+            experiment, artifact_location=(directory / "artifacts" / experiment).as_uri()
+        )
+    mlflow.set_experiment(experiment)
+
+
+def _start_mlflow_run(experiment: str, run_name: str, parameters: dict, tags: dict):
+    """The mlflow module with an active run, or None when mlflow is not installed."""
+    try:
+        import mlflow
+    except ImportError:
+        typer.echo("mlflow not installed (pip install -e '.[train]'): run not logged", err=True)
+        return None
+    _use_mlflow_experiment(mlflow, experiment)
+    mlflow.start_run(run_name=run_name)
+    mlflow.log_params(parameters)
+    mlflow.set_tags(tags)
+    return mlflow
+
+
 @pilot_app.command("manifest")
 def create_pilot_manifest(targets_path: str = "", output_path: str = "") -> None:
     """Lead: assign pilot images to annotators -> configs/pilot_manifest.csv (created once)."""
@@ -910,8 +1118,7 @@ def _log_a0_to_mlflow(run_record: dict, artifact_directory: Path) -> None:
         return
     import subprocess
 
-    mlflow.set_tracking_uri(configuration.resolve_path("mlruns").as_uri())
-    mlflow.set_experiment("a0_lightgbm")
+    _use_mlflow_experiment(mlflow, "a0_lightgbm")
     git_commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False
     ).stdout.strip()

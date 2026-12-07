@@ -161,23 +161,74 @@ class StatisticsNormalizer:
 FeatureReader = Callable[[str], Mapping[str, np.ndarray]]
 
 
+FEATURE_STORE_PATTERN = "features_shard*.zarr"
+
+
+def find_feature_stores(roots: Sequence[Path], maximum_depth: int = 6) -> list[Path]:
+    """Every `features_shard*.zarr` store under the roots (Kaggle mounts datasets and notebook
+    outputs at owner-dependent depths). Never walks into a store, nor deeper than
+    `maximum_depth`, so a mounted BDD image folder is not listed file by file."""
+    import fnmatch
+    import os
+
+    found = []
+    for root in roots:
+        root = Path(root)
+        if fnmatch.fnmatch(root.name, FEATURE_STORE_PATTERN):
+            found.append(root)
+            continue
+        for directory, subdirectories, _ in os.walk(root):
+            depth = len(Path(directory).relative_to(root).parts)
+            stores = [
+                name for name in subdirectories if fnmatch.fnmatch(name, FEATURE_STORE_PATTERN)
+            ]
+            found.extend(Path(directory) / name for name in stores)
+            subdirectories[:] = (
+                []
+                if depth >= maximum_depth
+                else [name for name in subdirectories if not name.endswith(".zarr")]
+            )
+    return sorted(set(found))
+
+
 class FeatureCacheCollection:
-    """All shard stores of the feature cache (P2-T1) behind one image_id lookup."""
+    """All shard stores of the feature cache (P2-T1) behind one image_id lookup.
+
+    An image found in two stores (the same shard attached twice) is read from the first;
+    `duplicate_image_ids` counts them. Pickles as its store paths, so DataLoader workers
+    reopen the stores themselves.
+    """
 
     def __init__(self, store_paths: Sequence[Path]) -> None:
         from alce.features.feature_cache import FeatureCacheStore
 
-        self.stores = [FeatureCacheStore.open(Path(path)) for path in store_paths]
-        self.store_by_image_id = {
-            image_id: store for store in self.stores for image_id in store.image_ids
-        }
+        self.store_paths = [Path(path) for path in store_paths]
+        self.stores = [FeatureCacheStore.open(path) for path in self.store_paths]
+        self.store_by_image_id = {}
+        self.duplicate_image_ids = 0
+        for store in self.stores:
+            for image_id in store.image_ids:
+                if image_id in self.store_by_image_id:
+                    self.duplicate_image_ids += 1
+                else:
+                    self.store_by_image_id[image_id] = store
 
     @classmethod
-    def from_directory(cls, directory: Path, pattern: str = "features_shard*.zarr"):
+    def from_directory(cls, directory: Path, pattern: str = FEATURE_STORE_PATTERN):
         paths = sorted(directory.glob(pattern))
         if not paths:
             raise FileNotFoundError(f"no feature cache store {pattern} in {directory}")
         return cls(paths)
+
+    @property
+    def image_ids(self) -> set[str]:
+        return set(self.store_by_image_id)
+
+    def __getstate__(self) -> dict:
+        return {"store_paths": self.store_paths}
+
+    def __setstate__(self, state: dict) -> None:
+        self.__init__(state["store_paths"])
 
     def __call__(self, image_id: str) -> dict[str, np.ndarray]:
         return self.store_by_image_id[image_id].read(image_id)

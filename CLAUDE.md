@@ -14,7 +14,8 @@ src/alce/
   model/          Student: attention, token_geometry, fn_queries, student
   pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian
   baseline/       A0 LightGBM
-  calibration/ evaluation/ routing/ train/ export/   (chưa code)
+  train/          dữ liệu huấn luyện, augment nhãn, stage1 (vòng huấn luyện GĐ1 + MLflow)
+  calibration/ evaluation/ routing/ export/   (chưa code)
   command_line.py lệnh `alce`
 kaggle/           notebook mỏng: clone repo -> gọi `alce ...` -> lưu output
 spikes/           script thử nghiệm Phase 0 (kết quả ghi ở docs/spikes/)
@@ -26,12 +27,13 @@ tests/            pytest; tests/fixtures/bdd/ = 20 ảnh mẫu
 pip install -e ".[dev]"            # chạy lại sau khi đổi pyproject.toml hoặc tên module; thêm .[vision] để chạy YOLO/DINO
 ruff format . ; ruff check .
 pytest -m "not slow"               # nhanh; `pytest -m slow` khi có dữ liệu BDD + trọng số
-alce --help                        # nhóm: config bdd yolo targets splits features baseline pilot cvat vlm
+alce --help                        # nhóm: config bdd yolo targets splits features baseline train pilot cvat vlm
 alce config paths
 alce yolo inference --device cuda  # -> outputs/yolo_preds.parquet
 alce targets build                 # -> outputs/targets.parquet
 alce features cache --shard 1/2    # -> cache zarr; `alce features verify-cache` để kiểm
-alce vlm run-teacher --shard 1/4
+alce train stage1 --variant A4     # Student GĐ1 -> outputs/stage1/A4_seed0/; --resume-from, --time-limit-hours
+alce vlm run-teacher --shard 1/4    # không dùng (giữ tham khảo)
 ```
 
 ## Quy tắc code
