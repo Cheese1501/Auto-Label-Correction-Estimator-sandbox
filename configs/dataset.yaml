@@ -18,7 +18,7 @@ splits:
   # Strata for the group-level stratified split; density = GT box count tertile.
   stratify_by: [weather, time_of_day, scene, density]
   # Once the split is created, paste its sha256 here: `prepare` then refuses any other split.
-  expected_split_sha256: null
+  expected_split_sha256: 79ac74fdab37052f2cf7e333c07c1f9158bff1fe280aaabec8cc6d07512c6c19
 
 # Images sharing the name prefix before "-" come from the same recording session:
 # they always stay in the same split. Identical files (same sha256) are merged into one group.
