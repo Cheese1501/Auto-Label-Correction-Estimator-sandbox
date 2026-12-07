@@ -6,7 +6,7 @@ pretrained_sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384
 train:
   image_size: 640
   epochs: 50
-  batch_size: 16
+  batch_size: 16        # per GPU: device 0,1 (Kaggle T4 x2) trains with 32 in total
   seed: 42
   patience: 20          # early stopping on detector_val mAP
   workers: 4

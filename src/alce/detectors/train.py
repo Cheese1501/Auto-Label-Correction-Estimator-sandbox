@@ -119,6 +119,14 @@ class DetectorTrainingSettings:
         )
 
 
+def device_count_of(device: str) -> int:
+    """Number of GPUs in an Ultralytics device string ("0" -> 1, "0,1" -> 2, "cpu" -> 1)."""
+    names = [name for name in str(device).split(",") if name.strip()]
+    if not names or names[0].strip().lower() in {"cpu", "mps"}:
+        return 1
+    return len(names)
+
+
 def train_detector(
     pretrained_weights: Path,
     data_file: Path,
@@ -141,7 +149,8 @@ def train_detector(
             "data": str(data_file),
             "imgsz": settings.image_size,
             "epochs": settings.epochs,
-            "batch": settings.batch_size,
+            # the configured batch is per GPU; Ultralytics splits the total over DDP ranks
+            "batch": settings.batch_size * device_count_of(device),
             "seed": settings.seed,
             "deterministic": True,
             "patience": settings.patience,
