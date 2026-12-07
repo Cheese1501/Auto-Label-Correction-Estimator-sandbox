@@ -22,8 +22,8 @@ Blocks:
   block 4 attention pooling -> z_img, z_box, z_fn, z_stat; g = sigmoid(W_g [z...]);
           z = sum g_k * z_k -> MLP 256 -> 256 -> 256.
 
-Heads: quality logit (Q), log time P50 and P90 (P90 = P50 + softplus, so never below),
-log manual time, Poisson log-rates of (n_fp, n_fn, n_loc, n_cls), per box (p_TP, IoU,
+Heads: quality logit (Q), log1p(seconds) of time P50 and P90 (P90 = P50 + softplus, never below),
+log1p manual time, Poisson log-rates of (n_fp, n_fn, n_loc, n_cls), per box (p_TP, IoU,
 p_swapped), FN queries, VLM context attributes and VLM distillation (box verdicts,
 missed objects per 3x3 cell). Losses are P4-T3.
 """
@@ -266,7 +266,7 @@ class Student(nn.Module):
         self.per_box_head = nn.Linear(dimension, 3)  # p_TP, IoU, p_swapped (logits)
         self.box_verdict_head = nn.Linear(dimension, len(BOX_VERDICT_NAMES))
         self.quality_head = nn.Linear(dimension, 1)
-        self.time_head = nn.Linear(dimension, 3)  # log T50, log(T90 - T50) gap, log T_manual
+        self.time_head = nn.Linear(dimension, 3)  # log1p T50, gap to log1p T90, log1p T_manual
         self.error_count_head = nn.Linear(dimension, len(ERROR_COUNT_NAMES))
         self.missed_per_cell_head = nn.Linear(dimension, GRID_ROWS * GRID_COLUMNS)
         self.context_heads = nn.ModuleDict(
@@ -373,9 +373,9 @@ class Student(nn.Module):
         time = self.time_head(fused)
         outputs = {
             "quality_logit": self.quality_head(fused).squeeze(-1),
-            "time_p50_log": time[:, 0],
-            "time_p90_log": time[:, 0] + functional.softplus(time[:, 1]),
-            "time_manual_log": time[:, 2],
+            "time_p50_log1p": time[:, 0],
+            "time_p90_log1p": time[:, 0] + functional.softplus(time[:, 1]),
+            "time_manual_log1p": time[:, 2],
             "error_count_log_rates": self.error_count_head(fused),
             "box_true_positive_logit": per_box[..., 0],
             "box_iou_logit": per_box[..., 1],
@@ -408,9 +408,9 @@ def summarize_predictions(outputs: dict[str, torch.Tensor]) -> dict[str, torch.T
     person_per_query = outputs["false_negative_objectness_logit"].sigmoid() * person_probability
     return {
         "q_hat": outputs["quality_logit"].sigmoid(),
-        "t50": outputs["time_p50_log"].exp(),
-        "t90": outputs["time_p90_log"].exp(),
-        "t_manual": outputs["time_manual_log"].exp(),
+        "t50": outputs["time_p50_log1p"].expm1(),
+        "t90": outputs["time_p90_log1p"].expm1(),
+        "t_manual": outputs["time_manual_log1p"].expm1(),
         **{f"{name}_hat": counts[:, index] for index, name in enumerate(ERROR_COUNT_NAMES)},
         "p_fn_person": 1.0 - torch.prod(1.0 - person_per_query, dim=-1),
     }

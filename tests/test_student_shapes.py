@@ -59,9 +59,9 @@ def test_every_head_has_its_shape_and_is_finite(model):
     queries = CONFIGURATION.false_negative_queries
     expected = {
         "quality_logit": (BATCH,),
-        "time_p50_log": (BATCH,),
-        "time_p90_log": (BATCH,),
-        "time_manual_log": (BATCH,),
+        "time_p50_log1p": (BATCH,),
+        "time_p90_log1p": (BATCH,),
+        "time_manual_log1p": (BATCH,),
         "error_count_log_rates": (BATCH, len(ERROR_COUNT_NAMES)),
         "box_true_positive_logit": (BATCH, BOXES),
         "box_iou_logit": (BATCH, BOXES),
@@ -77,7 +77,7 @@ def test_every_head_has_its_shape_and_is_finite(model):
     }
     assert {name: tuple(value.shape) for name, value in outputs.items()} == expected
     assert all(torch.isfinite(value).all() for value in outputs.values())
-    assert (outputs["time_p90_log"] >= outputs["time_p50_log"]).all()
+    assert (outputs["time_p90_log1p"] >= outputs["time_p50_log1p"]).all()
     boxes = outputs["false_negative_boxes"]
     assert ((boxes >= 0) & (boxes <= 1)).all()
 
@@ -123,7 +123,7 @@ def test_extra_padding_slots_change_nothing(model):
         [inputs["box_padding_mask"], torch.ones(BATCH, extra, dtype=torch.bool)], 1
     )
     original, with_padding = run(model, inputs), run(model, padded)
-    for name in ("quality_logit", "time_p50_log", "error_count_log_rates"):
+    for name in ("quality_logit", "time_p50_log1p", "error_count_log_rates"):
         torch.testing.assert_close(with_padding[name], original[name], atol=1e-5, rtol=1e-5)
     real = ~inputs["box_padding_mask"]
     torch.testing.assert_close(
