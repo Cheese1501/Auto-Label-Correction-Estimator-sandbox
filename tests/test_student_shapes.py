@@ -5,8 +5,8 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from alce.configuration import load_configuration  # noqa: E402
+from alce.data.scene_attributes import SCENE_CATEGORY_VALUES  # noqa: E402
 from alce.model.student import (  # noqa: E402
-    CONTEXT_ATTRIBUTES,
     ERROR_COUNT_NAMES,
     Student,
     StudentConfiguration,
@@ -70,7 +70,10 @@ def test_every_head_has_its_shape_and_is_finite(model):
         "false_negative_class_logits": (BATCH, queries, CONFIGURATION.number_of_classes),
         "false_negative_boxes": (BATCH, queries, 4),
         "false_negative_count": (BATCH,),
-        **{f"{name}_logits": (BATCH, len(values)) for name, values in CONTEXT_ATTRIBUTES.items()},
+        **{
+            f"{name}_logits": (BATCH, len(values)) for name, values in SCENE_CATEGORY_VALUES.items()
+        },
+        "occluded_fraction_logit": (BATCH,),
     }
     assert {name: tuple(value.shape) for name, value in outputs.items()} == expected
     assert all(torch.isfinite(value).all() for value in outputs.values())

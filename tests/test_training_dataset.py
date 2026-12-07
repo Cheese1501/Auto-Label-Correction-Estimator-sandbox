@@ -18,7 +18,6 @@ from alce.train.dataset import (
     StatisticsNormalizer,
     StudentDataset,
     build_sample,
-    teacher_soft_labels,
 )
 from test_augment import COEFFICIENTS, GROUND_TRUTH, PARAMETERS, boxes_from_pixels, make_image
 
@@ -40,28 +39,13 @@ def fake_features(_image_id):
     return {name: np.zeros(shape, np.float16) for name, shape in FEATURE_SHAPES.items()}
 
 
-def make_record(teacher_lines=()) -> ImageRecord:
+def make_record() -> ImageRecord:
     prelabels = boxes_from_pixels(GROUND_TRUTH[:2])  # the truck is missed
     prelabels.box_ids = np.array([3, 7])
     other_o2o = boxes_from_pixels([(400, 50, 450, 100, "car"), (10, 10, 40, 40, None)])
     other_o2o.confidence[:] = [0.2, 0.3]
     o2m = boxes_from_pixels([*GROUND_TRUTH[:3]])
-    record = ImageRecord(make_image(), prelabels, other_o2o, o2m, np.zeros(20))
-    record.teacher = teacher_soft_labels(teacher_lines)
-    return record
-
-
-def teacher_line(occlusion="partial", valid=True):
-    return {
-        "image_id": "image",
-        "sample_idx": 0,
-        "valid_json": valid,
-        "verdict": {
-            "occlusion_level": occlusion,
-            "scene_difficulty": "easy",
-            "lighting": "good",
-        },
-    }
+    return ImageRecord(make_image(), prelabels, other_o2o, o2m, np.zeros(20))
 
 
 # ---- F_box + heatmap -------------------------------------------------------------------------
@@ -104,22 +88,6 @@ def test_heatmap_marks_only_uncovered_o2m_candidates():
     assert unmatched[:, :25].sum() == 0  # the covered car (left of x = 300 px) is absent
 
 
-# ---- teacher soft labels ---------------------------------------------------------------------
-
-
-def test_teacher_soft_labels_average_valid_samples():
-    lines = [
-        teacher_line(),
-        teacher_line(occlusion="heavy"),
-        teacher_line(occlusion="none", valid=False),
-    ]
-    soft = teacher_soft_labels(lines)
-    np.testing.assert_allclose(soft.attributes["occlusion_level"], [0, 0.5, 0.5])
-    np.testing.assert_allclose(soft.attributes["lighting"], [1, 0, 0, 0])
-    assert set(soft.attributes) == {"occlusion_level", "scene_difficulty", "lighting"}
-    assert teacher_soft_labels([lines[2]]) is None
-
-
 # ---- samples ---------------------------------------------------------------------------------
 
 
@@ -132,20 +100,22 @@ def test_sample_targets_without_augmentation():
     assert sample["false_negative_classes"].tolist() == [3]  # truck
     assert sample["box_features"].shape == (2, 24) and sample["heatmap"].shape == (12, 48, 80)
     assert sample["image_statistics"].shape == (64,) and sample["dino"].dtype == np.float32
-    assert not sample["augmented"] and "attributes" not in sample
+    assert not sample["augmented"]
+    # daytime / clear / city street; the 3 objects >= 10 px are not occluded (tiny one ignored)
+    assert sample["scene_classes"].tolist() == [0, 0, 0] and sample["occluded_fraction"] == 0.0
 
 
-def test_augmented_sample_keeps_the_scene_attributes():
-    record = make_record([teacher_line()])
+def test_augmented_sample_keeps_the_scene_targets():
+    record = make_record()
     plain = build_sample(record, fake_features(""), SETTINGS, NORMALIZER, None, None)
-    np.testing.assert_allclose(plain["attributes"]["occlusion_level"], [0, 1, 0])
     always = AugmentationSettings(image_probability=1.0, delete_probability=1.0)
     augmented = build_sample(
         record, fake_features(""), SETTINGS, NORMALIZER, always, np.random.default_rng(0)
     )
     assert augmented["augmented"]
     assert augmented["error_counts"][1] >= 3  # every pre-label deleted
-    np.testing.assert_allclose(augmented["attributes"]["occlusion_level"], [0, 1, 0])
+    np.testing.assert_array_equal(augmented["scene_classes"], plain["scene_classes"])
+    assert augmented["occluded_fraction"] == plain["occluded_fraction"]
 
 
 def test_dataset_augmentation_changes_with_the_epoch():
@@ -179,13 +149,16 @@ def test_batch_runs_through_student_and_loss():
     from alce.train.dataset import collate_student_batch
 
     records = {
-        "image": make_record([teacher_line()]),
+        "image": make_record(),
         "empty": make_record(),
         "other": make_record(),
     }
     for image_id, record in records.items():
         record.image = dataclasses.replace(record.image, image_id=image_id)
     records["empty"].prelabels = ImageBoxes.empty()  # an image without pre-labels
+    records["other"].image = dataclasses.replace(
+        records["other"].image, time_of_day="undefined", boxes=()
+    )
     dataset = StudentDataset(
         records,
         list(records),
@@ -196,7 +169,9 @@ def test_batch_runs_through_student_and_loss():
     )
     inputs, targets, image_ids = collate_student_batch([dataset[index] for index in range(3)])
     assert image_ids == ["image", "empty", "other"]
-    assert inputs["box_padding_mask"][1].all() and targets.attribute_mask.tolist() == [1, 0, 0]
+    assert inputs["box_padding_mask"][1].all()
+    assert targets.scene_classes["time_of_day"].tolist() == [0, 0, -1]
+    assert targets.occluded_fraction_mask.tolist() == [True, True, False]
     torch.manual_seed(0)
     model = Student(StudentConfiguration.from_configuration())
     result = StudentLoss.from_configuration("train_stage1")(model(**inputs), targets)

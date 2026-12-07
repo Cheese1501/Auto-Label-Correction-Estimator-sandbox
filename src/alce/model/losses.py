@@ -3,10 +3,10 @@
 L = λ_T (Huber_δ(log1p T) + pinball_0.9(log1p T)) + λ_R RankNet(m) + λ_Q BCE(q_proxy)
   + λ_C Poisson(n_fp, n_fn, n_loc, n_cls) + λ_B (BCE p_TP + SmoothL1 IoU + BCE p_swapped)
   + λ_F (Focal objectness + CE class + L1 + GIoU, after Hungarian matching)
-  + λ_A attributes (soft CE with the VLM teacher's context attributes)
+  + λ_A scene context (CE time of day / weather / scene type + BCE occluded share, BDD)
 
 Every target group is optional (`None` = that term is skipped): stage 1 has proxies and FN
-boxes for every image but VLM labels only where the teacher answered; stage 2 has measured
+boxes for every image (scene context where BDD defines it); stage 2 has measured
 times. Each target also carries a per-image mask, so missing values inside a batch are
 ignored instead of being treated as zeros. Times are log1p(seconds), matching the heads.
 """
@@ -110,14 +110,6 @@ def sigmoid_focal_loss(
     return alpha_weight * cross_entropy * (1 - probability_of_truth) ** gamma
 
 
-def soft_cross_entropy(
-    logits: torch.Tensor, target_distribution: torch.Tensor, mask: torch.Tensor | None = None
-) -> torch.Tensor:
-    """Cross-entropy with a target distribution (one-hot or averaged teacher samples)."""
-    loss = -(target_distribution * functional.log_softmax(logits, dim=-1)).sum(dim=-1)
-    return masked_mean(loss, mask)
-
-
 # ---- targets -------------------------------------------------------------------------------
 
 
@@ -131,8 +123,8 @@ class StudentTargets:
         label (not padding, not `ignore`); box_matched_mask = box paired with a GT (tp, loc,
         cls) so IoU and class-swap are defined.
     false_negative_*: (B, M, 4) boxes, (B, M) class index 0-9, (B, M) valid slots.
-    attributes: name -> (B, K) distribution (VLM context: occlusion_level, ...), averaged
-        over the teacher's samples; attribute_mask (B,) = image has a teacher answer.
+    scene_classes: name -> (B,) class index of time_of_day / weather / scene, -1 = undefined.
+    occluded_fraction / occluded_fraction_mask: (B,) share of GT objects flagged occluded.
     """
 
     quality: torch.Tensor | None = None
@@ -153,8 +145,9 @@ class StudentTargets:
     false_negative_classes: torch.Tensor | None = None
     false_negative_slot_mask: torch.Tensor | None = None
     false_negative_mask: torch.Tensor | None = None
-    attributes: dict[str, torch.Tensor] | None = None
-    attribute_mask: torch.Tensor | None = None
+    scene_classes: dict[str, torch.Tensor] | None = None
+    occluded_fraction: torch.Tensor | None = None
+    occluded_fraction_mask: torch.Tensor | None = None
 
     def without_nan(self) -> StudentTargets:
         """NaN (missing) -> 0 in every float target; the masks decide what counts.
@@ -396,12 +389,20 @@ class StudentLoss:
         )
 
     def attribute_term(self, outputs: dict, targets: StudentTargets) -> torch.Tensor | None:
-        if not targets.attributes:
-            return None
-        return sum(
-            soft_cross_entropy(outputs[f"{name}_logits"], distribution, targets.attribute_mask)
-            for name, distribution in targets.attributes.items()
-        )
+        """Scene context: CE per BDD category (undefined skipped) + BCE of the occluded share."""
+        parts = []
+        for name, classes in (targets.scene_classes or {}).items():
+            classes = classes.long()
+            cross_entropy = functional.cross_entropy(
+                outputs[f"{name}_logits"], classes.clamp(min=0), reduction="none"
+            )
+            parts.append(masked_mean(cross_entropy, classes >= 0))
+        if targets.occluded_fraction is not None:
+            binary_cross_entropy = functional.binary_cross_entropy_with_logits(
+                outputs["occluded_fraction_logit"], targets.occluded_fraction, reduction="none"
+            )
+            parts.append(masked_mean(binary_cross_entropy, targets.occluded_fraction_mask))
+        return sum(parts) if parts else None
 
     def __call__(self, outputs: dict[str, torch.Tensor], targets: StudentTargets) -> LossResult:
         targets = targets.without_nan()

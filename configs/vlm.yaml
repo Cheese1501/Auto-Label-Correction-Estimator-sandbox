@@ -1,3 +1,5 @@
+# NOT USED (PROJECT_PLAN §13, 2026-12-07): spike S3 showed the teacher adds nothing over the
+# BDD labels; the Student's scene targets come from alce.data.scene_attributes. Kept for reference.
 # VLM teacher (PROJECT_PLAN §3, §7 vlm_labels.jsonl; P2-T2..T4). Offline only (I7).
 # Prompt v4: one plain photo -> 3 context attributes (prompt text + verdict JSON schema live in
 # src/alce/vlm/prompt.py, PROMPT_VERSION). Changing the prompt after P2-T3 starts = re-run the

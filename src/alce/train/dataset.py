@@ -4,7 +4,7 @@ One sample = one BDD image:
   inputs   cached YOLO P3/P4/P5 + DINO tokens (P2-T1), F_box (box_tokens.py), box geometry,
            heatmap (heatmap.py), 64 image statistics (normalised)
   targets  q_proxy, log1p(t_proxy), (fp, fn, n_loc, n_cls), per-box labels, FN boxes, and,
-           when the VLM teacher answered, its context attributes as soft labels
+           and the scene context targets read from the BDD labels (scene_attributes.py)
 
 With augmentation (augment.py) the pre-label set changes, so the targets, F_box, heatmap and
 the 44 box statistics are all recomputed from that set; the 20 pixel statistics and the
@@ -17,7 +17,6 @@ image_statistics.parquet (checked by a slow test).
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +26,7 @@ import pandas as pd
 
 from alce.data.bdd_labels import BDDImage
 from alce.data.matching import LABEL_IGNORED, MatchingParameters
+from alce.data.scene_attributes import SCENE_CATEGORY_VALUES, scene_attribute_targets
 from alce.data.targets import TimeCostCoefficients
 from alce.features.box_tokens import ImageBoxes, compute_box_features
 from alce.features.heatmap import compute_heatmap
@@ -38,7 +38,6 @@ from alce.features.image_statistics import (
     compute_box_statistics,
 )
 from alce.train.augment import AugmentationSettings, augment_boxes, compute_targets
-from alce.vlm.prompt import CONTEXT_ATTRIBUTE_VALUES
 
 FEATURE_INPUT_NAMES = ("yolo_p3", "yolo_p4", "yolo_p5", "dino")
 STATISTICS_CLIP = 10.0  # normalised statistics are clipped to +-10 standard deviations
@@ -48,20 +47,12 @@ STATISTICS_CLIP = 10.0  # normalised statistics are clipped to +-10 standard dev
 
 
 @dataclass
-class TeacherSoftLabels:
-    """VLM answers of one image averaged over its valid samples (greedy + sampled)."""
-
-    attributes: dict[str, np.ndarray]  # occlusion_level / scene_difficulty / lighting -> dist.
-
-
-@dataclass
 class ImageRecord:
     image: BDDImage  # GT boxes, for the targets
     prelabels: ImageBoxes
     other_o2o: ImageBoxes  # o2o boxes that are not pre-labels (any class)
     o2m: ImageBoxes  # all o2m boxes (any class)
     pixel_statistics: np.ndarray  # the 20 pixel statistics of image_statistics.parquet
-    teacher: TeacherSoftLabels | None = None
 
     @property
     def image_id(self) -> str:
@@ -72,27 +63,11 @@ def _mappable(boxes: ImageBoxes) -> ImageBoxes:
     return boxes.select(np.array([name is not None for name in boxes.classes], dtype=bool))
 
 
-def teacher_soft_labels(lines: Sequence[dict]) -> TeacherSoftLabels | None:
-    """Valid vlm_labels.jsonl lines of one image -> attribute distributions (category order of
-    CONTEXT_ATTRIBUTE_VALUES = the Student heads)."""
-    valid = [line["verdict"] for line in lines if line.get("valid_json") and line.get("verdict")]
-    if not valid:
-        return None
-    attributes = {name: np.zeros(len(values)) for name, values in CONTEXT_ATTRIBUTE_VALUES.items()}
-    for verdict in valid:
-        for name, values in CONTEXT_ATTRIBUTE_VALUES.items():
-            attributes[name][values.index(verdict[name])] += 1
-    return TeacherSoftLabels(
-        attributes={name: counts / counts.sum() for name, counts in attributes.items()}
-    )
-
-
 def load_image_records(
     yolo_predictions: pd.DataFrame,
     images: Sequence[BDDImage],
     image_statistics: pd.DataFrame,
     image_ids: Sequence[str],
-    teacher_lines: Sequence[dict] = (),
 ) -> dict[str, ImageRecord]:
     """Group yolo_preds rows, GT and pixel statistics per image (images without boxes too)."""
     wanted = set(image_ids)
@@ -108,11 +83,6 @@ def load_image_records(
             "image_id"
         )
     }
-    lines_by_image: dict[str, list[dict]] = defaultdict(list)
-    for line in teacher_lines:
-        if line["image_id"] in wanted:
-            lines_by_image[line["image_id"]].append(line)
-
     records = {}
     for image_id in image_ids:
         rows = rows_by_image.get(image_id)
@@ -129,9 +99,6 @@ def load_image_records(
             other_o2o=other_o2o,
             o2m=o2m,
             pixel_statistics=statistics.loc[image_id, pixel_names].to_numpy(np.float64),
-            teacher=teacher_soft_labels(lines_by_image[image_id])
-            if lines_by_image.get(image_id)
-            else None,
         )
     return records
 
@@ -287,11 +254,14 @@ def build_sample(
         "false_negative_boxes": targets.false_negative_boxes.astype(np.float32),
         "false_negative_classes": targets.false_negative_classes,
     }
-    teacher = record.teacher
-    if teacher is not None:  # scene attributes: still valid after label augmentation
-        sample["attributes"] = {
-            name: value.astype(np.float32) for name, value in teacher.attributes.items()
-        }
+    # scene context from BDD: the image is unchanged by label augmentation, so are these
+    scene = scene_attribute_targets(record.image, settings.matching.minimum_side_pixels)
+    sample["scene_classes"] = np.array(
+        [scene.category_classes[name] for name in SCENE_CATEGORY_VALUES], dtype=np.int64
+    )
+    sample["occluded_fraction"] = np.float32(
+        np.nan if scene.occluded_fraction is None else scene.occluded_fraction
+    )
     return sample
 
 
@@ -398,22 +368,11 @@ def collate_student_batch(samples: Sequence[dict]):
         ),
         false_negative_slot_mask=tensor(slot_mask),
     )
-    with_teacher = [sample for sample in samples if "attributes" in sample]
-    if with_teacher:
-        has_teacher = np.array(["attributes" in sample for sample in samples])
-        reference = with_teacher[0]
-        targets.attributes = {
-            name: tensor(
-                np.stack(
-                    [
-                        sample["attributes"][name]
-                        if "attributes" in sample
-                        else np.zeros_like(reference["attributes"][name])
-                        for sample in samples
-                    ]
-                )
-            )
-            for name in reference["attributes"]
-        }
-        targets.attribute_mask = tensor(has_teacher)
+    scene_classes = np.stack([sample["scene_classes"] for sample in samples])
+    targets.scene_classes = {
+        name: tensor(scene_classes[:, column]) for column, name in enumerate(SCENE_CATEGORY_VALUES)
+    }
+    occluded = np.array([sample["occluded_fraction"] for sample in samples], dtype=np.float32)
+    targets.occluded_fraction = tensor(occluded)
+    targets.occluded_fraction_mask = tensor(~np.isnan(occluded))
     return inputs, targets, [sample["image_id"] for sample in samples]

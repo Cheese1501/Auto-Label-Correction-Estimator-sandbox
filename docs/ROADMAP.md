@@ -103,8 +103,8 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | Việc | Tuần | Ước lượng giờ T4 | Tài khoản |
 |---|---|---|---|
 | Cache YOLO + DINO, 10k ảnh | 2–3 | 3–5 h | TV4 |
-| VLM greedy 10k ảnh (5–10 s/ảnh) | 3–5 | 15–30 h | TV3 + TV2 (chia shard theo image_id) |
-| VLM 2 mẫu thêm × 3k ảnh | 5 | 8–17 h | TV3 |
+| ~~VLM greedy 10k ảnh~~ — không chạy (2026-12-07) | — | 0 | — |
+| ~~VLM 2 mẫu thêm × 3k ảnh~~ — không chạy | — | 0 | — |
 | InternVL3.5 tập con | 5 | 3–5 h | TV1 |
 | Stage1 A1–A4 (~3 h/lần) | 5–7 | ~15 h | TV4 + TV5 |
 | Stage2 5-fold | 8–9 | ~5 h | TV4 |
@@ -126,7 +126,7 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | S4 | 11/12 | Tạo task + xuất log thời gian bằng script (**đạt** 06/12; tách thời gian từng ảnh bằng `change:frame`) | Bấm giờ phía app (không cần nữa) |
 | S5 | 11/12 | YOLO + DINO + Student ≤ 30 ms (TRT FP16) | Bỏ DINO khỏi đường online, giữ trong ablation |
 | M1 | 20/12 | `splits.json` commit + `assert_no_leak` có test | **Không** bắt đầu pilot cho tới khi đạt |
-| P2-T4 | 10/01 | Thuộc tính VLM khớp thông tin BDD (Spearman ≥ 0.3) | Bỏ thuộc tính không khớp (λ = 0); VLM đã chỉ còn gắn thuộc tính từ 2026-12-07 |
+| P2-T4 | — | Đóng 2026-12-07: không dùng VLM, thuộc tính ảnh lấy từ nhãn BDD (PROJECT_PLAN mục 13) | — |
 | Pilot giữa kỳ | 17/01 | ≥ 500 ảnh đã đo hợp lệ | Dừng ở 600 ảnh thay vì 1000 |
 | M3 | 24/01 | A4 vượt A0 trên tập kiểm tra nội bộ | A0 + routing là kết quả chính; Student là phụ |
 | M4 | 02/02 | Bộ ngưỡng routing gắn model_version | Dùng A0 cho routing; ablation giảm còn 1 seed |

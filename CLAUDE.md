@@ -1,6 +1,6 @@
 # CLAUDE.md — ALCE (Auto-Label Correction Estimator)
 
-Dự đoán chất lượng bộ pre-label YOLO26 trên ảnh BDD100K (Q), thời gian người sửa (T P50/P90, T vẽ mới) và số lỗi, rồi định tuyến ảnh vào Auto-Accept / Correction / Manual. Mô hình chính (Student, ~5M tham số) chạy trên đặc trưng đóng băng của YOLO26 + DINOv3; VLM chỉ chạy offline làm "thầy".
+Dự đoán chất lượng bộ pre-label YOLO26 trên ảnh BDD100K (Q), thời gian người sửa (T P50/P90, T vẽ mới) và số lỗi, rồi định tuyến ảnh vào Auto-Accept / Correction / Manual. Mô hình chính (Student, ~5M tham số) chạy trên đặc trưng đóng băng của YOLO26 + DINOv3. VLM đã thử làm "thầy" nhưng không dùng (PROJECT_PLAN mục 13).
 
 Nguồn sự thật: `PROJECT_PLAN.md` (bất biến mục 2, schema mục 7, matching/target mục 8, các bước mục 9, kiến trúc mục 10, quyết định mục 13, câu hỏi mở mục 14). Lịch: `docs/ROADMAP.md`.
 
@@ -10,7 +10,7 @@ configs/          YAML theo chủ đề (paths, data, student, vlm, features, ..
 src/alce/
   data/           đọc nhãn BDD, class map, YOLO inference, matching, targets, splits, schemas
   features/       64 thống kê ảnh, cache đặc trưng zarr (YOLO P3/P4/P5 + DINOv3)
-  vlm/            prompt + JSON schema (3 thuộc tính ảnh), chạy teacher có checkpoint
+  vlm/            VLM teacher (đã thử ở S3, KHÔNG dùng; giữ để tham khảo)
   model/          Student: attention, token_geometry, fn_queries, student
   pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian
   baseline/       A0 LightGBM

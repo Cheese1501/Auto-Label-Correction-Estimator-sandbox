@@ -24,8 +24,8 @@ Blocks:
 
 Heads: quality logit (Q), log1p(seconds) of time P50 and P90 (P90 = P50 + softplus, never below),
 log1p manual time, Poisson log-rates of (n_fp, n_fn, n_loc, n_cls), per box (p_TP, IoU,
-p_swapped), FN queries and the three VLM context attributes (occlusion, scene difficulty,
-lighting). Losses are P4-T3.
+p_swapped), FN queries and the scene context from the BDD labels (time of day, weather,
+scene type, occluded share; data/scene_attributes.py). Losses are P4-T3.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from torch.nn import functional
 
 from alce.data.bdd_labels import BDD_IMAGE_SIZE
 from alce.data.class_mapping import BDD_CLASSES
+from alce.data.scene_attributes import SCENE_CATEGORY_VALUES
 from alce.model.attention import (
     AttentionPooling,
     CrossAttentionLayer,
@@ -54,10 +55,8 @@ from alce.model.token_geometry import (
     region_of_interest_align,
     sinusoidal_position_encoding,
 )
-from alce.vlm.prompt import CONTEXT_ATTRIBUTE_VALUES
 
 ERROR_COUNT_NAMES = ("n_fp", "n_fn", "n_loc", "n_cls")  # order of error_count_log_rates
-CONTEXT_ATTRIBUTES = CONTEXT_ATTRIBUTE_VALUES  # one head per attribute, same value order
 NO_OBJECT_CLASS = len(BDD_CLASSES)  # FN class index after the 10 BDD classes
 PERSON_CLASS_INDICES = (BDD_CLASSES.index("pedestrian"), BDD_CLASSES.index("rider"))
 BRANCH_NAMES = ("image", "box", "false_negative", "statistics")  # order of block 4 gates
@@ -255,9 +254,13 @@ class Student(nn.Module):
         self.quality_head = nn.Linear(dimension, 1)
         self.time_head = nn.Linear(dimension, 3)  # log1p T50, gap to log1p T90, log1p T_manual
         self.error_count_head = nn.Linear(dimension, len(ERROR_COUNT_NAMES))
-        self.context_heads = nn.ModuleDict(
-            {name: nn.Linear(dimension, len(values)) for name, values in CONTEXT_ATTRIBUTES.items()}
+        self.scene_heads = nn.ModuleDict(
+            {
+                name: nn.Linear(dimension, len(values))
+                for name, values in SCENE_CATEGORY_VALUES.items()
+            }
         )
+        self.occluded_fraction_head = nn.Linear(dimension, 1)
 
     # ---- input tokens -------------------------------------------------------------------
 
@@ -368,8 +371,9 @@ class Student(nn.Module):
             "branch_gates": gates.mean(dim=-1),  # (B, 4) for analysis of block 4
             **false_negative_outputs,
         }
-        for name, head in self.context_heads.items():
+        for name, head in self.scene_heads.items():
             outputs[f"{name}_logits"] = head(fused)
+        outputs["occluded_fraction_logit"] = self.occluded_fraction_head(fused).squeeze(-1)
         return outputs
 
 

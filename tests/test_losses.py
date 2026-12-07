@@ -167,11 +167,12 @@ def full_targets() -> StudentTargets:
         false_negative_boxes=torch.rand(BATCH, 4, 4, generator=generator) * 0.3 + 0.1,
         false_negative_classes=torch.randint(0, 10, (BATCH, 4), generator=generator),
         false_negative_slot_mask=slot_mask,
-        attributes={
-            "occlusion_level": torch.tensor([[1.0, 0, 0], [0, 1.0, 0], [0.5, 0.5, 0]]),
-            "lighting": torch.tensor([[1.0, 0, 0, 0]] * BATCH),
+        scene_classes={
+            "time_of_day": torch.tensor([0, 1, -1]),  # -1 = undefined in BDD
+            "weather": torch.tensor([2, 0, 5]),
         },
-        attribute_mask=torch.tensor([True, True, False]),
+        occluded_fraction=torch.tensor([0.5, float("nan"), 0.25]),
+        occluded_fraction_mask=torch.tensor([True, False, True]),
     )
 
 
@@ -201,7 +202,18 @@ def test_full_loss_is_finite_and_reaches_every_head(student):
     assert gradients and all(torch.isfinite(g).all() for g in gradients)
     assert student.quality_head.weight.grad.abs().sum() > 0
     assert student.false_negative_block.box_head[-1].weight.grad.abs().sum() > 0
-    assert student.context_heads["lighting"].weight.grad.abs().sum() > 0
+    assert student.scene_heads["time_of_day"].weight.grad.abs().sum() > 0
+    assert student.occluded_fraction_head.weight.grad.abs().sum() > 0
+
+
+def test_scene_loss_skips_undefined_classes(student):
+    outputs = student(**example_inputs(CONFIGURATION, BATCH, BOXES))
+    loss = StudentLoss.from_configuration("train_stage1")
+    undefined = StudentTargets(scene_classes={"weather": torch.tensor([-1, -1, -1])})
+    assert float(loss.attribute_term(outputs, undefined)) == 0.0
+    defined = StudentTargets(scene_classes={"weather": torch.tensor([0, -1, -1])})
+    expected = torch.nn.functional.cross_entropy(outputs["weather_logits"][:1], torch.tensor([0]))
+    assert float(loss.attribute_term(outputs, defined)) == pytest.approx(float(expected))
 
 
 def test_stage2_only_time_terms_with_nan_masked_out(student):

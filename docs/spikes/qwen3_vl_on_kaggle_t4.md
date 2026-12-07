@@ -2,7 +2,7 @@
 
 Ngày: 2026-12-07 · Script: [`spikes/qwen3_vl_teacher_speed.py`](../../spikes/qwen3_vl_teacher_speed.py) · Notebook: [`kaggle/spike_s3_qwen3_vl.ipynb`](../../kaggle/spike_s3_qwen3_vl.ipynb)
 
-**Trạng thái:** prompt `v2` → model chép câu trả lời mẫu; prompt `v3` → hết chép nhưng vẫn **không tìm được vật sót / box sai**. Trưởng nhóm chốt (2026-12-07): VLM **chỉ gắn 3 thuộc tính ảnh** (prompt `v4`, 1 ảnh gốc). **Chờ đo** cấu hình B với `v4`.
+**Trạng thái: ĐÓNG — không dùng VLM (2026-12-07).** Prompt `v2` → model chép câu trả lời mẫu; prompt `v3` → hết chép nhưng vẫn **không tìm được vật sót / box sai**. Trưởng nhóm chốt (2026-12-07): VLM **chỉ gắn 3 thuộc tính ảnh** (prompt `v4`, 1 ảnh gốc). **Chờ đo** cấu hình B với `v4`.
 
 ## Câu hỏi (PROJECT_PLAN §4)
 
@@ -77,4 +77,20 @@ Qwen3-VL-8B-Instruct, transformers 5.20, torch 2.11, 2 × T4, 20 ảnh, `max_pix
 - VLM nhìn **1 ảnh gốc** (không lưới, không box), trả `{occlusion_level, scene_difficulty, lighting}`; Set-of-Mark (`render_som.py`, `alce vlm render-samples`) bỏ. Student bỏ head + loss distill; box sai / vật sót học từ GT của mọi ảnh.
 - Spike v4 đọc thẳng ảnh + nhãn BDD (dataset `solesensei_bdd100k`, không cần `alce-vlm-samples`), 60 ảnh chia đều ngày / đêm / chạng vạng, so câu trả lời với thông tin BDD: ánh sáng vs `timeofday`, che khuất vs tỉ lệ box GT cờ `occluded`, độ khó vs số box GT (≥ 10 px). Kết quả ở `comparison_with_bdd` của `summary.json`.
 
-**Quyết định cấu hình:** _(chờ số đo prompt `v4`, cấu hình B)_ → ghi mục 13 + `configs/vlm.yaml`.
+### Kết quả Kaggle, prompt v4 (2026-12-07, cấu hình B, 60 ảnh: 20 ngày / 20 đêm / 20 chạng vạng)
+
+| s/ảnh P50 (TB) | JSON hợp lệ | VRAM đỉnh / GPU | Token vào / ra tối đa | Giờ/10k ảnh (1 tiến trình) |
+|---|---|---|---|---|
+| **3,3 (3,3)** | **100%** | 5,6 / 5,8 GB | 1.225 / 25 | **9,0** (≈ 4,5 h nếu mỗi GPU một tiến trình) |
+
+**Cổng S3 đạt** (≥ 90% JSON, ≤ 10 s/ảnh). Độ đúng so với thông tin có sẵn (60 ảnh, chỉ báo):
+
+| Thuộc tính | So với | Kết quả | Đánh giá |
+|---|---|---|---|
+| lighting | BDD `timeofday` | đêm → dark 18/20 (2 glare); ngày → dark 0/20 (good 13, dim 4, glare 3); chạng vạng → dim 11, good 7, glare 2 | **tốt** |
+| occlusion_level | tỉ lệ box GT cờ `occluded` | Spearman 0,23; trung bình none 0,35 < partial 0,48 < heavy 0,75 (heavy chỉ 1 ảnh) | yếu, dưới ngưỡng 0,3 |
+| scene_difficulty | số box GT / FN / lỗi / t_proxy / q_proxy (targets.parquet) | Spearman 0,06 / 0,19 / 0,12 / 0,17 / −0,33 (không đơn điệu); **17/20 ảnh đêm = hard**, chạng vạng 18/20 = medium | gần như chỉ lặp lại "trời tối" |
+
+Nghĩa là VLM nhìn ánh sáng tốt, nhưng ánh sáng đã có sẵn trong BDD (`timeofday`); che khuất yếu; độ khó không theo số lỗi thật.
+
+**Quyết định (trưởng nhóm, 2026-12-07):** **không chạy VLM** cho 10k ảnh; Student học thuộc tính ảnh thẳng từ nhãn BDD (thời điểm, thời tiết, loại đường, tỉ lệ vật bị che) — PROJECT_PLAN §13. Code VLM giữ lại để tham khảo.
