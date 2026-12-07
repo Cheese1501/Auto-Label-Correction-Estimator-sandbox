@@ -660,6 +660,7 @@ def render_vlm_samples(
         choose_sample_image_ids,
         reference_answer_from_targets,
         render_teacher_images,
+        save_marks,
     )
 
     sample_configuration = configuration.load_configuration("vlm")["sample"]
@@ -697,6 +698,7 @@ def render_vlm_samples(
         rendered = render_teacher_images(images_directory / f"{image_id}.jpg", marks, settings)
         rendered.clean.save(destination / f"{image_id}_1_grid.jpg", quality=settings.jpeg_quality)
         rendered.marked.save(destination / f"{image_id}_2_marks.jpg", quality=settings.jpeg_quality)
+        save_marks(destination / f"{image_id}_marks.json", marks)
         (destination / f"{image_id}_prompt.txt").write_text(
             f"[system]\n{SYSTEM_PROMPT}\n\n[user]\n{build_user_prompt(marks)}\n", encoding="utf-8"
         )

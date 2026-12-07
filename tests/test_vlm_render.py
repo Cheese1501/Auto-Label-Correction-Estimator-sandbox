@@ -121,3 +121,11 @@ def test_sample_includes_busiest_and_empty_image_and_is_deterministic():
     assert first[:2] == ["image17", "image00"]
     assert len(set(first)) == 10
     assert first == choose_sample_image_ids(image_ids, counts, 10, seed=0)
+
+
+def test_marks_round_trip_through_json(tmp_path):
+    from alce.vlm.render_som import load_marks, save_marks
+
+    marks = [Mark(mark=1, box_id=4, bdd_cls="traffic light", cx=0.1, cy=0.2, w=0.01, h=0.03)]
+    save_marks(tmp_path / "marks.json", marks)
+    assert load_marks(tmp_path / "marks.json") == marks

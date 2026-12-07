@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +76,15 @@ def build_marks(prelabel_boxes: pd.DataFrame) -> list[Mark]:
         )
         for position, row in enumerate(rows.itertuples(index=False), start=1)
     ]
+
+
+def save_marks(path: Path, marks: list[Mark]) -> None:
+    """Marks shown to the teacher, so an answer can be parsed without yolo_preds (Kaggle)."""
+    path.write_text(json.dumps([asdict(mark) for mark in marks], indent=1), encoding="utf-8")
+
+
+def load_marks(path: Path) -> list[Mark]:
+    return [Mark(**fields) for fields in json.loads(path.read_text(encoding="utf-8"))]
 
 
 def grid_cell_of_point(cx: float, cy: float) -> tuple[int, int]:

@@ -14,7 +14,7 @@
 | # | Việc | Phụ trách | Tuần | Trạng thái | Còn lại |
 |---|---|---|---|---|---|
 | 1 | Nền tảng dự án + dữ liệu BDD | Hiếu | 1 | ✅ xong | chờ review |
-| 2 | Thử các mô hình, đo tốc độ | Đức Anh, Hiếu | 1 | 🟡 đang làm | YOLO xong; DINOv3, Qwen3-VL, tốc độ: hạn 13/12 |
+| 2 | Thử các mô hình, đo tốc độ | Đức Anh, Hiếu | 1 | 🟡 đang làm | YOLO xong; DINOv3 chờ Hugging Face duyệt license; Qwen3-VL: công cụ xong, chờ 1 người chạy notebook Kaggle; tốc độ chưa làm. Hạn 13/12 |
 | 3 | Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo | Chi, cả nhóm | 1 | ✅ xong | chờ review |
 | 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
 | 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
@@ -304,7 +304,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
   - [x] **P0-T2** Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn.
 - [ ] **Thử các mô hình, đo tốc độ** · `P0-V2` (TV1, TV3, TV5). **Xong khi:** mỗi spike có ghi chú trong `docs/spikes/` với số đo thật (mục 4), và DINOv3 / VLM / ngân sách latency được chốt hoặc chọn phương án lùi (ROADMAP §6).
   - [x] **P0-T3** Spike S1: `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
-  - [ ] **P0-T4** Spike S2 (DINOv3), S3 (Qwen3-VL trên Kaggle T4).
+  - [ ] **P0-T4** Spike S2 (DINOv3), S3 (Qwen3-VL trên Kaggle T4). — S3: script + notebook `kaggle/spike_s3_qwen3_vl.ipynb` xong, pipeline chạy thử bằng Qwen3-VL-2B trên RTX 4050 (`docs/spikes/qwen3_vl_on_kaggle_t4.md`); **còn chờ** số đo 8B trên T4. S2: script xong, chờ license DINOv3.
   - [ ] **P0-T6** Spike S5 (latency RTX 4050).
 - [x] **Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo** · `P0-V3` (TV2, cả nhóm). **Xong khi:** S4 tạo task + xuất log thời gian bằng script; quy tắc vẽ và giao thức đo được chốt, ghi mục 13.
   - [x] **P0-T5** Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
