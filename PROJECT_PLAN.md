@@ -18,7 +18,7 @@
 | 3 | Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo | Chi, cả nhóm | 1 | ✅ xong | chờ review |
 | 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
 | 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
-| 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | 🟡 đang làm | công cụ xong, chạy thử 300 ảnh đạt kiểm tra; chờ chốt license (dataset riêng tư) rồi chạy 2 shard trên Kaggle hoặc máy lead |
+| 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | 🟡 đang làm | công cụ xong, chạy thử 300 ảnh đạt kiểm tra; license đã chốt (dataset riêng tư); còn chạy 2 shard trên Kaggle |
 | 7 | Mô hình VLM làm "thầy" | Đức Anh | 2–5 | 🟡 đang làm | vẽ ảnh + prompt xong (chờ 1 người duyệt prompt v2); công cụ chạy VLM trên Kaggle xong, chờ S3 chốt cấu hình rồi chạy thật; còn đo độ khớp |
 | 8 | Chuẩn bị đo thời gian gán nhãn | Chi, cả nhóm | 3 | 🟡 đang làm | công cụ xong; còn bấm đồng hồ 10 ảnh, gán thử chung 20 ảnh, khóa hướng dẫn |
 | 9 | Đo thời gian gán nhãn (cả nhóm) | cả nhóm | 4–7 | ⬜ chưa bắt đầu | chỉ bắt đầu khi việc 8 xong |
@@ -475,6 +475,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-07 | P0-T4 | **S2 đạt → giữ DINOv3 ViT-S/16** (`facebook/dinov3-vits16-pretrain-lvd1689m`, revision `114c1379…`, sha256 trọng số ghi ở `configs/data.yaml` → `dino`). Tiền xử lý: resize thẳng 640×352 (không letterbox), chuẩn hóa ImageNet; patch token = `last_hidden_state[:, 5:]` (bỏ CLS + 4 register) → `(880, 384)`, lưới 22×40; cache lưu CLS + 880 patch fp16 = 0,645 MiB/ảnh. Cache tổng (YOLO + DINO) ≈ 23,7 GB/10k ảnh → 2 shard (S6). Cache và dịch vụ online dùng **cùng một** hàm tiền xử lý | Số đo thật S2 | Claude Code (P0-T4) |
 | 2026-12-07 | P0-T6 | **S5 đạt → giữ DINO trong đường online.** TensorRT 11.5 (chỉ mạng định kiểu chặt): engine fp16 dựng từ ONNX của mô hình `.half()`; **DINOv3 phải giữ LayerNorm và khối attention ở fp32** (kích hoạt ~1.700 làm tràn fp16 → NaN); chuỗi YOLO → DINO → Student P95 18,3 ms. So khớp engine phải đếm NaN/Inf. Tiền xử lý CPU ~12 ms ngoài ngân sách mạng → dịch vụ chạy tiền xử lý song song với GPU (P7) | Số đo thật S5 | Claude Code (P0-T6) |
 | 2026-12-07 | P2-T1 | **Feature cache**: một store zarr v3 cho mỗi shard (`features_shard<i>of<N>.zarr`, chia vòng tròn như VLM); mảng fp16 `yolo_p3` (128×48×80), **`yolo_p4` (256×24×40), `yolo_p5` (512×12×20) tách riêng** (mục 7 ghi `yolo_p45` nhưng P4/P5 khác số kênh nên không gộp được; lần đầu ghi, không tăng `SCHEMA_VERSION`), `dino` (881×384 = CLS + 880 patch), `written` (cờ khối). Mỗi file zarr shard chứa 256 ảnh, ghi trọn khối → ~20 file/5.000 ảnh (hợp Kaggle Datasets), chạy tiếp theo khối. Tính fp32, lưu fp16; YOLO qua `YoloRunner` (cùng đường với `yolo_preds`), DINO qua `DinoRunner` (ghim revision + sha256); đọc ảnh một lần bằng OpenCV cho cả hai. Kiểm "Xong khi": `verify-cache` so 100 ảnh với tính lại từng ảnh, `allclose(rtol=2e-3, atol=2e-3)`. Biến môi trường `ALCE_PATH_<KHÓA>` ghi đè `paths.yaml` (dataset Kaggle gắn ở đường dẫn tùy chủ sở hữu) | Thiết kế S2/S6 + giới hạn Kaggle | Claude Code (P2-T1) |
+| 2026-12-07 | P2-T1 | **License DINOv3 cho cache trên Kaggle**: dataset đặc trưng `alce-feat-v1-shard<i>` để **Private**, chỉ chia sẻ 5 thành viên nhóm, kèm bản DINOv3 License trong dataset; không công khai đặc trưng DINO. Repo AGPL không chứa trọng số DINOv3 (chỉ tải về khi chạy) | License DINOv3 không nói rõ việc phát tán đặc trưng trích ra | Trưởng nhóm |
 
 ## 14. Câu hỏi còn mở
 
@@ -495,4 +496,4 @@ Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết 
 - [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
 - [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
 - [x] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label — chốt `n_gt` ở P1-T4
-- [ ] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2) — repo AGPL: **được** (chỉ tải trọng số, không phát tán). Cache trên Kaggle: license không nói rõ → đề xuất dataset **Private** chỉ 5 thành viên + kèm bản license; **chờ trưởng nhóm chốt** trước P2-T1
+- [x] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2) — repo AGPL: **được** (chỉ tải trọng số, không phát tán). Cache trên Kaggle: chốt dataset **Private**, chỉ chia sẻ 5 thành viên, kèm bản license (2026-12-07, mục 13)
