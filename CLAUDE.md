@@ -19,8 +19,9 @@ src/alce/
   routing/      policy (3 nhánh + cận Clopper-Pearson), gate, budget, decide
   annotation/   cvat_adapter, formats
   evaluation/   metrics, policy_replay (B0–B11), bootstrap, sensitivity
+  service/      inference (một ảnh qua pipeline đã khóa), api (FastAPI: /health /predict /metrics)
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
-dashboard/app.py  Streamlit
+dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
 kaggle/         detector_finetune.ipynb, predict_and_features.ipynb (notebook mỏng gọi `alce ...`)
 tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
 ```
@@ -42,7 +43,7 @@ alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablatio
 alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
 alce decide ; alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
-streamlit run dashboard/app.py
+alce serve --device cuda            # API nội bộ, cần .[api]; rồi: streamlit run dashboard/app.py
 ```
 
 ## Quy tắc code
@@ -52,6 +53,7 @@ streamlit run dashboard/app.py
 - Đường dẫn chỉ qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; `ALCE_PATH_<KHÓA>` ghi đè). Tham số đặt trong `configs/*.yaml`. Đường dẫn ảnh trong manifest là của nơi chạy `prepare`; đọc manifest qua `load_manifest()` (pipeline) để tự đổi sang thư mục `bdd_images_*` của môi trường hiện tại.
 - Mỗi lệnh `alce` ghi thời gian chạy vào `experiments/compute_log.jsonl`; `evaluate` gom thành mục `compute` trong `report.json`.
 - Gói nặng (torch, ultralytics, transformers, cvat-sdk, streamlit) import trong hàm hoặc nằm trong extra.
+- API và `extract-features` dùng chung `build_feature_frame` + `YoloDetector`: đổi cách tính đặc trưng ở đó, đừng viết bản riêng cho API (`tests/test_service.py` đối chiếu hai đường).
 - Job dài phải chạy tiếp được: ghi theo phần (part file, ghi nguyên tử), `--shard i/N`, `--resume-from`, `--time-limit-hours`.
 
 ## Quy tắc chống rò rỉ (plan mục 3.1, 7)

@@ -1327,6 +1327,23 @@ def cvat_export_command(
             typer.echo(f"{name}: {output}")
 
 
+@app.command()
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    device: Annotated[str, typer.Option(help="cpu, cuda or cuda:N")] = "cpu",
+) -> None:
+    """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""
+    import uvicorn
+
+    from alce.service.api import create_app
+    from alce.service.inference import InferenceEngine
+
+    uvicorn.run(
+        create_app(lambda: InferenceEngine.from_artifacts(device=device)), host=host, port=port
+    )
+
+
 for _registered in app.registered_commands:
     _name = _registered.name or _registered.callback.__name__.replace("_", "-")
     _registered.callback = timed(_name, _registered.callback)

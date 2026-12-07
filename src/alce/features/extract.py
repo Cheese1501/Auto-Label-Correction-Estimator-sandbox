@@ -87,6 +87,41 @@ def dinov3_feature_frame(
     return frame.astype({name: np.float32 for name in names})
 
 
+def build_feature_frame(
+    manifest_rows: pd.DataFrame,
+    predictions: pd.DataFrame,
+    prelabel_threshold: float,
+    include_metadata: bool = False,
+    dinov3_runner: Callable | None = None,
+    dinov3_batch_size: int = 16,
+    with_dense: bool = True,
+    context_ring_patches: int = 1,
+) -> pd.DataFrame:
+    """Feature rows of some images: the one definition shared by `extract-features` and the
+    serving API, so a served image gets exactly the columns the estimator was trained on."""
+    frame = build_handcrafted_features(
+        manifest_rows, predictions, prelabel_threshold, include_metadata
+    )
+    if dinov3_runner is not None:
+        prelabels = predictions[predictions["confidence"] >= prelabel_threshold]
+        dinov3_frame = dinov3_feature_frame(
+            manifest_rows,
+            prelabels,
+            dinov3_runner,
+            dinov3_batch_size,
+            with_dense,
+            context_ring_patches,
+        )
+        frame = frame.merge(dinov3_frame, on="image_id", how="left", validate="one_to_one")
+    return frame
+
+
+def feature_version_of(dinov3_cache_key: str, with_dinov3: bool, with_dense: bool) -> str:
+    if not with_dinov3:
+        return HANDCRAFTED_FEATURE_VERSION
+    return HANDCRAFTED_FEATURE_VERSION + f"+{dinov3_cache_key}" + ("+dense" if with_dense else "")
+
+
 def extract_features(
     manifest_rows: pd.DataFrame,
     predictions: pd.DataFrame,
@@ -104,10 +139,7 @@ def extract_features(
     output_directory = Path(output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
     manifest_rows = manifest_rows.sort_values("image_id").reset_index(drop=True)
-    feature_version = HANDCRAFTED_FEATURE_VERSION + (
-        f"+{dinov3_cache_key}" + ("+dense" if with_dense else "") if dinov3_runner else ""
-    )
-    prelabels = predictions[predictions["confidence"] >= prelabel_threshold]
+    feature_version = feature_version_of(dinov3_cache_key, dinov3_runner is not None, with_dense)
     part_files = []
     for part_index, start in enumerate(range(0, len(manifest_rows), rows_per_part)):
         part_file = output_directory / f"part-{part_index:05d}.parquet"
@@ -121,19 +153,16 @@ def extract_features(
                 )
             continue
         part_rows = manifest_rows.iloc[start : start + rows_per_part]
-        frame = build_handcrafted_features(
-            part_rows, predictions, prelabel_threshold, include_metadata
+        frame = build_feature_frame(
+            part_rows,
+            predictions,
+            prelabel_threshold,
+            include_metadata,
+            dinov3_runner,
+            dinov3_batch_size,
+            with_dense,
+            context_ring_patches,
         )
-        if dinov3_runner is not None:
-            dinov3_frame = dinov3_feature_frame(
-                part_rows,
-                prelabels,
-                dinov3_runner,
-                dinov3_batch_size,
-                with_dense,
-                context_ring_patches,
-            )
-            frame = frame.merge(dinov3_frame, on="image_id", how="left", validate="one_to_one")
         frame.insert(1, "feature_version", feature_version)
         table = pa.Table.from_pandas(frame, preserve_index=False)
         table = table.replace_schema_metadata({"feature_version": feature_version})

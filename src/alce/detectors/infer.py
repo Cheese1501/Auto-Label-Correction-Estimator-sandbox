@@ -106,6 +106,46 @@ class PredictionSettings:
         )
 
 
+class YoloDetector:
+    """Fine-tuned YOLO26s -> prediction rows, with the stored settings of `predict-detector`.
+    `run_detector` and the serving API both call it, so served pre-labels match stored ones."""
+
+    def __init__(self, weights_path: Path, settings: PredictionSettings, device: str = "0"):
+        from ultralytics import YOLO
+
+        self.settings = settings
+        self.device = device
+        self.detector_version = detector_version_of(weights_path)
+        self.model = YOLO(str(weights_path))
+
+    def __call__(self, image_paths: Sequence[Path], image_ids: Sequence[str]) -> list[pd.DataFrame]:
+        settings = self.settings
+        results = self.model.predict(
+            [str(path) for path in image_paths],
+            imgsz=settings.image_size,
+            conf=settings.store_confidence_threshold,
+            max_det=settings.maximum_detections,
+            device=self.device,
+            verbose=False,
+        )
+        frames = []
+        for image_id, result in zip(image_ids, results, strict=True):
+            height, width = result.orig_shape
+            frames.append(
+                prediction_rows(
+                    image_id,
+                    result.boxes.xyxy.cpu().numpy(),
+                    result.boxes.conf.cpu().numpy(),
+                    result.boxes.cls.cpu().numpy().astype(int),
+                    settings.prelabel_confidence_threshold,
+                    self.detector_version,
+                    width,
+                    height,
+                )
+            )
+        return frames
+
+
 def run_detector(
     weights_path: Path,
     image_paths: Sequence[Path],
@@ -116,12 +156,9 @@ def run_detector(
     show_progress: bool = False,
 ) -> list[Path]:
     """Predict in parts; returns all part files (existing ones are kept, not recomputed)."""
-    from ultralytics import YOLO
-
     output_directory = Path(output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
-    detector_version = detector_version_of(weights_path)
-    model = YOLO(str(weights_path))
+    detector = YoloDetector(weights_path, settings, device)
     paths = [Path(path) for path in image_paths]
     part_files = []
     for part_index, start in enumerate(range(0, len(paths), settings.rows_per_part)):
@@ -133,28 +170,7 @@ def run_detector(
         part_paths = paths[start : start + settings.rows_per_part]
         for batch_start in range(0, len(part_paths), settings.batch_size):
             batch = part_paths[batch_start : batch_start + settings.batch_size]
-            results = model.predict(
-                [str(path) for path in batch],
-                imgsz=settings.image_size,
-                conf=settings.store_confidence_threshold,
-                max_det=settings.maximum_detections,
-                device=device,
-                verbose=False,
-            )
-            for path, result in zip(batch, results, strict=True):
-                height, width = result.orig_shape
-                frames.append(
-                    prediction_rows(
-                        path.stem,
-                        result.boxes.xyxy.cpu().numpy(),
-                        result.boxes.conf.cpu().numpy(),
-                        result.boxes.cls.cpu().numpy().astype(int),
-                        settings.prelabel_confidence_threshold,
-                        detector_version,
-                        width,
-                        height,
-                    )
-                )
+            frames += detector(batch, [path.stem for path in batch])
         frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         temporary = part_file.with_suffix(".tmp")
         parquet.write_table(to_predictions_table(frame), temporary)

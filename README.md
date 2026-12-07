@@ -18,7 +18,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    ·    Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"            # lõi: matching, simulator, LightGBM, đánh giá
 pip install -e ".[vision]"         # YOLO26s + DINOv3 (GPU)
-pip install -e ".[cvat,dashboard]" # CVAT SDK, Streamlit
+pip install -e ".[cvat,dashboard,api]" # CVAT SDK, Streamlit, FastAPI
 cp .env.example .env               # điền TYPESAFE_API_KEY, HF_TOKEN, thông tin CVAT
 ```
 
@@ -44,6 +44,19 @@ alce cvat-round-trip          # sandbox: đưa GT lên, xuất về, so khớp
 alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 streamlit run dashboard/app.py
 ```
+
+## Demo: API + dashboard
+
+Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate`, `calibrate`):
+
+```bash
+alce serve --device cuda          # http://127.0.0.1:8000, tài liệu API ở /docs
+streamlit run dashboard/app.py    # trang "Live demo": tải ảnh lên hoặc chọn ảnh test BDD
+```
+
+- `POST /predict` (ảnh JPEG/PNG, tùy chọn `image_id`, `cost_profile`) → JSON theo PROJECT_PLAN mục 9.3.
+- `GET /metrics?split=final_test` → báo cáo `evaluate` / `sensitivity` đã lưu.
+- Dashboard tìm API qua biến `ALCE_API_URL`. Demo không gọi Jev.
 
 `python -m alce.pipeline <stage>` tương đương `alce <stage>`.
 

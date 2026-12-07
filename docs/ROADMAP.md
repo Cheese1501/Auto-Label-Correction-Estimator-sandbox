@@ -56,7 +56,8 @@ Mốc: **V1** (tuần 5) YOLO26s + DINOv3 global + proxy + LightGBM + routing ·
 - TTA (lật/resize, mục 6.3) và detector thứ hai làm đối chứng cho Jev.
 - Object-level estimator và head "missing-objectness" học từ patch (mục 6.2, 6.4).
 - Gate theo giá trị thông tin (value-of-information, mục 6.5); hiện là gate luật + gate ngẫu nhiên đối chứng.
-- FastAPI (`api/main.py`, tùy chọn ở MVP).
+- API bước 2: `POST /batch`, `GET /jobs/{id}`, gọi Jev và đẩy CVAT qua API, Docker Compose.
+  (Bước 1 đã có: `alce serve` với `/health`, `/predict`, `/metrics`; trang "Live demo".)
 - AP theo kích thước / domain của detector (hiện có mAP theo lớp và theo ngưỡng).
 
 ## Câu hỏi còn mở

@@ -3,12 +3,17 @@
 Run `streamlit run dashboard/app.py` after `pip install -e .[dashboard]`.
 
 Reads only stored outputs (decisions, predictions, policy results, sensitivity); it never runs
-a model. GT overlays appear only on the offline-evaluation page.
+a model itself. The "Live demo" page sends an image to the internal API (`alce serve`, address
+in ALCE_API_URL, default http://127.0.0.1:8000), which runs the locked pipeline. GT appears only
+on the offline-evaluation page and, for BDD test images, in the demo's clearly marked
+"offline check" block.
 """
 
 from __future__ import annotations
 
+import io
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -16,10 +21,12 @@ import pyarrow.parquet as parquet
 import streamlit as st
 from PIL import Image, ImageDraw
 
-from alce.configuration import resolve_path
+from alce.configuration import load_configuration, resolve_path
 from alce.data.schema import BDD_CLASSES, ROUTES
 
 DISCLAIMER = "Simulated costs from GT-derived operations: not measured human annotation time."
+API_URL = os.environ.get("ALCE_API_URL", "http://127.0.0.1:8000").rstrip("/")
+ROUTE_COLORS = {"ACCEPT": "green", "CORRECTION": "orange", "MANUAL": "red"}
 
 
 @st.cache_data
@@ -53,16 +60,154 @@ def draw_boxes(image_path: str, boxes: pd.DataFrame, color: str) -> Image.Image:
     return image
 
 
+def api_health() -> dict | None:
+    import requests
+
+    try:
+        response = requests.get(f"{API_URL}/health", timeout=3)
+        return response.json() if response.ok else None
+    except requests.RequestException:
+        return None
+
+
+def api_predict(content: bytes, file_name: str, image_id: str | None, profile: str) -> dict:
+    import requests
+
+    data = {"cost_profile": profile}
+    if image_id:
+        data["image_id"] = image_id
+    response = requests.post(
+        f"{API_URL}/predict", files={"image": (file_name, content)}, data=data, timeout=300
+    )
+    if not response.ok:
+        raise RuntimeError(f"API {response.status_code}: {response.text[:300]}")
+    return response.json()
+
+
+def draw_prelabels(content: bytes, prelabels: list[dict]) -> Image.Image:
+    image = Image.open(io.BytesIO(content)).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    for index, box in enumerate(prelabels, start=1):
+        x1, y1, x2, y2 = box["box_xyxy"]
+        draw.rectangle([x1, y1, x2, y2], outline="yellow", width=3)
+        label = f"{index} {box['class_name']} {box['confidence']:.2f}"
+        draw.text((x1, max(y1 - 12, 0)), label, fill="yellow")
+    return image
+
+
+def show_live_demo() -> None:
+    st.title("Live demo")
+    st.caption(
+        "One image through the locked pipeline: YOLO26s pre-label -> features -> estimator -> "
+        "route. Jev is not called here. " + DISCLAIMER
+    )
+    health = api_health()
+    if health is None:
+        st.error(f"The API at {API_URL} is not answering. Start it with `alce serve`.")
+        return
+    st.success(f"API ready: model {health['model_version']}, detector {health['detector_version']}")
+    source = st.radio("Image", ["Upload an image", "BDD test image"], horizontal=True)
+    content, file_name, image_id = None, "image.jpg", None
+    if source == "Upload an image":
+        upload = st.file_uploader("JPEG or PNG", type=["jpg", "jpeg", "png"])
+        if upload is not None:
+            content, file_name = upload.getvalue(), upload.name
+    else:
+        manifest_path = data / "manifests" / "manifest.parquet"
+        if not manifest_path.exists():
+            st.info("No manifest here: run `alce prepare` or copy data/manifests.")
+            return
+        manifest = read_manifest(str(manifest_path))
+        test_images = manifest[manifest["split"] == "final_test"]
+        image_id = st.selectbox("Image", sorted(test_images.index)[:2000])
+        path = Path(test_images.at[image_id, "path"])
+        if not path.is_file():
+            st.warning(f"{path} is not on this machine (bdd_images_val in configs/paths.yaml).")
+            return
+        content, file_name = path.read_bytes(), path.name
+    profiles = list(load_configuration("cost_profiles")["profiles"])
+    profile = st.selectbox("Cost profile", profiles)
+    if content is None or not st.button("Analyse", type="primary"):
+        return
+    with st.spinner("Running the locked pipeline..."):
+        try:
+            answer = api_predict(content, file_name, image_id, profile)
+        except RuntimeError as error:
+            st.error(str(error))
+            return
+    route = answer["route"]
+    st.markdown(f"## :{ROUTE_COLORS.get(route, 'gray')}[{route}]  ·  {answer['reason']}")
+    left, right = st.columns([3, 2])
+    left.image(draw_prelabels(content, answer["prelabels"]), caption="YOLO26s pre-label")
+    with right:
+        first, second = st.columns(2)
+        first.metric("Predicted quality Q", f"{answer['quality_score']:.3f}")
+        second.metric("P(needs a fix)", f"{answer['p_bad']:.3f}")
+        first.metric("Pre-label boxes", answer["n_predictions"])
+        if answer["estimated_gt_count"] is not None:
+            second.metric("Estimated objects", f"{answer['estimated_gt_count']:.1f}")
+        st.subheader("Expected operations")
+        st.bar_chart(pd.Series(answer["expected_errors"], name="expected count"))
+        st.subheader("Simulated cost (seconds)")
+        low, high = answer["proxy_delta_interval_90"]
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "seconds": [
+                        answer["proxy_correction_seconds"],
+                        answer["proxy_manual_seconds"],
+                        answer["proxy_delta_seconds"],
+                    ]
+                },
+                index=["correct the pre-label", "draw from scratch", "saving of correcting"],
+            )
+        )
+        if low is not None:
+            st.caption(f"90% interval of the saving: {low:.1f} to {high:.1f} s")
+        st.caption(f"OOD score {answer['ood_score']} · timings {answer['timings_ms']}")
+    targets_path = data / "targets" / "targets.parquet"
+    if source == "BDD test image" and targets_path.exists():
+        targets = read_parquet(str(targets_path)).set_index("image_id")
+        if image_id in targets.index:
+            truth = targets.loc[image_id]
+            with st.expander("Offline check against GT (never an input of the decision)"):
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "predicted": [answer["expected_errors"][name] for name in
+                                          ("add", "delete", "resize", "relabel")],
+                            "from GT": [truth[f"n_{name}"] for name in
+                                        ("add", "delete", "resize", "relabel")],
+                        },
+                        index=["ADD", "DELETE", "RESIZE", "RELABEL"],
+                    )
+                )  # fmt: skip
+                st.write(f"Best route from GT: **{truth['oracle_route']}**")
+    with st.expander("API response (JSON)"):
+        st.json(answer)
+
+
 data, experiments = resolve_path("data"), resolve_path("experiments")
 split = st.sidebar.selectbox("Split", ["final_test", "calibration", "estimator_val"])
 page = st.sidebar.radio(
-    "Page", ["Overview", "Image inspection", "Offline evaluation", "Experiments", "Batch inference"]
+    "Page",
+    [
+        "Live demo",
+        "Overview",
+        "Image inspection",
+        "Offline evaluation",
+        "Experiments",
+        "Batch inference",
+    ],
 )
 st.sidebar.caption(DISCLAIMER)
 decisions_path = existing(data / "decisions" / f"decisions_{split}.parquet")
 results_path = existing(experiments / split / "policy_results.csv")
 
-if page == "Overview":
+if page == "Live demo":
+    show_live_demo()
+
+elif page == "Overview":
     st.title("Overview")
     if decisions_path is None:
         st.info(f"Run `alce decide --split {split}` first.")
@@ -74,7 +219,13 @@ if page == "Overview":
         columns[2].metric("Jev calls", int(decisions["called_jev"].sum()))
         columns[3].metric("ACCEPT share", f"{(decisions['route'] == 'ACCEPT').mean():.1%}")
         st.bar_chart(decisions["route"].value_counts().reindex(ROUTES, fill_value=0))
-        st.bar_chart(pd.cut(decisions["quality"], bins=10).value_counts().sort_index().astype(int))
+        quality_bins = pd.cut(decisions["quality"], bins=[index / 10 for index in range(11)])
+        histogram = quality_bins.value_counts().sort_index().astype(int)
+        histogram.index = [
+            f"{interval.left:.1f}-{interval.right:.1f}" for interval in histogram.index
+        ]
+        st.caption("Predicted quality Q (images per bin)")
+        st.bar_chart(histogram)
     if results_path is not None:
         st.subheader("Policies on GT targets")
         st.dataframe(pd.read_csv(results_path))
@@ -123,7 +274,9 @@ elif page == "Offline evaluation":
     else:
         targets = read_parquet(str(targets_path)).set_index("image_id")
         decisions = read_parquet(str(decisions_path)).set_index("image_id")
-        joined = decisions.join(targets, rsuffix="_target", how="inner")
+        joined = decisions.merge(
+            targets, left_index=True, right_index=True, how="inner", suffixes=("", "_target")
+        )
         st.subheader("Route vs GT oracle")
         st.dataframe(pd.crosstab(joined["oracle_route"], joined["route"]))
         st.subheader("Predicted vs actual simulated correction cost")
