@@ -25,6 +25,34 @@ DEFAULT_ENVIRONMENT = "local"
 _PACKAGE_DIRECTORY = Path(__file__).resolve().parent
 
 
+SKIP_ENVIRONMENT_FILE_VARIABLE = "ALCE_SKIP_ENV_FILE"  # set by the test suite
+
+
+def read_environment_file(path: Path | None = None) -> list[str]:
+    """Load KEY=VALUE lines of `.env` into os.environ and return the keys loaded.
+
+    Looks at the given path, else the repository root, else the working directory. Variables
+    already set in the environment win; empty values are ignored; values are never printed.
+    """
+    if path is None and os.environ.get(SKIP_ENVIRONMENT_FILE_VARIABLE):
+        return []
+    candidates = [path] if path else [_PACKAGE_DIRECTORY.parents[1] / ".env", Path.cwd() / ".env"]
+    found = next((Path(item) for item in candidates if item and Path(item).is_file()), None)
+    if found is None:
+        return []
+    loaded = []
+    for line in found.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if value and key not in os.environ:
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
+
+
 def configuration_directory() -> Path:
     override = os.environ.get(CONFIGURATION_DIRECTORY_VARIABLE)
     if override:

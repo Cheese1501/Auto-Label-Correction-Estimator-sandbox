@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -87,3 +88,28 @@ def test_environment_variable_overrides_a_path(monkeypatch, tmp_path):
     assert resolve_path("pretrained_weights") == tmp_path
     monkeypatch.delenv("ALCE_PATH_PRETRAINED_WEIGHTS")
     assert resolve_path("pretrained_weights") != tmp_path
+
+
+def test_environment_file_fills_missing_variables_only(tmp_path, monkeypatch):
+    from alce.configuration import read_environment_file
+
+    environment_file = tmp_path / ".env"
+    environment_file.write_text(
+        "# comment\nALCE_TEST_NEW='value one'\nALCE_TEST_SET=from_file\nALCE_TEST_EMPTY=\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("ALCE_TEST_NEW", raising=False)
+    monkeypatch.delenv("ALCE_TEST_EMPTY", raising=False)
+    monkeypatch.setenv("ALCE_TEST_SET", "from_shell")
+    loaded = read_environment_file(environment_file)
+    assert loaded == ["ALCE_TEST_NEW"]
+    assert os.environ["ALCE_TEST_NEW"] == "value one"
+    assert os.environ["ALCE_TEST_SET"] == "from_shell"  # the shell wins
+    assert "ALCE_TEST_EMPTY" not in os.environ
+    monkeypatch.delenv("ALCE_TEST_NEW")
+
+
+def test_environment_file_is_skipped_in_tests():
+    from alce.configuration import read_environment_file
+
+    assert read_environment_file() == []

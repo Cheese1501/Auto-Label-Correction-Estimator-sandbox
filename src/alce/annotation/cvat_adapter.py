@@ -30,7 +30,6 @@ from alce.annotation.formats import (
 )
 from alce.data.schema import BDD_CLASSES
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 SIMULATED_MARKER = "SIMULATED"
 
 
@@ -52,22 +51,10 @@ class CvatSettings:
         return cls(**{name: values[name] for name in cls.__dataclass_fields__})
 
 
-def read_environment_file(path: Path | None = None) -> None:
-    """Load `.env` from the given path, else the repository root, else the working directory."""
-    candidates = [path] if path else [REPOSITORY_ROOT / ".env", Path.cwd() / ".env"]
-    path = next((candidate for candidate in candidates if Path(candidate).is_file()), None)
-    if path is None:
-        return
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            if value.strip():
-                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
-
 def connect_to_cvat(default_url: str):
     from cvat_sdk import make_client
+
+    from alce.configuration import read_environment_file
 
     read_environment_file()
     url = os.environ.get("ALCE_CVAT_URL", default_url)

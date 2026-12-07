@@ -30,6 +30,7 @@ from alce.configuration import (
     environment_paths,
     list_configuration_names,
     load_configuration,
+    read_environment_file,
     resolve_path,
 )
 from alce.data.schema import (
@@ -40,6 +41,14 @@ from alce.data.schema import (
 )
 
 app = typer.Typer(help="ALCE pipeline: BDD100K pre-label quality, cost and routing.")
+
+
+@app.callback()
+def load_secrets_from_environment_file() -> None:
+    """Every command sees TYPESAFE_API_KEY, HF_TOKEN and the CVAT settings of `.env`."""
+    read_environment_file()
+
+
 config_app = typer.Typer(help="Inspect configuration.")
 app.add_typer(config_app, name="config")
 
