@@ -18,12 +18,12 @@
 | 3 | Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo | Chi, cả nhóm | 1 | ✅ xong | chờ review |
 | 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
 | 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
-| 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | 🟡 đang làm | công cụ xong, chạy thử 300 ảnh đạt kiểm tra; license đã chốt (dataset riêng tư); còn chạy 2 shard trên Kaggle |
+| 6 | Trích sẵn đặc trưng ảnh | Khải | 2–3 | ✅ xong | 2 shard đã chạy trên Kaggle (mỗi shard ~10 GB, kiểm cache đạt), thành 2 dataset riêng tư `alce-feat-v1-shard1`, `alce-feat-v1-shard2` chia sẻ cho cả nhóm |
 | 7 | Mô hình VLM làm "thầy" | Đức Anh | 2–5 | ✅ xong (dừng) | đo trên Kaggle (S3): VLM không tìm được box sai / vật sót, và trong 3 thuộc tính ảnh chỉ ánh sáng đúng — mà BDD đã ghi sẵn. Nhóm chốt **không chạy VLM**; Student học thuộc tính ảnh thẳng từ nhãn BDD. Code VLM giữ lại để tham khảo |
 | 8 | Chuẩn bị đo thời gian gán nhãn | Chi, cả nhóm | 3 | 🟡 đang làm | công cụ xong; còn bấm đồng hồ 10 ảnh, gán thử chung 20 ảnh, khóa hướng dẫn |
 | 9 | Đo thời gian gán nhãn (cả nhóm) | cả nhóm | 4–7 | ⬜ chưa bắt đầu | chỉ bắt đầu khi việc 8 xong |
 | 10 | Ước lượng công thức thời gian từ số đo | Chi | 8 | ⬜ chưa bắt đầu | |
-| 11 | Huấn luyện mô hình chính, giai đoạn 1 | Khải | 4–7 | 🟡 đang làm | khung mô hình chính, hàm mất mát, bộ đọc dữ liệu huấn luyện xong; còn chạy huấn luyện (cần cache đặc trưng trên Kaggle) |
+| 11 | Huấn luyện mô hình chính, giai đoạn 1 | Khải | 4–7 | 🟡 đang làm | khung mô hình chính, hàm mất mát, bộ đọc dữ liệu huấn luyện xong; cache đặc trưng đã có trên Kaggle; còn viết vòng huấn luyện và chạy |
 | 12 | Tinh chỉnh, hiệu chỉnh, định tuyến | Khải, TV5 | 8–9 | ⬜ chưa bắt đầu | |
 | 13 | Đánh giá và so sánh biến thể | TV5, Huy, Khải | 9–11 | ⬜ chưa bắt đầu | |
 | 14 | Đóng gói mô hình thành dịch vụ | TV5 | 3–7 | ⬜ chưa bắt đầu | |
@@ -320,8 +320,8 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 
 ### Đặc trưng ảnh và mô hình thầy · Phase 2 (Tuần 2–5) · Mốc M2
 
-- [ ] **Trích sẵn đặc trưng ảnh** · `P2-V1` (TV4). **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
-  - [ ] **P2-T1** `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`. — code xong 2026-12-07 (`alce features cache --shard i/N`, `alce features verify-cache`, notebook `kaggle/feature_cache.ipynb`; YOLO dùng lại `YoloRunner` nên không tách `cache_yolo.py`). Chạy thử 300 ảnh trên RTX 4050: 13,8 ảnh/s (10k ảnh ≈ 12 phút), ~2 MB/ảnh, kiểm 100 ảnh **đạt**; **còn chờ** chạy đủ 2 shard.
+- [x] **Trích sẵn đặc trưng ảnh** · `P2-V1` (TV4). **Xong khi:** đọc ngẫu nhiên 100 ảnh từ cache khớp với tính lại trực tiếp (sai số fp16).
+  - [x] **P2-T1** `cache_yolo.py`, `cache_dino.py`, chạy trên Kaggle, chia shard theo S6 (mỗi shard ≤ 18 GB) → Kaggle Datasets `alce-feat-<loại>-v1`. — code xong 2026-12-07 (`alce features cache --shard i/N`, `alce features verify-cache`, notebook `kaggle/feature_cache.ipynb`; YOLO dùng lại `YoloRunner` nên không tách `cache_yolo.py`). Chạy thử 300 ảnh trên RTX 4050: 13,8 ảnh/s (10k ảnh ≈ 12 phút), ~2 MB/ảnh, kiểm 100 ảnh **đạt**; Chạy đủ 2 shard trên Kaggle T4 2026-12-07 (~10 GB/shard, `verify-cache` đạt) → dataset riêng tư `alce-feat-v1-shard1`, `alce-feat-v1-shard2` (kèm `DINOv3_LICENSE.md`), chia sẻ 5 thành viên.
 - [x] **Mô hình VLM làm "thầy"** · `P2-V2` (TV3). **Đóng 2026-12-07 — không dùng VLM** (S3 + mục 13): VLM không tìm được lỗi box / vật sót; thuộc tính ảnh chỉ ánh sáng đúng, mà BDD có sẵn. Student học thuộc tính từ nhãn BDD (`alce.data.scene_attributes`).
   - [x] **P2-T2** `prompt.py` (JSON schema cố định). — prompt v1→v4 thử ở S3 (`docs/spikes/qwen3_vl_on_kaggle_t4.md`); dừng 2026-12-07, không cần duyệt thêm.
   - [x] **P2-T3** `run_teacher.py` có checkpoint JSONL, chạy tiếp sau khi phiên Kaggle bị ngắt. — code xong 2026-12-07 (`alce vlm run-teacher`, `alce vlm merge-teacher`, `kaggle/vlm_teacher.ipynb`); **không chạy thật** (quyết định mục 13).
