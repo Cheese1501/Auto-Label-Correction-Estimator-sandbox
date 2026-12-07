@@ -1,6 +1,6 @@
 # CLAUDE.md — ALCE (Auto-Label Correction Estimator)
 
-Dự đoán chất lượng bộ pre-label YOLO26 trên ảnh BDD100K (Q), thời gian người sửa (T P50/P90, T vẽ mới) và số lỗi, rồi định tuyến ảnh vào Auto-Accept / Correction / Manual. Mô hình chính (Student, ~5M tham số) chạy trên đặc trưng đóng băng của YOLO26 + DINOv3. VLM đã thử làm "thầy" nhưng không dùng (PROJECT_PLAN mục 13).
+Dự đoán chất lượng bộ pre-label YOLO26 trên ảnh BDD100K (Q), thời gian người sửa (T, T vẽ mới) và số lỗi, rồi định tuyến ảnh vào Auto-Accept / Correction / Manual. Bộ chấm chính là **LightGBM** (đoán Q + số lỗi từng loại) trên đặc trưng YOLO, hình học, OpenCV, DINOv3 tóm tắt và câu trả lời **Jev** (TypeSafe AI, chạy theo lô); Student (~5M tham số, đặc trưng đóng băng YOLO26 + DINOv3) là biến thể so sánh. VLM đã thử làm "thầy" nhưng không dùng. **Không đo thời gian người** (bỏ 2026-12-07): nhãn BDD là người gán mô phỏng; thời gian = số lỗi × bảng đơn giá lấy từ tài liệu (có khoảng) + phân tích độ nhạy; không có T P90. Chi tiết: PROJECT_PLAN mục 1, 8, 13.
 
 Nguồn sự thật: `PROJECT_PLAN.md` (bất biến mục 2, schema mục 7, matching/target mục 8, các bước mục 9, kiến trúc mục 10, quyết định mục 13, câu hỏi mở mục 14). Lịch: `docs/ROADMAP.md`.
 
@@ -12,10 +12,11 @@ src/alce/
   features/       64 thống kê ảnh, cache đặc trưng zarr (YOLO P3/P4/P5 + DINOv3)
   vlm/            VLM teacher (đã thử ở S3, KHÔNG dùng; giữ để tham khảo)
   model/          Student: attention, token_geometry, fn_queries, student
-  pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian
-  baseline/       A0 LightGBM
+  pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian (đo thời gian đã bỏ; giữ tham khảo)
+  baseline/       A0 LightGBM (đang mở rộng thành bộ chấm chính, P4-V2)
+  jev/ cost_model/  (chưa code) câu hỏi Jev chạy theo lô; bảng đơn giá + độ nhạy
   train/          dữ liệu huấn luyện, augment nhãn, stage1 (vòng huấn luyện GĐ1 + MLflow)
-  calibration/    isotonic (q_cal), CQR (t90_cqr), CRC (τ_accept)
+  calibration/    isotonic (q_cal), CRC (τ_accept); CQR (t90_cqr) không dùng nữa
   evaluation/ routing/ export/   (chưa code)
   command_line.py lệnh `alce`
 kaggle/           notebook mỏng: clone repo -> gọi `alce ...` -> lưu output
@@ -51,7 +52,7 @@ alce vlm run-teacher --shard 1/4    # không dùng (giữ tham khảo)
 - CI chỉ cài `.[dev]` + torch CPU + OpenCV headless: test cần thư viện khác phải `importorskip`.
 
 ## Bất biến — không tự ý đổi
-- `splits.json` (I1–I3), schema mục 7 (I8; đổi phải tăng `SCHEMA_VERSION`), class map + ngưỡng kích thước (I6), `tau_pre` (I5), guideline + giao thức đo CVAT (I9), trọng số YOLO đóng băng (I4, kiểm sha256), DINOv3 ghim revision + sha256.
+- `splits.json` (I1–I3), schema mục 7 (I8; đổi phải tăng `SCHEMA_VERSION`), class map + ngưỡng kích thước (I6), `tau_pre` (I5), trọng số YOLO đóng băng (I4, kiểm sha256), DINOv3 ghim revision + sha256.
 - Cần đổi: dừng lại, hỏi trưởng nhóm, ghi vào mục 13/14.
 
 ## Git
@@ -71,5 +72,5 @@ alce vlm run-teacher --shard 1/4    # không dùng (giữ tham khảo)
 
 ## Làm việc với người dùng
 - Trả lời bằng tiếng Việt, giải thích bằng lời thường.
-- Báo rõ khi cần người dùng làm: tải dữ liệu, mở PR, chạy notebook Kaggle, gán nhãn CVAT, tạo token/secret (không bao giờ dán token vào chat).
+- Báo rõ khi cần người dùng làm: tải dữ liệu, mở PR, chạy notebook Kaggle, tạo token/secret (không bao giờ dán token vào chat).
 - Kaggle: mỗi người chỉ dùng tài khoản của mình.

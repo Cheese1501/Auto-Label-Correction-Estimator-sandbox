@@ -12,18 +12,18 @@
 |---|---|---|---|
 | 1 | 07–13/12 | Phase 0 toàn bộ (repo, BDD, spikes S1–S6, họp chốt) | **M0** — CN 13/12 |
 | 2 | 14–20/12 | Phase 1: yolo_preds → matching → targets → **splits.json** → A0 | **M1** — CN 20/12 |
-| 3 | 21–27/12 | Chốt guideline CVAT (I9) + công cụ pilot; chạy cache Kaggle; VLM bắt đầu | — |
-| 4 | 28/12–03/01 | Pilot (một đợt) bắt đầu (Tết dương lịch → lịch đo nhẹ); dataset/model Student | — |
-| 5 | 04–10/01 | Pilot tiếp; VLM xong + agreement; train A1–A2 | **M2** — CN 10/01 |
-| 6 | 11–17/01 | Pilot tiếp; train A3–A4; API + worker | — |
-| 7 | 18–24/01 | Pilot xong (mục tiêu 1000, tối thiểu 600 ảnh); A4 vs A0 | **M3** — CN 24/01 |
-| 8 | 25–31/01 | Fit T_proxy (P3-T6); Giai đoạn 2; calib + CRC | — |
+| 3 | 21–27/12 | Mô hình chi phí: chốt hệ số + khoảng (P3-T7); chạy cache Kaggle; bỏ head T P90 (P4-T5) | — |
+| 4 | 28/12–03/01 | Dataset/model Student; hàm quét độ nhạy (P3-T8) | — |
+| 5 | 04–10/01 | Train A1–A2 | **M2** — CN 10/01 |
+| 6 | 11–17/01 | Train A3–A4; API + worker | — |
+| 7 | 18–24/01 | A4 vs A0 | **M3** — CN 24/01 |
+| 8 | 25–31/01 | Calib + CRC; định tuyến | — |
 | 9 | 01–07/02 | Định tuyến; **xếp hàng ablation lên Kaggle trước Tết** | **M4** — Thứ Ba 02/02 |
 | 10 | 08–14/02 | **Tết Nguyên đán** (Mùng 1 = Thứ Bảy 06/02/2027) → tuần đệm, chỉ Kaggle chạy nền | — |
 | 11 | 15–21/02 | Đánh giá pilot_test, latency, dispatch CVAT, shadow mode | **M5** — CN 21/02 |
 | 12 | 22–28/02 | Báo cáo, demo, model card, hướng dẫn vận hành | **M6** — CN 28/02 |
 
-**Rủi ro lịch lớn nhất:** Tết rơi đúng tuần 9–10 của lộ trình 12 tuần gốc. Vì vậy M4 kéo lên **02/02**, và toàn bộ ablation P6-T1 phải được xếp hàng (notebook sẵn, config sẵn) trước khi nghỉ. Tuần 4 trùng Tết dương lịch: không đặt mục tiêu số ảnh pilot cho tuần này.
+**Rủi ro lịch lớn nhất:** Tết rơi đúng tuần 9–10 của lộ trình 12 tuần gốc. Vì vậy M4 kéo lên **02/02**, và toàn bộ ablation P6-T1 phải được xếp hàng (notebook sẵn, config sẵn) trước khi nghỉ. **2026-12-07: bỏ đo thời gian người** (PROJECT_PLAN mục 13) → không còn đợt đo pilot tuần 4–7; thời gian lấy từ mô hình chi phí + phân tích độ nhạy.
 
 ---
 
@@ -40,11 +40,12 @@
 | Chia tập dữ liệu + mô hình cơ sở · P1-V2 | P1-T4, T5 | TV1 | | ■ | □ | | | | | | | | | |
 | Trích sẵn đặc trưng ảnh · P2-V1 | P2-T1 | TV4 | | ■ | ■ | | | | | | | | | |
 | Mô hình VLM làm "thầy" · P2-V2 | P2-T2, T3, T4 | TV3 | | ■ | ■ | □ | ■ | | | | | | | |
-| Chuẩn bị đo thời gian gán nhãn · P3-V1 | P3-T1, T2, T4 | TV2 | | □ | ■ | □ | | | | | | | | |
-| Đo thời gian gán nhãn (cả nhóm) · P3-V2 | P3-T5 | Cả nhóm | | | | ■ | ■ | ■ | ■ | □ | | | | |
-| Ước lượng công thức thời gian từ số đo · P3-V3 | P3-T6 | TV2 | | | | | | □ | | ■ | | | | |
-| Huấn luyện mô hình chính, giai đoạn 1 · P4-V1 | P4-T1..T4 | TV4 | | | | ■ | ■ | ■ | ■ | | | | | |
-| Tinh chỉnh, hiệu chỉnh, định tuyến · P5-V1 | P5-T1, T2, T3 | TV4, TV5 | | | | | | | ■ | ■ | ■ | | | |
+| ~~Đo thời gian gán nhãn · P3-V1, V2, V3~~ — bỏ 2026-12-07 | — | — | | | | | | | | | | | | |
+| Mô hình chi phí + phân tích độ nhạy · P3-V4 | P3-T7, T8 | TV2 | | | ■ | ■ | | | | | □ | | ■ | |
+| Jev đánh giá chất lượng pre-label · P2-V3 | P2-T5, T6 | TV3 (đề xuất) | | | ■ | ■ | ■ | □ | | | | | | |
+| Bộ chấm chính LightGBM · P4-V2 | P4-T6, T7, T8 | TV1 (đề xuất) | | | ■ | ■ | ■ | ■ | | | | | | |
+| Huấn luyện Student (biến thể so sánh) · P4-V1 | P4-T1..T5 | TV4 | | | ■ | ■ | ■ | ■ | ■ | | | | | |
+| Hiệu chỉnh, định tuyến · P5-V1 | P5-T2, T3 | TV4, TV5 | | | | | | | ■ | ■ | ■ | | | |
 | Đánh giá và so sánh biến thể · P6-V1 | P6-T1, T2, T3 | TV5, TV1, TV4 | | | | | | | | | ■ | □ | ■ | |
 | Đóng gói mô hình thành dịch vụ · P7-V1 | P7-T1, T2, T3 | TV5 | | | ■ | ■ | | ■ | ■ | | | | | |
 | Nối CVAT, giao diện web, chạy thử thật · P7-V2 | P7-T4, T5, T6 | TV2, TV5 | | | | | | | ■ | ■ | ■ | | ■ | □ |
@@ -59,13 +60,14 @@
 **Đường găng** (trễ ở đây là trễ cả dự án):
 
 ```
-Thử YOLO ─► Pre-label + so nhãn thật ─► Chia tập dữ liệu
-                                              │
-Dựng CVAT, chốt cách đo ─► Chuẩn bị đo ─► Đo thời gian gán nhãn (600–1000 ảnh)
-                                              │
-                    Công thức thời gian ◄─────┘
-                              │
- Mô hình chính GĐ1 ─► Tinh chỉnh, hiệu chỉnh, định tuyến ─► Đánh giá trên tập pilot_test
+Thử YOLO ─► Pre-label + so nhãn thật ─► Chia tập dữ liệu ─► Trích đặc trưng
+                                                                │
+ Mô hình chính GĐ1 (A1–A4) ◄───────────────────────────────────┘
+          │
+          ▼
+ Hiệu chỉnh, định tuyến ─► Đánh giá trên pilot_test (+ độ nhạy theo hệ số chi phí)
+          ▲
+ Mô hình chi phí (P3-V4) ─┘
 ```
 
 **Nhánh song song (có dư thời gian):**
@@ -73,11 +75,7 @@ Dựng CVAT, chốt cách đo ─► Chuẩn bị đo ─► Đo thời gian gá
 - Thử Qwen3-VL → Mô hình VLM làm "thầy" — dư ~2 tuần; nếu trễ, biến thể dùng VLM bị cắt khỏi so sánh.
 - Đo tốc độ → Đóng gói dịch vụ, Nối CVAT + giao diện — không găng, cắt được phạm vi (xem §6).
 
-**Pilot đo người là tài nguyên chậm nhất.** Ước lượng:
-- Lấy mẫu 1000 ảnh, đo **một đợt** theo thứ tự ngẫu nhiên; mục tiêu 1000, tối thiểu 600. 10% làm cả 2 nhánh, 15% làm đôi → ≈ 1250 lượt nếu đo đủ 1000.
-- Correction ~60 s, Manual ~120 s (⚠ ước lượng) → ≈ 28 giờ người thuần cho 1000 ảnh (≈ 17 giờ cho 600), cộng 20 ảnh khởi động × 5 người.
-- Chia 5 người × 4 tuần (tuần 4–7) → **~1,5 giờ/người/tuần** (tổng ~5–6 giờ/người). Không giới hạn cứng độ dài phiên, mệt thì nghỉ (P3-T1).
-- Theo dõi hằng tuần: số lượt hợp lệ (sau lọc khoảng nghỉ > 60 s) theo nhánh × tầng.
+~~Pilot đo người~~ — bỏ 2026-12-07; đường găng giờ là huấn luyện Student trên Kaggle.
 
 ---
 
@@ -88,8 +86,10 @@ Dựng CVAT, chốt cách đo ─► Chuẩn bị đo ─► Đo thời gian gá
 | 1 | Dữ liệu BDD, thử YOLO ⚠ quá tải | Dựng CVAT, thử log thời gian | Thử DINOv3, Qwen3-VL | hỗ trợ thử YOLO | Đo tốc độ | Nền tảng repo, ghép box với nhãn thật |
 | 2 | Pre-label, chia tập ⚠ quá tải | Nháp hướng dẫn gán nhãn | VLM: chuẩn bị prompt | Code trích đặc trưng | review chia tập | review, hỗ trợ chia tập |
 | 3 | Hoàn thiện mô hình cơ sở | Chuẩn bị đo ⚠ | VLM: chạy | Chạy trích đặc trưng | Đóng gói dịch vụ | chủ trì khóa hướng dẫn |
-| 4–7 | Đo, hỗ trợ | Đo + vận hành đợt đo | VLM, đo | Mô hình chính GĐ1, đo | Dịch vụ, giao diện, đo | đo, theo dõi tiến độ đo |
-| 8–9 | So sánh biến thể (cơ sở) | Công thức thời gian | So sánh biến thể (VLM) | Tinh chỉnh GĐ2 | Hiệu chỉnh, định tuyến | xếp hàng so sánh trên Kaggle |
+| 4–7 | hỗ trợ | Mô hình chi phí + độ nhạy (P3-V4) | (sắp lại, mục 14) | Mô hình chính GĐ1 | Dịch vụ, giao diện | theo dõi tiến độ |
+| 8–9 | So sánh biến thể (cơ sở) | Độ nhạy trong định tuyến | (sắp lại) | So sánh biến thể | Hiệu chỉnh, định tuyến | xếp hàng so sánh trên Kaggle |
+
+> 2026-12-07: hàng tuần 3–9 cũ có việc đo thời gian và GĐ2 — đã bỏ (PROJECT_PLAN mục 13).
 | 11–12 | So sánh biến thể, báo cáo | Nối CVAT | báo cáo | So sánh biến thể | Đánh giá, chạy thử thật | báo cáo, demo |
 
 **Giải tỏa:** trưởng nhóm nhận P0-T1 và P1-T2 (matching thuần logic, test trước, không cần dữ liệu thật) để TV1 tập trung vào BDD + S1 + yolo_preds. TV4 hỗ trợ S1 vì chính TV4 cần shape P3/P4/P5 cho cache.
@@ -107,7 +107,7 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | ~~VLM 2 mẫu thêm × 3k ảnh~~ — không chạy | — | 0 | — |
 | InternVL3.5 tập con | 5 | 3–5 h | TV1 |
 | Stage1 A1–A4 (~3 h/lần) | 5–7 | ~15 h | TV4 + TV5 |
-| Stage2 5-fold | 8–9 | ~5 h | TV4 |
+| ~~Stage2 5-fold~~ — bỏ (2026-12-07) | — | 0 | — |
 | Ablation A0–A9 × 3 seed (~3 h/lần) | 9–11 | ~90 h | chia đều 5 tài khoản |
 
 **Dung lượng cache (S6, ⚠ dựa trên số kênh giả định 128/256/512, fp16):** P3 80×48×128 ≈ 0,98 MB; P4 40×24×256 ≈ 0,49 MB; P5 20×12×512 ≈ 0,25 MB; DINO 880×384 ≈ 0,68 MB → **~2,4 MB/ảnh ≈ 24 GB / 10k ảnh** → tối thiểu 2 shard (mỗi shard ≤ 18 GB, output phiên ≤ 20 GB). Tách `yolo_p3` riêng nếu P3 lớn hơn dự kiến.
@@ -127,11 +127,11 @@ Sức chứa: 5 tài khoản × ~30 h T4/tuần ≈ **150 h/tuần**. Mọi số
 | S5 | 11/12 | YOLO + DINO + Student ≤ 30 ms (TRT FP16) | Bỏ DINO khỏi đường online, giữ trong ablation |
 | M1 | 20/12 | `splits.json` commit + `assert_no_leak` có test | **Không** bắt đầu pilot cho tới khi đạt |
 | P2-T4 | — | Đóng 2026-12-07: không dùng VLM, thuộc tính ảnh lấy từ nhãn BDD (PROJECT_PLAN mục 13) | — |
-| Pilot giữa kỳ | 17/01 | ≥ 500 ảnh đã đo hợp lệ | Dừng ở 600 ảnh thay vì 1000 |
+| ~~Pilot giữa kỳ~~ | — | Bỏ 2026-12-07 (không đo thời gian) | — |
 | M3 | 24/01 | A4 vượt A0 trên tập kiểm tra nội bộ | A0 + routing là kết quả chính; Student là phụ |
 | M4 | 02/02 | Bộ ngưỡng routing gắn model_version | Dùng A0 cho routing; ablation giảm còn 1 seed |
 
-**Thứ tự cắt phạm vi nếu trễ:** P7-T6 shadow → P7-T5 web UI (giữ trang Chi tiết ảnh) → InternVL → ablation 3 seed → 1 seed. **Không bao giờ cắt:** I1–I9, test bắt buộc mục 11, P6-T2 trên pilot_test.
+**Thứ tự cắt phạm vi nếu trễ:** P7-T6 shadow → P7-T5 web UI (giữ trang Chi tiết ảnh) → InternVL → ablation 3 seed → 1 seed. **Không bao giờ cắt:** I1–I8, test bắt buộc mục 11, P6-T2 trên pilot_test (kèm phân tích độ nhạy).
 
 ---
 
@@ -168,5 +168,5 @@ Mỗi phiên một bước (quy tắc mục 0 của PROJECT_PLAN.md):
 ## 9. Theo dõi tiến độ
 
 - Checklist `[ ]` trong `PROJECT_PLAN.md` là nơi đánh dấu xong bước và việc lớn; file này chỉ cập nhật khi lịch/cổng đổi.
-- Họp 15 phút thứ Hai: mỗi mốc ở §1 gắn màu xanh / vàng / đỏ; từ tuần 4 thêm số lượt pilot hợp lệ theo nhánh × tầng.
+- Họp 15 phút thứ Hai: mỗi mốc ở §1 gắn màu xanh / vàng / đỏ; từ tuần 4 thêm tiến độ huấn luyện A1–A4 trên Kaggle.
 - Cổng ở §6 không đạt → quyết phương án lùi ngay trong buổi họp đó, ghi mục 13.
