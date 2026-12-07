@@ -127,15 +127,20 @@ Chạy lại bao nhiêu lần cũng được (mỗi ngày gộp một lần khi 
 
 Cần: Git, Python ≥ 3.11, Docker Desktop.
 
+Code pilot nằm ở nhánh **`dev`** (nhánh `main` chưa có), nên phải clone đúng nhánh:
 ```
-git clone <địa chỉ repo>        # lần đầu. Đã có repo thì: git pull
-cd <thư mục repo>
+git clone -b dev https://github.com/HieuGit05/Auto-Label-Correction-Estimator.git
+cd Auto-Label-Correction-Estimator
+git branch --show-current       # phải in ra: dev
 python -m venv .venv            # chỉ lần đầu
 .venv\Scripts\activate          # Windows; macOS/Linux: source .venv/bin/activate
 pip install -e ".[pilot]"
 alce --help                     # thấy danh sách lệnh (config, bdd, yolo, ..., pilot, cvat) là được
 ```
 `alce` báo "not recognized": quên bật venv (dòng lệnh phải có `(.venv)` ở đầu).
+Đã clone từ trước: `git checkout dev`, `git pull`, rồi chạy lại `pip install -e ".[pilot]"`.
+Không có quyền clone: báo lead thêm tài khoản GitHub của bạn vào repo.
+Thành viên chỉ chạy lệnh, **không** commit hay push gì.
 
 ## B2. Kiểm tra CVAT trên máy mình
 
