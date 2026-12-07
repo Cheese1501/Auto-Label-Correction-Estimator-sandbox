@@ -308,7 +308,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
   - [x] **P0-T6** Spike S5 (latency RTX 4050). — 2026-12-07: chuỗi TensorRT FP16 YOLO → DINO → Student (bản thay thế 5,2 M) P50 15,6 ms / P95 18,3 ms ≤ 30 ms; DINO fp16 cần LayerNorm + attention ở fp32 (`docs/spikes/latency_rtx4050.md`).
 - [x] **Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo** · `P0-V3` (TV2, cả nhóm). **Xong khi:** S4 tạo task + xuất log thời gian bằng script; quy tắc vẽ và giao thức đo được chốt, ghi mục 13.
   - [x] **P0-T5** Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
-  - [x] **P0-T7** Họp chốt guideline + giá trị mục 3 — chốt với lead 2026-12-06, `docs/meetings/p0_t7_decisions.md`; DINOv3 / VLM / latency / π_max chờ S2, S3, S5.
+  - [x] **P0-T7** Họp chốt guideline + giá trị mục 3 — chốt với lead 2026-12-06 (biên bản họp đã gộp vào mục 13 và `docs/cvat_guideline.md`); DINOv3 / VLM / latency / π_max chờ S2, S3, S5.
 
 ### Nhãn mục tiêu, chia tập, mô hình cơ sở · Phase 1 (Tuần 1–2) · Mốc M1
 

@@ -15,7 +15,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-Các nhóm phụ thuộc nặng cài khi cần: `.[data]`, `.[vision]`, `.[vlm]`, `.[train]`, `.[pilot]`, `.[export]`, `.[service]`.
+Các nhóm phụ thuộc nặng cài khi cần: `.[vision]`, `.[vlm]`, `.[train]`, `.[pilot]`, `.[export]`, `.[service]`.
 Trên Kaggle torch đã có sẵn nên không nằm trong phụ thuộc lõi.
 
 ## Dùng
