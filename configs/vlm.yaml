@@ -1,0 +1,12 @@
+# VLM teacher (PROJECT_PLAN §3, §7 vlm_labels.jsonl; P2-T2..T4). Offline only (I7).
+# Prompt text + verdict JSON schema live in src/alce/vlm/prompt.py (PROMPT_VERSION).
+# Changing the prompt or the rendering after P2-T3 starts = re-run the teacher (§12).
+render:
+  long_side_pixels: 1280          # BDD is 1280x720 -> unchanged; lower it if S3 is too slow on T4
+  box_line_width: 3               # at 1280 px; scales with long_side_pixels
+  mark_font_size: 18              # mark number tag on each pre-label box
+  grid_font_size: 16              # "row 1 / column 1" tags of the 3x3 grid
+  jpeg_quality: 92
+sample:                           # `alce vlm render-samples`: images for human review of P2-T2
+  image_count: 20
+  seed: 0

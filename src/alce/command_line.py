@@ -28,6 +28,8 @@ pilot_app = typer.Typer(no_args_is_help=True, help="Pilot: manifest (lead) and p
 app.add_typer(pilot_app, name="pilot")
 cvat_app = typer.Typer(no_args_is_help=True, help="Pilot tasks in your local CVAT (members).")
 app.add_typer(cvat_app, name="cvat")
+vlm_app = typer.Typer(no_args_is_help=True, help="VLM teacher (offline only, I7).")
+app.add_typer(vlm_app, name="vlm")
 
 
 def _default_output_path(file_name: str) -> Path:
@@ -638,6 +640,78 @@ def merge_cvat_times(
     )
     typer.echo(summarize_times(merged))
     typer.echo(f"wrote {len(merged)} rows -> {destination.as_posix()}")
+
+
+@vlm_app.command("render-samples")
+def render_vlm_samples(
+    image_count: int = typer.Option(0, help="0 = sample.image_count of configs/vlm.yaml."),
+    predictions_path: str = "",
+    targets_path: str = "",
+    output_directory: str = "",
+) -> None:
+    """Render teacher inputs (grid image, numbered boxes, prompt) for human review (P2-T2)."""
+    import json
+
+    from alce.data import schemas
+    from alce.vlm.prompt import PROMPT_VERSION, SYSTEM_PROMPT, build_user_prompt, prompt_sha256
+    from alce.vlm.render_som import (
+        RenderSettings,
+        build_marks,
+        choose_sample_image_ids,
+        reference_answer_from_targets,
+        render_teacher_images,
+    )
+
+    sample_configuration = configuration.load_configuration("vlm")["sample"]
+    settings = RenderSettings.from_configuration()
+    images_directory = configuration.resolve_path("bdd_images")
+    predictions_source = (
+        Path(predictions_path) if predictions_path else _default_output_path("yolo_preds.parquet")
+    )
+    targets_source = Path(targets_path) if targets_path else _default_output_path("targets.parquet")
+    destination = (
+        Path(output_directory) if output_directory else _default_output_path("vlm_samples")
+    )
+    predictions = schemas.read_parquet(
+        predictions_source, schemas.YOLO_PREDICTIONS_SCHEMA
+    ).to_pandas()
+    prelabels = predictions[predictions["is_prelabel"]]
+    targets = (
+        schemas.read_parquet(targets_source, schemas.TARGETS_SCHEMA)
+        .to_pandas()
+        .set_index("image_id")
+        if targets_source.is_file()
+        else None
+    )
+    image_ids = sorted(path.stem for path in images_directory.glob("*.jpg"))
+    chosen = choose_sample_image_ids(
+        image_ids,
+        prelabels.groupby("image_id").size().to_dict(),
+        image_count or sample_configuration["image_count"],
+        sample_configuration["seed"],
+    )
+    destination.mkdir(parents=True, exist_ok=True)
+    boxes_by_image = dict(tuple(prelabels.groupby("image_id")))
+    for image_id in chosen:
+        marks = build_marks(boxes_by_image.get(image_id, prelabels.iloc[0:0]))
+        rendered = render_teacher_images(images_directory / f"{image_id}.jpg", marks, settings)
+        rendered.clean.save(destination / f"{image_id}_1_grid.jpg", quality=settings.jpeg_quality)
+        rendered.marked.save(destination / f"{image_id}_2_marks.jpg", quality=settings.jpeg_quality)
+        (destination / f"{image_id}_prompt.txt").write_text(
+            f"[system]\n{SYSTEM_PROMPT}\n\n[user]\n{build_user_prompt(marks)}\n", encoding="utf-8"
+        )
+        if targets is not None and image_id in targets.index:
+            reference = reference_answer_from_targets(
+                marks, targets.at[image_id, "box_labels"], targets.at[image_id, "fn_boxes"]
+            )
+            (destination / f"{image_id}_reference.json").write_text(
+                json.dumps(reference, indent=1), encoding="utf-8"
+            )
+        typer.echo(f"{image_id}: {len(marks)} marks")
+    typer.echo(
+        f"prompt {PROMPT_VERSION} sha256 {prompt_sha256()[:12]}; "
+        f"{len(chosen)} images -> {destination.as_posix()}"
+    )
 
 
 def image_statistics_version(path: Path) -> str:
