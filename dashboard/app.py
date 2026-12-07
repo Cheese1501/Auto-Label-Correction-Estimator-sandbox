@@ -301,6 +301,26 @@ elif page == "Experiments":
     report = existing(experiments / split / "report.json")
     if report is not None:
         st.json(json.loads(report.read_text(encoding="utf-8"))["paired_comparisons"])
+    curves_path = existing(experiments / split / "risk_coverage_curves.csv")
+    if curves_path is not None:
+        st.subheader("Risk-coverage: accepting the safest images first")
+        st.caption(
+            "Coverage = share of images accepted without review; risk = share of accepted "
+            "images that still needed a fix. Lower curve = better ranking (lower AURC)."
+        )
+        curves = pd.read_csv(curves_path)
+        st.line_chart(curves, x="coverage", y="risk", color="method")
+        if report is not None:
+            summary = json.loads(report.read_text(encoding="utf-8")).get("risk_coverage", {})
+            st.dataframe(
+                pd.DataFrame(
+                    {"method": list(summary), "aurc": [item["aurc"] for item in summary.values()]}
+                ).sort_values("aurc")
+            )
+    levels_path = existing(experiments / split / "risk_coverage_levels.csv")
+    if levels_path is not None:
+        st.subheader("Coverage at each tolerated risk (threshold chosen on calibration)")
+        st.dataframe(pd.read_csv(levels_path))
     for path in sorted((experiments / split).glob("subgroups_*.csv")):
         st.subheader(path.stem)
         st.dataframe(pd.read_csv(path))

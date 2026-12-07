@@ -1045,6 +1045,9 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     output = experiment_path(split)
     output.mkdir(parents=True, exist_ok=True)
     results.to_csv(output / "policy_results.csv", index=False)
+    risk_coverage = write_risk_coverage(
+        locked, split, features, split_targets, targets, accept, output
+    )
 
     # primary comparison declared up front: B10 vs B7 (or the best available pair)
     comparisons = {}
@@ -1082,6 +1085,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "estimator_metrics": estimate_metrics,
             "paired_comparisons": comparisons,
             "compute": compute_summary(locked["variant"], split, features),
+            "risk_coverage": risk_coverage,
             "disclaimer": "Simulated costs from GT-derived operations, not human annotation time",
         },
         output / "report.json",
@@ -1092,6 +1096,73 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         "call_rate",
     ]  # fmt: skip
     typer.echo(results[[name for name in columns if name in results]].to_string(index=False))
+
+
+def acceptance_risk_scores(
+    locked: dict, split: str, features: pd.DataFrame
+) -> dict[str, np.ndarray]:
+    """Per method, a risk score for every image of `split` (higher = accept later)."""
+    from alce.evaluation.policy_replay import CONFIDENCE_COLUMN
+    from alce.routing.gate import RuleGate
+
+    scores = {"B2_confidence_threshold": 1.0 - features[CONFIDENCE_COLUMN].to_numpy(np.float64)}
+    for variant in load_configuration("estimator")["variants"]:
+        path = model_path("estimator", variant, f"predictions_{split}.parquet")
+        if path.exists():
+            scores[variant] = aligned(features, read_table(path))["p_bad"].to_numpy(np.float64)
+    if locked.get("fusion_enabled"):
+        adaptive = combined_estimates(locked["variant"], split, RuleGate(**locked["gate"]))
+        scores["B10_adaptive_fusion"] = aligned(features, adaptive)["p_bad"].to_numpy(np.float64)
+    return scores
+
+
+def write_risk_coverage(
+    locked: dict,
+    split: str,
+    features: pd.DataFrame,
+    split_targets: pd.DataFrame,
+    targets: pd.DataFrame,
+    accept: dict,
+    output: Path,
+) -> dict:
+    """Risk-coverage curves on the test split and, per tolerated risk level, the coverage of a
+    threshold chosen on calibration (SGR). Writes risk_coverage_curves.csv and
+    risk_coverage_levels.csv; returns AURC and levels per method for report.json."""
+    from alce.evaluation.risk_coverage import (
+        area_under_risk_coverage,
+        coverage_at_risk_levels,
+        risk_coverage_curve,
+    )
+
+    calibration_features = load_split_features("calibration")
+    calibration_bad = aligned(calibration_features, targets)["bad"].to_numpy(bool)
+    calibration_scores = acceptance_risk_scores(locked, "calibration", calibration_features)
+    test_bad = split_targets["bad"].to_numpy(bool)
+    test_scores = acceptance_risk_scores(locked, split, features)
+    # reference: a perfect ranking that knows the GT (not deployable)
+    test_scores["B11_oracle_ranking"] = test_bad.astype(np.float64)
+    curves, levels, summary = [], [], {}
+    for method, score in test_scores.items():
+        curves.append(risk_coverage_curve(score, test_bad).assign(method=method))
+        summary[method] = {"aurc": area_under_risk_coverage(score, test_bad)}
+        if method in calibration_scores:
+            table = coverage_at_risk_levels(
+                calibration_scores[method],
+                calibration_bad,
+                score,
+                test_bad,
+                [float(level) for level in accept["risk_coverage_levels"]],
+                float(accept["confidence_level"]),
+                int(accept["minimum_accepted_for_bound"]),
+            ).assign(method=method)
+            levels.append(table)
+            summary[method]["levels"] = json.loads(table.to_json(orient="records"))
+    pd.concat(curves, ignore_index=True).to_csv(output / "risk_coverage_curves.csv", index=False)
+    if levels:
+        pd.concat(levels, ignore_index=True).to_csv(
+            output / "risk_coverage_levels.csv", index=False
+        )
+    return summary
 
 
 def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:

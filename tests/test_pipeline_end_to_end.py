@@ -144,6 +144,17 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     oracle = results.set_index("method").loc["B11_oracle"]
     assert oracle["regret"] == pytest.approx(0.0)
     assert (results["cost_per_image"] >= oracle["cost_per_image"] - 1e-9).all()
+    experiment_directory = root / "experiments" / "final_test"
+    curves = pd.read_csv(experiment_directory / "risk_coverage_curves.csv")
+    assert {"B2_confidence_threshold", "B5_operation", "B11_oracle_ranking"} <= set(
+        curves["method"]
+    )
+    assert curves["coverage"].between(0, 1).all() and curves["risk"].between(0, 1).all()
+    levels = pd.read_csv(experiment_directory / "risk_coverage_levels.csv")
+    assert "B11_oracle_ranking" not in set(levels["method"])  # needs GT: no threshold
+    report = json.loads((experiment_directory / "report.json").read_text("utf-8"))
+    risk_coverage = report["risk_coverage"]
+    assert risk_coverage["B11_oracle_ranking"]["aurc"] <= risk_coverage["B5_operation"]["aurc"]
 
     run(["sensitivity"], root, monkeypatch)
     assert (

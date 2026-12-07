@@ -52,6 +52,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
 - Code, comment, docstring, commit message bằng **tiếng Anh**.
 - Đường dẫn chỉ qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; `ALCE_PATH_<KHÓA>` ghi đè). Tham số đặt trong `configs/*.yaml`. Đường dẫn ảnh trong manifest là của nơi chạy `prepare`; đọc manifest qua `load_manifest()` (pipeline) để tự đổi sang thư mục `bdd_images_*` của môi trường hiện tại.
 - Mỗi lệnh `alce` ghi thời gian chạy vào `experiments/compute_log.jsonl`; `evaluate` gom thành mục `compute` trong `report.json`.
+- `evaluate` ghi đường risk–coverage (`risk_coverage_curves.csv`, AURC trong `report.json`) và độ phủ ở từng mức rủi ro `accept.risk_coverage_levels` (`risk_coverage_levels.csv`; ngưỡng chọn trên `calibration` bằng SGR).
 - Gói nặng (torch, ultralytics, transformers, cvat-sdk, streamlit) import trong hàm hoặc nằm trong extra.
 - API và `extract-features` dùng chung `build_feature_frame` + `YoloDetector`: đổi cách tính đặc trưng ở đó, đừng viết bản riêng cho API (`tests/test_service.py` đối chiếu hai đường).
 - Job dài phải chạy tiếp được: ghi theo phần (part file, ghi nguyên tử), `--shard i/N`, `--resume-from`, `--time-limit-hours`.
