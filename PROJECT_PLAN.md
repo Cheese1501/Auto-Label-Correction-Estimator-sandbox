@@ -14,7 +14,7 @@
 | # | Việc | Phụ trách | Tuần | Trạng thái | Còn lại |
 |---|---|---|---|---|---|
 | 1 | Nền tảng dự án + dữ liệu BDD | Hiếu | 1 | ✅ xong | chờ review |
-| 2 | Thử các mô hình, đo tốc độ | Đức Anh, Hiếu | 1 | 🟡 đang làm | YOLO xong; DINOv3 chờ Hugging Face duyệt license; Qwen3-VL: công cụ xong, chờ 1 người chạy notebook Kaggle; tốc độ chưa làm. Hạn 13/12 |
+| 2 | Thử các mô hình, đo tốc độ | Đức Anh, Hiếu | 1 | 🟡 đang làm | YOLO xong; DINOv3 xong (đạt, giữ DINOv3); Qwen3-VL: công cụ xong, chờ 1 người chạy notebook Kaggle; tốc độ chưa làm. Hạn 13/12 |
 | 3 | Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo | Chi, cả nhóm | 1 | ✅ xong | chờ review |
 | 4 | Pre-label YOLO + so với nhãn thật | Huy | 1–2 | ✅ xong | chờ review |
 | 5 | Chia tập dữ liệu + mô hình cơ sở | Huy | 2 | ✅ xong | chờ 1 người đọc lại cách chia tập |
@@ -104,11 +104,11 @@ Mỗi spike ra một ghi chú ngắn trong `docs/spikes/<tên>.md` (đã thử g
 | ID | Câu hỏi | Kết quả cần có |
 |---|---|---|
 | S1 ⚠ | YOLO26-s: index các layer neck xuất P3/P4/P5? Số kênh C3/C4/C5 thật? Lấy được đầu ra **cả hai head** (one-to-one và one-to-many) bằng API nào? | Script `spikes/yolo_neck_and_head_hooks.py` in shape thật trên 5 ảnh; cách lấy 2 head |
-| S2 ⚠ | DINOv3 ViT-S/16: tên model trên Hugging Face, quy trình chấp nhận license, cách lấy patch token (bỏ CLS + register) | Shape `(1, 880, 384)` cho ảnh 640×352 |
+| S2 ✅ | DINOv3 ViT-S/16: tên model trên Hugging Face, quy trình chấp nhận license, cách lấy patch token (bỏ CLS + register) | Shape `(1, 880, 384)` cho ảnh 640×352 |
 | S3 ⚠ | Qwen3-VL-8B 4-bit trên Kaggle T4: giây/ảnh (2 ảnh/prompt), % JSON hợp lệ trên 20 ảnh, VRAM | Bảng số đo; chọn vLLM hay transformers |
 | S4 ⚠ | Bản CVAT nhóm cài: log sự kiện có timestamp theo job không? Xuất bằng API nào? `segment_size=1` + gán assignee bằng `cvat-sdk` chạy được không? | 1 task 10 ảnh tạo bằng script, log thời gian xuất ra CSV |
 | S5 ⚠ | Latency trên RTX 4050: YOLO26-s và DINOv3-S ở PyTorch FP32 và TensorRT FP16 (warm-up 50 ảnh, đo P50/P95) | Bảng ms + VRAM; xác nhận ngân sách ≤ 30 ms |
-| S6 ⚠ | Dung lượng cache thật / ảnh (theo C3–C5 thật) → số shard Kaggle cần | Con số GB cho 10.000 ảnh |
+| S6 ✅ | Dung lượng cache thật / ảnh (theo C3–C5 thật) → số shard Kaggle cần | Con số GB cho 10.000 ảnh |
 
 ---
 
@@ -304,7 +304,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
   - [x] **P0-T2** Tải BDD100K val, viết `bdd_labels.py`, tạo `tests/fixtures/` 20 ảnh + nhãn.
 - [ ] **Thử các mô hình, đo tốc độ** · `P0-V2` (TV1, TV3, TV5). **Xong khi:** mỗi spike có ghi chú trong `docs/spikes/` với số đo thật (mục 4), và DINOv3 / VLM / ngân sách latency được chốt hoặc chọn phương án lùi (ROADMAP §6).
   - [x] **P0-T3** Spike S1: `docs/spikes/yolo_neck_and_head_hooks.md` có shape thật + cách lấy 2 head.
-  - [ ] **P0-T4** Spike S2 (DINOv3), S3 (Qwen3-VL trên Kaggle T4). — S3: script + notebook `kaggle/spike_s3_qwen3_vl.ipynb` xong, pipeline chạy thử bằng Qwen3-VL-2B trên RTX 4050 (`docs/spikes/qwen3_vl_on_kaggle_t4.md`); **còn chờ** số đo 8B trên T4. S2: script xong, chờ license DINOv3.
+  - [ ] **P0-T4** Spike S2 (DINOv3), S3 (Qwen3-VL trên Kaggle T4). — S3: script + notebook `kaggle/spike_s3_qwen3_vl.ipynb` xong, pipeline chạy thử bằng Qwen3-VL-2B trên RTX 4050 (`docs/spikes/qwen3_vl_on_kaggle_t4.md`); **còn chờ** số đo 8B trên T4. S2 **xong** 2026-12-07: `(1, 880, 384)`, 0,645 MiB/ảnh fp16, 12 ms PyTorch fp16 (`docs/spikes/dinov3_patch_tokens.md`).
   - [ ] **P0-T6** Spike S5 (latency RTX 4050).
 - [x] **Dựng CVAT, chốt hướng dẫn gán nhãn và cách đo** · `P0-V3` (TV2, cả nhóm). **Xong khi:** S4 tạo task + xuất log thời gian bằng script; quy tắc vẽ và giao thức đo được chốt, ghi mục 13.
   - [x] **P0-T5** Dựng CVAT, spike S4, viết bản nháp `docs/cvat_guideline.md`.
@@ -472,6 +472,7 @@ Ký hiệu tuần theo lộ trình 12 tuần. Owner: TV1 Data&GT · TV2 Pilot CV
 | 2026-12-07 | — | Mục 9 gộp ~40 task thành **16 việc lớn** (`P<phase>-V<n>`), mỗi việc có owner + điều kiện "Xong khi"; task cũ thành **bước** con, **giữ nguyên mã** (`P1-T4`…) để commit và mục 13 vẫn tra được. Một phiên Claude Code = một bước. ROADMAP (Gantt, đường găng, phân công) chuyển sang việc lớn | Kế hoạch và báo cáo mentor bị lẻ tẻ việc nhỏ | Trưởng nhóm |
 | 2026-12-07 | P2-T2 | **Đầu vào VLM**: 2 ảnh/prompt — (1) ảnh gốc + lưới 3×3 có nhãn "row r / column c", (2) cùng ảnh + mọi box pre-label (o2o, conf ≥ τ_pre, lớp map được) viền theo màu lớp, đánh số 1..K theo `box_id`, tag số tránh đè nhau. Prompt `v1` nhắc lại quy tắc guideline (10 lớp, < 10 px bỏ qua, rider/pedestrian, box ôm cả phần bị che). `verdict.boxes[]` = `{mark, verdict ∈ {correct, wrong_class, loose_box, duplicate, false_positive}, new_class}` (prompt `v2`: đổi tên từ `correct_class` vì model chép lớp đang hiện vào trường này) — ánh xạ 1–1 sang nhãn matching tp/cls/loc/dup/fp (box trên GT nhỏ ⇒ `correct`); `missed_per_cell[hàng][cột]` đếm theo tâm vật; `occlusion_level` none/partial/heavy, `scene_difficulty` easy/medium/hard, `lighting` good/dim/dark/glare. Hợp lệ khi đúng schema **và** mỗi mark trả lời đúng một lần, `wrong_class` phải nêu lớp khác lớp đang hiện; câu không hợp lệ được phân loại `no_json` / `schema` (tính cho cổng S3) / `consistency` (tự mâu thuẫn). Mục 7 chưa định nghĩa phần tử `boxes[]` nên đây là lần đầu ghi, không tăng `SCHEMA_VERSION`. Tham số vẽ ở `configs/vlm.yaml` | Phán quyết khớp nhãn matching thì P2-T4 đo độ khớp trực tiếp được | Claude Code (P2-T2), chờ duyệt |
 | 2026-12-07 | P2-T3 | **Chạy VLM thầy**: `--shard i/N` (đánh số từ 1) chia vòng tròn danh sách `image_id` đã sắp; mỗi yêu cầu = (`image_id`, `sample_idx`): `sample_idx` 0 = greedy cho mọi ảnh, 1..2 = lấy mẫu (T 0.7, top-p 0.9) cho **3.000 ảnh cố định theo seed trên toàn bộ ảnh** (không phụ thuộc cách chia shard); greedy chạy hết trước. Ghi JSONL sau mỗi batch (flush + fsync); chạy lại bỏ qua cặp đã có; `--resume-from` chép file phiên Kaggle trước vào; `--time-limit-hours` dừng gọn; **từ chối** file có teacher/prompt khác. Dòng `vlm_labels` thêm `prompt_version`, và `error`, `error_kind`, `raw_text` chỉ khi không hợp lệ (lần đầu ghi file, không tăng `SCHEMA_VERSION`). Tham số ở `configs/vlm.yaml` → `teacher` | Phiên Kaggle ≤ 12 h và hay bị ngắt; greedy trước để hết giờ vẫn đủ mỗi ảnh một câu | Claude Code (P2-T3) |
+| 2026-12-07 | P0-T4 | **S2 đạt → giữ DINOv3 ViT-S/16** (`facebook/dinov3-vits16-pretrain-lvd1689m`, revision `114c1379…`, sha256 trọng số ghi ở `configs/data.yaml` → `dino`). Tiền xử lý: resize thẳng 640×352 (không letterbox), chuẩn hóa ImageNet; patch token = `last_hidden_state[:, 5:]` (bỏ CLS + 4 register) → `(880, 384)`, lưới 22×40; cache lưu CLS + 880 patch fp16 = 0,645 MiB/ảnh. Cache tổng (YOLO + DINO) ≈ 23,7 GB/10k ảnh → 2 shard (S6). Cache và dịch vụ online dùng **cùng một** hàm tiền xử lý | Số đo thật S2 | Claude Code (P0-T4) |
 
 ## 14. Câu hỏi còn mở
 
@@ -492,4 +493,4 @@ Các điểm dưới đây phát hiện khi lập `docs/ROADMAP.md` (chi tiết 
 - [ ] Rider luôn thành `cls` (COCO không có rider): đo tỷ lệ ở P1-T3 trước khi chốt π_max
 - [ ] CQR cho T90 fit trên đâu khi `calib_ids` không có thời gian thật (đề xuất: OOF 5-fold pilot_train)
 - [x] Tam phân vị mật độ box ở P1-T4 tính theo `n_gt` hay số pre-label — chốt `n_gt` ở P1-T4
-- [ ] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2)
+- [ ] License DINOv3 có tương thích repo AGPL và đăng cache lên Kaggle Datasets không (S2) — repo AGPL: **được** (chỉ tải trọng số, không phát tán). Cache trên Kaggle: license không nói rõ → đề xuất dataset **Private** chỉ 5 thành viên + kèm bản license; **chờ trưởng nhóm chốt** trước P2-T1
