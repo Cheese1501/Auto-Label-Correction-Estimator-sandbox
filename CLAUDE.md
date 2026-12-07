@@ -1,76 +1,82 @@
 # CLAUDE.md — ALCE (Auto-Label Correction Estimator)
 
-Dự đoán chất lượng bộ pre-label YOLO26 trên ảnh BDD100K (Q), thời gian người sửa (T, T vẽ mới) và số lỗi, rồi định tuyến ảnh vào Auto-Accept / Correction / Manual. Bộ chấm chính là **LightGBM** (đoán Q + số lỗi từng loại) trên đặc trưng YOLO, hình học, OpenCV, DINOv3 tóm tắt và câu trả lời **Jev** (TypeSafe AI, chạy theo lô); Student (~5M tham số, đặc trưng đóng băng YOLO26 + DINOv3) là biến thể so sánh. VLM đã thử làm "thầy" nhưng không dùng. **Không đo thời gian người** (bỏ 2026-12-07): nhãn BDD là người gán mô phỏng; thời gian = số lỗi × bảng đơn giá lấy từ tài liệu (có khoảng) + phân tích độ nhạy; không có T P90. Chi tiết: PROJECT_PLAN mục 1, 8, 13.
+Với mỗi ảnh BDD100K: YOLO26s (fine-tune trên BDD) sinh pre-label → DINOv3 (đóng băng) cho đặc trưng ảnh → LightGBM đoán chất lượng Q, xác suất có lỗi p_bad và số thao tác ADD/DELETE/RESIZE/RELABEL → bộ mô phỏng chi phí tính C_sửa, C_vẽ-mới → gate quyết định có gọi **Jev** (TypeSafe AI) không → fusion cập nhật ước lượng → policy chọn **ACCEPT / CORRECTION / MANUAL** → CVAT adapter tạo task. **Không dùng người thật**: mọi thời gian là giây mô phỏng từ GT, không phải thời gian đo.
 
-Nguồn sự thật: `PROJECT_PLAN.md` (bất biến mục 2, schema mục 7, matching/target mục 8, các bước mục 9, kiến trúc mục 10, quyết định mục 13, câu hỏi mở mục 14). Lịch: `docs/ROADMAP.md`.
+Nguồn sự thật: `PROJECT_PLAN.md` (plan v2.0, 07/12/2026: taxonomy mục 4, kiến trúc mục 5–6, quy trình mục 7, baseline/metric mục 8, CVAT mục 9, cấu trúc mục 10). Tiến độ: `docs/ROADMAP.md`. Code của plan cũ (Student, VLM teacher, pilot đo thời gian) đã xóa; xem lại bằng tag git `plan-v1-final`.
 
 ## Cấu trúc
 ```
-configs/          YAML theo chủ đề (paths, data, student, vlm, features, ...) + splits.json, pilot_manifest.csv
+configs/        dataset, detector, dinov3, matching, cost_profiles, estimator, routing, jev, cvat, paths
 src/alce/
-  data/           đọc nhãn BDD, class map, YOLO inference, matching, targets, splits, schemas
-  features/       64 thống kê ảnh, cache đặc trưng zarr (YOLO P3/P4/P5 + DINOv3)
-  vlm/            VLM teacher (đã thử ở S3, KHÔNG dùng; giữ để tham khảo)
-  model/          Student: attention, token_geometry, fn_queries, student
-  pilot/          lấy mẫu pilot, gói cho thành viên, CVAT, xuất thời gian (đo thời gian đã bỏ; giữ tham khảo)
-  baseline/       A0 LightGBM (đang mở rộng thành bộ chấm chính, P4-V2)
-  jev/ cost_model/  (chưa code) câu hỏi Jev chạy theo lô; bảng đơn giá + độ nhạy
-  train/          dữ liệu huấn luyện, augment nhãn, stage1 (vòng huấn luyện GĐ1 + MLflow)
-  calibration/    isotonic (q_cal), CRC (τ_accept); CQR (t90_cqr) không dùng nữa
-  evaluation/ routing/ export/   (chưa code)
-  command_line.py lệnh `alce`
-kaggle/           notebook mỏng: clone repo -> gọi `alce ...` -> lưu output
-spikes/           script thử nghiệm Phase 0 (kết quả ghi ở docs/spikes/)
-tests/            pytest; tests/fixtures/bdd/ = 20 ảnh mẫu
+  data/         đọc nhãn BDD, prepare (manifest + GT sạch), splits (nhóm theo session + hash), schema
+  detectors/    train (xuất dataset YOLO, fine-tune, đánh giá), infer (pre-label -> parquet theo phần)
+  matching/     iou, hungarian (gán có dummy), taxonomy (ADD/DELETE/RESIZE/RELABEL/KEEP, điểm Q)
+  simulator/    cost (C_c, C_m, oracle 3 nhánh, chi phí rework), targets
+  features/     handcrafted, dinov3 (global), dense_pooling, extract (theo phần, chạy tiếp được)
+  estimators/   base (LightGBM, PCA trong fold, OOD), estimator (direct / operation, OOF), counts,
+                uncertainty (CQR), probability_calibration (isotonic), fusion
+  judges/       jev_adapter (HTTP, retry, fallback), questions, overlay, cache
+  routing/      policy (3 nhánh + cận Clopper-Pearson), gate, budget, decide
+  annotation/   cvat_adapter, formats
+  evaluation/   metrics, policy_replay (B0–B11), bootstrap, sensitivity
+  pipeline.py   lệnh `alce` = `python -m alce.pipeline`
+dashboard/app.py  Streamlit
+kaggle/         detector_finetune.ipynb, predict_and_features.ipynb (notebook mỏng gọi `alce ...`)
+tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
 ```
 
-## Lệnh
+## Lệnh (thứ tự mục 10.3)
 ```
-pip install -e ".[dev]"            # chạy lại sau khi đổi pyproject.toml hoặc tên module; thêm .[vision] để chạy YOLO/DINO
+pip install -e ".[dev]"             # thêm .[vision] (YOLO/DINOv3), .[cvat], .[dashboard] khi cần
 ruff format . ; ruff check .
-pytest -m "not slow"               # nhanh; `pytest -m slow` khi có dữ liệu BDD + trọng số
-alce --help                        # nhóm: config bdd yolo targets splits features baseline train pilot cvat vlm
-alce config paths
-alce yolo inference --device cuda  # -> outputs/yolo_preds.parquet
-alce targets build                 # -> outputs/targets.parquet
-alce features cache --shard 1/2    # -> cache zarr; `alce features verify-cache` để kiểm
-alce train stage1 --variant A4     # Student GĐ1 -> outputs/stage1/A4_seed0/; --resume-from, --time-limit-hours
-alce vlm run-teacher --shard 1/4    # không dùng (giữ tham khảo)
+pytest -m "not slow"
+alce prepare                        # manifest + GT + chia tập (cần nhãn train + val)
+alce export-yolo-dataset ; alce train-detector --time-limit-hours 11 [--resume-from last.pt]
+alce evaluate-detector              # khóa ngưỡng pre-label trong configs/detector.yaml
+alce predict-detector --shard 1/2   # -> data/predictions/<split>/
+alce build-targets                  # -> data/targets/targets.parquet
+alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
+alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
+alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
+alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
+alce decide ; alce export-cvat --batch-id demo --limit 50
+streamlit run dashboard/app.py
 ```
 
 ## Quy tắc code
 - **Python 3.11** tương thích (Kaggle); CI chạy 3.11 và 3.13. Ruff dòng tối đa 100 ký tự.
-- **Đặt tên đầy đủ, nói rõ làm gì** cho file, hàm, biến, lệnh CLI, khóa config (`load_bdd_labels`, `ground_truth_boxes`). Không viết tắt (`cfg`, `gt`, `img`, `pred`, `infer`, `stats`, `n_`…). Được giữ: thuật ngữ chuẩn (TP/FP/FN, IoU, BDD, YOLO, VLM, NMS, COCO, JSON, CVAT, ONNX, CRC, CQR, o2o/o2m), tên cột schema mục 7 (`tp`, `n_loc`, `bdd_cls`, `cx`, `conf`…), ký hiệu trong plan (`tau_pre`, `q_proxy`, `t_proxy`).
+- **Đặt tên đầy đủ, nói rõ làm gì** cho file, hàm, biến, lệnh CLI, khóa config. Không viết tắt (`cfg`, `gt`, `img`, `pred`, `n_`…). Được giữ: thuật ngữ chuẩn (TP/FP/FN, IoU, BDD, YOLO, CVAT, CQR, OOF, OOD, PCA, API) và tên cột schema mục 7.2 (`n_add`, `proxy_corr`, `oracle_route`, `p_bad`…).
 - Code, comment, docstring, commit message bằng **tiếng Anh**.
-- Đường dẫn chỉ lấy qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; biến `ALCE_PATH_<KHÓA>` ghi đè). Không viết cứng.
-- Tham số đặt trong `configs/*.yaml`, không rải hằng số trong code.
-- Gói nặng (torch, ultralytics, transformers, zarr) import trong hàm hoặc nằm trong extra, để lõi nhẹ.
-- Job dài (Kaggle) phải chạy tiếp được sau khi bị ngắt: checkpoint, `--resume-from`, `--shard i/N`, `--time-limit-hours`.
+- Đường dẫn chỉ qua `alce.configuration.resolve_path(...)` + `configs/paths.yaml` (`ALCE_ENV` = local | kaggle | server; `ALCE_PATH_<KHÓA>` ghi đè). Tham số đặt trong `configs/*.yaml`.
+- Gói nặng (torch, ultralytics, transformers, cvat-sdk, streamlit) import trong hàm hoặc nằm trong extra.
+- Job dài phải chạy tiếp được: ghi theo phần (part file, ghi nguyên tử), `--shard i/N`, `--resume-from`, `--time-limit-hours`.
+
+## Quy tắc chống rò rỉ (plan mục 3.1, 7)
+- GT chỉ dùng để tạo target và chấm offline; đặc trưng, gate, policy, `decide` không đọc GT.
+- Detector chỉ thấy `detector_train`/`detector_val`. Estimator fit trên `estimator_train`; chọn tham số/gate trên `estimator_val`; CQR + cận ACCEPT trên `calibration`; `final_test` (= official val) chạy một lần theo protocol đã khóa.
+- PCA, chuẩn hóa, tham chiếu OOD fit trong từng lần fit (trong fold). Fusion dùng dự đoán OOF.
+- Jev: không gửi GT, target, oracle, tên file chứa nhãn; không tự bịa output; khóa model `jev-1.14.0`.
+- Sau lần `prepare` đầu: dán sha256 chia tập vào `configs/dataset.yaml` (`expected_split_sha256`). Đổi chia tập, ngưỡng matching, bảng chi phí gốc hay ngưỡng pre-label = phải tạo lại target và báo trưởng nhóm.
 
 ## Test
-- Viết test cùng code. Test chạm dữ liệu thật hoặc trọng số: `@pytest.mark.slow` và tự `skip` khi thiếu file. Test cần torch dùng `pytest.importorskip("torch")`.
-- CI chỉ cài `.[dev]` + torch CPU + OpenCV headless: test cần thư viện khác phải `importorskip`.
-
-## Bất biến — không tự ý đổi
-- `splits.json` (I1–I3), schema mục 7 (I8; đổi phải tăng `SCHEMA_VERSION`), class map + ngưỡng kích thước (I6), `tau_pre` (I5), trọng số YOLO đóng băng (I4, kiểm sha256), DINOv3 ghim revision + sha256.
-- Cần đổi: dừng lại, hỏi trưởng nhóm, ghi vào mục 13/14.
+- Viết test cùng code. Test cần dữ liệu thật/trọng số: `@pytest.mark.slow` và tự `skip` khi thiếu. CI chỉ cài `.[dev]` (không torch).
+- Jev và CVAT test bằng transport/đối tượng giả: không bao giờ gọi API thật trong test.
 
 ## Git
 - Trước mỗi commit: `ruff format .`, `ruff check .`, `pytest -m "not slow"` — **chỉ commit khi tất cả qua**.
-- Commit thẳng vào `dev` (`git pull --rebase` trước khi push). `main` chỉ nhận `dev` qua PR ở mốc M0…M6.
-- Commit message: `P4-T2: <mô tả>` (mã bước ở mục 9).
-- Xong một bước: đánh `[x]` ở mục 9, cập nhật bảng "Đang ở đâu" đầu `PROJECT_PLAN.md` (lời thường); quyết định mới ghi mục 13, điều chưa chốt ghi mục 14.
-- Không commit dữ liệu BDD, trọng số, cache, `outputs/`, `.claude/`, `.env`. Ngoại lệ: `tests/fixtures/bdd/`.
+- Commit thẳng vào `dev` (`git pull --rebase` trước khi push). `main` chỉ nhận `dev` qua PR ở mốc V1/V2/V3.
+- Commit message: `W3: <mô tả>` (tuần trong roadmap mục 11.1) hoặc `docs:`/`fix:`.
+- Không commit dữ liệu BDD, trọng số, cache, `data/`, `models/`, `experiments/`, `outputs/`, `.claude/`, `.env`. Ngoại lệ: `tests/fixtures/bdd/`.
 
 ## Lưu ý kỹ thuật đã gặp
-- Xuất ONNX dùng `torch.onnx.export(..., dynamo=False, opset_version=17)`: exporter dynamo lỗi với SDPA có mask.
-- TensorRT 11 chỉ có mạng định kiểu chặt: engine fp16 dựng từ ONNX của model `.half()`. DINOv3 phải giữ LayerNorm + attention ở fp32, nếu không ra NaN. So khớp engine phải đếm NaN/Inf.
-- Không dùng op cần plugin TensorRT (vd RoiAlign — Windows thiếu plugin); RoIAlign của Student viết bằng `grid_sample`.
-- Windows: script Python dài ghi ra file rồi chạy; đặt `PYTHONIOENCODING=utf-8` khi in tiếng Việt/ký tự đặc biệt. Cache Hugging Face ở `E:\huggingface` (`HF_HOME`).
+- YOLO26: dùng API công khai (`model.predict`, `boxes.xyxy/conf/cls`); end-to-end, không NMS. Không giả định có logits.
+- DINOv3 ViT-S/16: `last_hidden_state = [CLS, 4 register, patch]`; resize thẳng 640x352 → lưới 22 x 40. LayerNorm/attention giữ fp32.
+- Jev API: `POST https://api.typesafe.ai/v1/systemone`, header `Authorization: Bearer`, ảnh cần header `TypeSafe-Danger-Zone-Images: true`, ảnh 280–1568 px mỗi cạnh; retry chỉ 429/529.
+- Windows: script Python dài ghi ra file rồi chạy; đặt `PYTHONIOENCODING=utf-8` khi in tiếng Việt. Cache Hugging Face ở `E:\huggingface` (`HF_HOME`).
 - Notebook trong `kaggle/` đang mở trong VS Code có thể bị lưu đè bằng bản cũ: kiểm `git diff` trước khi commit.
-- Kaggle: repo private → clone bằng secret `GITHUB_TOKEN` (xóa khỏi git config ngay sau clone); DINOv3 cần secret `HF_TOKEN`; dataset đặc trưng DINO để Private.
+- Kaggle: repo private → clone bằng secret `GITHUB_TOKEN` (xóa khỏi git config ngay sau clone); DINOv3 cần `HF_TOKEN`; dataset đặc trưng để Private.
 
 ## Làm việc với người dùng
 - Trả lời bằng tiếng Việt, giải thích bằng lời thường.
-- Báo rõ khi cần người dùng làm: tải dữ liệu, mở PR, chạy notebook Kaggle, tạo token/secret (không bao giờ dán token vào chat).
+- Báo rõ khi cần người dùng làm: tải dữ liệu, chạy notebook Kaggle, tạo token/secret (không bao giờ dán token vào chat), dựng CVAT, mở PR.
 - Kaggle: mỗi người chỉ dùng tài khoản của mình.

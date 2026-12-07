@@ -1,0 +1,11 @@
+# GT matching and error taxonomy (PROJECT_PLAN §4.1, §4.2). Research assumptions, not BDD
+# standards; sensitivity runs vary them (§8.4).
+operation_matching:
+  minimum_iou: 0.2               # pairs below this are never matched
+  class_mismatch_penalty: 0.1    # alpha in cost = 1 - IoU + alpha * class_mismatch
+  unmatched_cost: 0.5            # dummy cost per side; 2 x 0.5 > any valid pair cost (<= 0.9 + alpha)
+  keep_iou: 0.85                 # matched with IoU below this -> RESIZE
+quality_matching:
+  minimum_iou: 0.5               # M_correct: same class, IoU >= 0.5, one-to-one
+small_box_short_side_pixels: 32  # pixel deviation reported separately for small boxes
+many_missing_threshold: 3        # "many missing objects" = ADD >= 3 (Jev question, §6.6)

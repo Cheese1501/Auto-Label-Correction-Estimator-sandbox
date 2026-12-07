@@ -2,7 +2,7 @@
 
 Only labels carrying `box2d` are kept (lane / drivable-area polygons are dropped).
 2018 category names are renamed to the plan's names (BDD2018_CATEGORY_RENAMES) so every
-later stage sees exactly BDD_CLASSES (I6).
+later stage sees exactly BDD_CLASSES; rider and pedestrian stay separate (PROJECT_PLAN §3).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from alce.data.class_mapping import BDD_CLASSES
+from alce.data.schema import BDD_CLASSES
 
 BDD2018_CATEGORY_RENAMES = {"person": "pedestrian", "bike": "bicycle", "motor": "motorcycle"}
 BDD_IMAGE_SIZE = (1280, 720)  # every BDD100K image (width, height)

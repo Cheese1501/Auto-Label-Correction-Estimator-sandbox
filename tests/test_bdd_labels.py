@@ -1,4 +1,4 @@
-"""Tests for the BDD100K label reader (P0-T2)."""
+"""Tests for the BDD100K label reader."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from alce.data.bdd_labels import (
     load_bdd_labels,
     select_fixture_image_ids,
 )
-from alce.data.class_mapping import BDD_CLASSES
+from alce.data.schema import BDD_CLASSES
 
 FIXTURE_DIRECTORY = Path(__file__).parent / "fixtures" / "bdd"
 
@@ -111,7 +111,7 @@ def test_box_counts_cover_all_classes(tmp_path):
         make_frame("b.jpg", [make_box_label("bus")]),
     ]
     counts = count_boxes_per_class(load_bdd_labels(write_labels_file(tmp_path, frames)))
-    assert list(counts) == BDD_CLASSES
+    assert tuple(counts) == BDD_CLASSES
     assert counts["car"] == 2 and counts["bus"] == 1 and counts["rider"] == 0
 
 
@@ -171,7 +171,7 @@ def test_committed_fixtures():
 
 
 def _full_validation_images():
-    labels_path = resolve_path("bdd_labels")
+    labels_path = resolve_path("bdd_labels_val")
     if not labels_path.is_file():
         pytest.skip(f"BDD labels not found at {labels_path}")
     return load_bdd_labels(labels_path)
@@ -182,7 +182,7 @@ def test_full_validation_set_matches_reference():
     images = _full_validation_images()
     assert len(images) == 10000
     assert count_boxes_per_class(images) == REFERENCE_VALIDATION_COUNTS_2018
-    images_directory = resolve_path("bdd_images")
+    images_directory = resolve_path("bdd_images_val")
     assert sum(1 for _ in images_directory.glob("*.jpg")) == 10000
     assert all((images_directory / image.file_name).is_file() for image in images)
 

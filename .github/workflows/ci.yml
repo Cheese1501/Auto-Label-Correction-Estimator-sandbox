@@ -19,13 +19,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install
-        run: |
-          # CPU torch so the Student / loss tests run (P4); CUDA wheels are not needed here
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          # OpenCV for the feature cache tests; headless here, while ultralytics brings
-          # opencv-python on dev machines and Kaggle (both in one env would clash)
-          pip install opencv-python-headless
-          pip install -e ".[dev]"
+        run: pip install -e ".[dev]"   # no torch / GPU: detector and DINOv3 tests are skipped
       - name: Lint
         run: |
           ruff check .

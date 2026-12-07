@@ -5,35 +5,33 @@ build-backend = "hatchling.build"
 [project]
 name = "alce"
 version = "0.1.0"
-description = "Auto-Label Correction Estimator: predict pre-label quality and human correction time for BDD100K"
+description = "Auto-Label Correction Estimator: route YOLO26s pre-labels on BDD100K to accept, correction or manual by simulated cost"
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
 # Core stays light: Kaggle already ships torch, so heavy deps live in extras.
-# Versions get pinned after spikes S1–S5 (PROJECT_PLAN §5).
 dependencies = [
     "pyyaml>=6",
-    "pydantic>=2",
     "typer>=0.12",
     "numpy>=1.26",
-    "scipy>=1.11",   # linear_sum_assignment for matching (core logic)
+    "scipy>=1.11",          # Hungarian assignment, Clopper-Pearson bound
     "pandas>=2",
-    "pyarrow>=15",   # parquet data contracts (PROJECT_PLAN §7)
-    "pillow>=10",    # image statistics are computed online too
+    "pyarrow>=15",          # parquet tables (PROJECT_PLAN §7.2)
+    "pillow>=10",
+    "lightgbm>=4",          # estimators (PROJECT_PLAN §6.4)
+    "scikit-learn>=1.4",    # PCA, group folds, metrics
 ]
 
 [project.optional-dependencies]
-# ultralytics pinned: head selection behaviour differs between versions (S1).
-vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers>=4.56", "accelerate", "zarr>=3"]   # transformers 4.56+: DINOv3
-vlm = ["transformers", "accelerate", "bitsandbytes"]
-train = ["lightgbm", "scikit-learn", "mlflow"]
-pilot = ["cvat-sdk==2.74.1"]   # must match the CVAT server version (spike S4)
-export = ["onnx", "onnxscript", "onnxruntime-gpu", "tensorrt-cu13==11.5.0.63"]   # S5: strongly typed fp16
-service = ["fastapi", "uvicorn", "redis", "rq", "psycopg", "prometheus-client"]
-dev = ["pytest>=8", "ruff>=0.6", "lightgbm", "zarr>=3"]   # A0 + feature cache tests run in CI
+# Versions are pinned after the smoke test on the real machine (PROJECT_PLAN §7.3).
+vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers>=4.56", "huggingface_hub"]
+cvat = ["cvat-sdk==2.74.1"]           # must match the CVAT server version
+dashboard = ["streamlit>=1.35"]
+tracking = ["mlflow"]
+dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-alce = "alce.command_line:app"
+alce = "alce.pipeline:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/alce"]

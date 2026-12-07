@@ -16,6 +16,7 @@ htmlcov/
 # --- Secrets ---
 .env
 .env.*
+!.env.example
 *.key
 kaggle.json
 
@@ -24,6 +25,8 @@ kaggle.json
 /data/
 /datasets/
 /outputs/
+/models/
+/experiments/
 /runs/
 /mlruns/
 /mlartifacts/

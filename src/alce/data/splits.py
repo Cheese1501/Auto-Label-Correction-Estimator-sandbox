@@ -1,276 +1,249 @@
-"""splits.json: create once, verify, and guard against leakage (PROJECT_PLAN §2 I1-I3, §7).
+"""Leakage-safe split assignment (PROJECT_PLAN §3.1).
 
-The five id sets are pairwise disjoint and together cover every labelled image:
-pilot (pilot_train + pilot_test), calib, then stage1_val and stage1 from the rest.
-`sha256` covers the sorted id lists only (not `created_at`); the frozen value is also
-recorded in configs/data.yaml so a re-created or edited file is rejected.
+* official val -> final_test (internal test, never reported as the official benchmark);
+* official train -> detector_train / detector_val / estimator_train / estimator_val /
+  calibration by configured shares;
+* a group (recording session = image-name prefix, merged with byte-identical files) never
+  crosses splits; train groups that touch a final_test group are excluded;
+* group-level stratified allocation over weather x time of day x scene x density tertile;
+* MVP: `subset_fraction` < 1 keeps that share of groups in every split, the rest is "unused".
 
-Every train / calibration script must call `assert_no_leak()` before it runs (I3).
+The assignment is deterministic for a seed; its sha256 can be frozen in configs/dataset.yaml.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, fields
-from datetime import UTC, datetime
-from itertools import combinations
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
-import pyarrow as pa
+import pandas as pd
 
-from alce.configuration import configuration_directory, load_configuration
-from alce.data.bdd_labels import BDDImage
-from alce.pilot.sample import STRATUM_SEPARATOR, assign_strata, stratified_sample
+from alce.configuration import load_configuration
+from alce.data.schema import SPLIT_NAMES
 
-SPLIT_NAMES = ("stage1_ids", "stage1_val_ids", "pilot_train_ids", "pilot_test_ids", "calib_ids")
-SPLITS_FILE_NAME = "splits.json"
-STRATUM_COMPONENT_NAMES = ("time of day", "weather", "density (n_gt tertile)")
-
-_FROM_CONFIGURATION = object()
+EXCLUDED_SPLIT = "excluded"  # train image sharing a group or file with the final test
+UNUSED_SPLIT = "unused"  # outside the MVP subset
+ALL_SPLIT_VALUES = (*SPLIT_NAMES, EXCLUDED_SPLIT, UNUSED_SPLIT)
+DENSITY_TERTILE_NAMES = ("low", "mid", "high")
 
 
 class LeakError(Exception):
-    """Image sets that must stay apart share images (I2)."""
+    """Image sets that must stay apart share images, groups or files."""
 
 
 @dataclass(frozen=True)
 class SplitParameters:
     seed: int
-    pilot_image_count: int
-    pilot_test_fraction: float
-    calibration_image_count: int
-    stage1_validation_fraction: float
-    expected_sha256: str | None  # frozen checksum of the committed splits.json
+    official_train_shares: dict[str, float]
+    subset_fraction: float
+    stratify_by: tuple[str, ...]
+    expected_split_sha256: str | None
+    group_separator: str
 
     @classmethod
     def from_configuration(cls) -> SplitParameters:
-        values = load_configuration("data")["splits"]
-        return cls(**{field.name: values[field.name] for field in fields(cls)})
-
-
-@dataclass(frozen=True)
-class Splits:
-    stage1_ids: tuple[str, ...]
-    stage1_val_ids: tuple[str, ...]
-    pilot_train_ids: tuple[str, ...]
-    pilot_test_ids: tuple[str, ...]
-    calib_ids: tuple[str, ...]
-    created_at: str
-    sha256: str
-
-    @classmethod
-    def from_id_lists(
-        cls, id_lists: Mapping[str, Iterable[str]], created_at: str | None = None
-    ) -> Splits:
-        sorted_lists = {name: tuple(sorted(id_lists[name])) for name in SPLIT_NAMES}
+        dataset = load_configuration("dataset")
+        splits = dataset["splits"]
         return cls(
-            **sorted_lists,
-            created_at=created_at or datetime.now(UTC).isoformat(timespec="seconds"),
-            sha256=compute_splits_checksum(sorted_lists),
+            seed=int(splits["seed"]),
+            official_train_shares={k: float(v) for k, v in splits["official_train_shares"].items()},
+            subset_fraction=float(splits["subset_fraction"]),
+            stratify_by=tuple(splits["stratify_by"]),
+            expected_split_sha256=splits.get("expected_split_sha256"),
+            group_separator=str(dataset["group_separator"]),
         )
 
-    def id_lists(self) -> dict[str, tuple[str, ...]]:
-        return {name: getattr(self, name) for name in SPLIT_NAMES}
 
-    def all_image_ids(self) -> set[str]:
-        return {image_id for ids in self.id_lists().values() for image_id in ids}
+class _UnionFind:
+    def __init__(self, items: Iterable[str]):
+        self.parent = {item: item for item in items}
+
+    def find(self, item: str) -> str:
+        root = item
+        while self.parent[root] != root:
+            root = self.parent[root]
+        while self.parent[item] != root:
+            self.parent[item], item = root, self.parent[item]
+        return root
+
+    def union(self, first: str, second: str) -> None:
+        first_root, second_root = self.find(first), self.find(second)
+        if first_root != second_root:
+            # smallest name wins: the group id does not depend on input order
+            low, high = sorted((first_root, second_root))
+            self.parent[high] = low
 
 
-def compute_splits_checksum(id_lists: Mapping[str, Iterable[str]]) -> str:
-    canonical = json.dumps(
-        {name: sorted(id_lists[name]) for name in SPLIT_NAMES},
-        sort_keys=True,
-        separators=(",", ":"),
+def assign_group_ids(image_ids: Sequence[str], sha256s: Sequence[str], separator: str) -> list[str]:
+    """Session prefix groups, merged when two images have identical bytes."""
+    prefixes = [image_id.split(separator)[0] for image_id in image_ids]
+    union_find = _UnionFind(set(prefixes))
+    first_prefix_by_hash: dict[str, str] = {}
+    for prefix, sha256 in zip(prefixes, sha256s, strict=True):
+        if sha256 in first_prefix_by_hash:
+            union_find.union(first_prefix_by_hash[sha256], prefix)
+        else:
+            first_prefix_by_hash[sha256] = prefix
+    return [union_find.find(prefix) for prefix in prefixes]
+
+
+def density_tertiles(ground_truth_counts: Sequence[int]) -> list[str]:
+    values = np.asarray(ground_truth_counts, dtype=np.float64)
+    if len(values) == 0:
+        return []
+    lower, upper = np.quantile(values, [1 / 3, 2 / 3])
+    return np.where(
+        values <= lower,
+        DENSITY_TERTILE_NAMES[0],
+        np.where(values <= upper, DENSITY_TERTILE_NAMES[1], DENSITY_TERTILE_NAMES[2]),
+    ).tolist()
+
+
+def _allocate_groups(
+    groups: pd.DataFrame, shares: Mapping[str, float], random_generator: np.random.Generator
+) -> dict[str, str]:
+    """groups: columns group_id, stratum, size. Greedy largest-deficit allocation per stratum,
+    groups shuffled first, so each split gets ~its share of every stratum in images."""
+    split_names = list(shares)
+    share_values = np.array([shares[name] for name in split_names], dtype=np.float64)
+    if share_values.min() < 0 or not np.isclose(share_values.sum(), 1.0, atol=1e-4):
+        raise ValueError(f"split shares must be non-negative and sum to 1, got {dict(shares)}")
+    share_values = share_values / share_values.sum()
+    assignment = {}
+    for _, stratum_groups in groups.sort_values("group_id").groupby("stratum", sort=True):
+        order = random_generator.permutation(len(stratum_groups))
+        counts = np.zeros(len(split_names))
+        for position in order:
+            group = stratum_groups.iloc[position]
+            total = counts.sum() + group["size"]
+            deficit = share_values * total - counts
+            chosen = int(np.argmax(deficit))
+            counts[chosen] += group["size"]
+            assignment[group["group_id"]] = split_names[chosen]
+    return assignment
+
+
+def assign_splits(
+    manifest: pd.DataFrame, ground_truth_counts: Sequence[int], parameters: SplitParameters
+) -> pd.DataFrame:
+    """Return a copy of the manifest with `group_id` and `split` columns."""
+    manifest = manifest.copy()
+    manifest["group_id"] = assign_group_ids(
+        manifest["image_id"].tolist(), manifest["sha256"].tolist(), parameters.group_separator
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def validate_splits(splits: Splits) -> None:
-    """Raise LeakError on duplicated / shared ids, ValueError on a checksum mismatch."""
-    id_lists = splits.id_lists()
-    for name, ids in id_lists.items():
-        if len(set(ids)) != len(ids):
-            raise LeakError(f"{name} contains duplicated image ids")
-    for first_name, second_name in combinations(SPLIT_NAMES, 2):
-        shared = set(id_lists[first_name]) & set(id_lists[second_name])
-        if shared:
-            raise LeakError(
-                f"{first_name} and {second_name} share {len(shared)} images, "
-                f"e.g. {sorted(shared)[:3]}"
+    attribute_columns = [name for name in parameters.stratify_by if name != "density"]
+    strata = manifest[attribute_columns].astype(str).agg("|".join, axis=1)
+    if "density" in parameters.stratify_by:
+        density = pd.Series(index=manifest.index, dtype=object)
+        for _, rows in manifest.groupby("official_split"):
+            density.loc[rows.index] = density_tertiles(
+                np.asarray(ground_truth_counts)[manifest.index.get_indexer(rows.index)]
             )
-    actual_checksum = compute_splits_checksum(id_lists)
-    if actual_checksum != splits.sha256:
-        raise ValueError(f"splits sha256 {splits.sha256} != content sha256 {actual_checksum}")
-
-
-def build_strata(images: Sequence[BDDImage], targets: pa.Table) -> dict[str, str]:
-    """image_id -> stratum from BDD attributes and `n_gt` of targets.parquet."""
-    ground_truth_count_by_image = dict(
-        zip(targets["image_id"].to_pylist(), targets["n_gt"].to_pylist(), strict=True)
-    )
-    labelled_image_ids = {image.image_id for image in images}
-    if set(ground_truth_count_by_image) != labelled_image_ids:
-        raise ValueError("targets.parquet does not cover exactly the labelled images")
-    return assign_strata(
-        [image.image_id for image in images],
-        [image.time_of_day for image in images],
-        [image.weather for image in images],
-        [ground_truth_count_by_image[image.image_id] for image in images],
-    )
-
-
-def create_splits(
-    strata: Mapping[str, str], parameters: SplitParameters, created_at: str | None = None
-) -> Splits:
-    """Stratified partition of every image in `strata` (image_id -> stratum)."""
+        strata = strata + "|" + density.astype(str)
+    manifest["_stratum"] = strata
     random_generator = np.random.default_rng(parameters.seed)
-    remaining = set(strata)
 
-    pilot_ids = stratified_sample(
-        sorted(remaining), strata, parameters.pilot_image_count, random_generator
-    )
-    pilot_test_count = round(parameters.pilot_image_count * parameters.pilot_test_fraction)
-    pilot_test_ids = stratified_sample(pilot_ids, strata, pilot_test_count, random_generator)
-    pilot_train_ids = sorted(set(pilot_ids) - set(pilot_test_ids))
-    remaining -= set(pilot_ids)
+    test_mask = manifest["official_split"] == "val"
+    test_groups = set(manifest.loc[test_mask, "group_id"])
+    manifest["split"] = None
+    leaked = ~test_mask & manifest["group_id"].isin(test_groups)
+    manifest.loc[leaked, "split"] = EXCLUDED_SPLIT
 
-    calib_ids = stratified_sample(
-        sorted(remaining), strata, parameters.calibration_image_count, random_generator
-    )
-    remaining -= set(calib_ids)
-
-    stage1_val_count = round(len(remaining) * parameters.stage1_validation_fraction)
-    stage1_val_ids = stratified_sample(
-        sorted(remaining), strata, stage1_val_count, random_generator
-    )
-    stage1_ids = sorted(remaining - set(stage1_val_ids))
-
-    splits = Splits.from_id_lists(
-        {
-            "stage1_ids": stage1_ids,
-            "stage1_val_ids": stage1_val_ids,
-            "pilot_train_ids": pilot_train_ids,
-            "pilot_test_ids": pilot_test_ids,
-            "calib_ids": calib_ids,
-        },
-        created_at=created_at,
-    )
-    validate_splits(splits)
-    return splits
-
-
-def default_splits_path() -> Path:
-    return configuration_directory() / SPLITS_FILE_NAME
+    fraction = parameters.subset_fraction
+    if not 0 < fraction <= 1:
+        raise ValueError("subset_fraction must be in (0, 1]")
+    pools = {
+        "test": (test_mask, {"final_test": fraction}),
+        "train": (
+            ~test_mask & ~leaked,
+            {name: share * fraction for name, share in parameters.official_train_shares.items()},
+        ),
+    }
+    for pool_mask, shares in pools.values():
+        if fraction < 1:
+            shares = {**shares, UNUSED_SPLIT: 1 - sum(shares.values())}
+        rows = manifest[pool_mask]
+        if rows.empty:
+            continue
+        groups = (
+            rows.sort_values("image_id")
+            .groupby("group_id", sort=True)
+            .agg(stratum=("_stratum", "first"), size=("image_id", "size"))
+            .reset_index()
+        )
+        allocation = _allocate_groups(groups, shares, random_generator)
+        manifest.loc[pool_mask, "split"] = rows["group_id"].map(allocation)
+    manifest = manifest.drop(columns="_stratum")
+    check_split_integrity(manifest)
+    return manifest
 
 
-def write_splits(splits: Splits, path: Path) -> None:
-    """Write splits.json; never overwrites (I1: created once)."""
-    validate_splits(splits)
-    path = Path(path)
-    if path.exists():
-        raise FileExistsError(f"{path} already exists; splits.json is created once (I1)")
-    content = {name: list(ids) for name, ids in splits.id_lists().items()}
-    content["created_at"] = splits.created_at
-    content["sha256"] = splits.sha256
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as file:
-        json.dump(content, file, indent=1)
-        file.write("\n")
+def split_assignment_sha256(manifest: pd.DataFrame) -> str:
+    lines = sorted(f"{row.image_id}\t{row.split}" for row in manifest.itertuples())
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def load_splits(path: Path | None = None, expected_sha256: object = _FROM_CONFIGURATION) -> Splits:
-    """Read and validate splits.json. `expected_sha256` defaults to the frozen value in
-    configs/data.yaml; pass None to skip that check (tests, first creation)."""
-    path = Path(path) if path else default_splits_path()
-    with path.open(encoding="utf-8") as file:
-        content = json.load(file)
-    splits = Splits(
-        **{name: tuple(content[name]) for name in SPLIT_NAMES},
-        created_at=content["created_at"],
-        sha256=content["sha256"],
-    )
-    validate_splits(splits)
-    if expected_sha256 is _FROM_CONFIGURATION:
-        expected_sha256 = SplitParameters.from_configuration().expected_sha256
-    if expected_sha256 is not None and splits.sha256 != expected_sha256:
-        raise ValueError(f"{path}: sha256 {splits.sha256} != frozen sha256 {expected_sha256} (I1)")
-    return splits
+def check_split_integrity(manifest: pd.DataFrame) -> None:
+    """Raise LeakError if an image, group or identical file spans two used splits."""
+    unknown = set(manifest["split"].dropna()) - set(ALL_SPLIT_VALUES)
+    if unknown or manifest["split"].isna().any():
+        raise ValueError(f"invalid split values: {sorted(map(str, unknown))} or missing")
+    if manifest["image_id"].duplicated().any():
+        raise LeakError("duplicated image ids in the manifest")
+    used = manifest[manifest["split"].isin(SPLIT_NAMES)]
+    for column in ("group_id", "sha256"):
+        splits_per_value = used.groupby(column)["split"].nunique()
+        crossing = splits_per_value[splits_per_value > 1]
+        if len(crossing):
+            raise LeakError(
+                f"{len(crossing)} {column} values span several splits, e.g. "
+                f"{crossing.index[:3].tolist()}"
+            )
+
+
+def image_ids_of(manifest: pd.DataFrame, split_name: str) -> list[str]:
+    if split_name not in SPLIT_NAMES:
+        raise ValueError(f"unknown split '{split_name}'; expected one of {SPLIT_NAMES}")
+    return sorted(manifest.loc[manifest["split"] == split_name, "image_id"])
 
 
 def assert_no_leak(
-    fitting_image_ids: Iterable[str],
-    splits: Splits | None = None,
-    forbidden_split_names: Sequence[str] = ("pilot_test_ids",),
+    fitting_image_ids: Iterable[str], manifest: pd.DataFrame, forbidden_splits: Sequence[str]
 ) -> None:
-    """Raise LeakError if any image used for fitting (training, hyperparameters,
-    coefficients, calibration, thresholds) lies in a forbidden split (I2, I3).
-    Without `splits`, the committed splits.json is loaded and checked against its
-    frozen sha256."""
-    unknown = set(forbidden_split_names) - set(SPLIT_NAMES)
+    """Raise LeakError if any image used for fitting lies in a forbidden split."""
+    split_by_image = dict(zip(manifest["image_id"], manifest["split"], strict=True))
+    fitting = set(fitting_image_ids)
+    unknown = fitting - set(split_by_image)
     if unknown:
-        raise ValueError(f"unknown split names {sorted(unknown)}; expected {SPLIT_NAMES}")
-    splits = splits if splits is not None else load_splits()
-    validate_splits(splits)
-    fitting_image_ids = set(fitting_image_ids)
-    for name in forbidden_split_names:
-        leaked = fitting_image_ids & set(getattr(splits, name))
-        if leaked:
-            raise LeakError(
-                f"{len(leaked)} fitting images are in {name}, e.g. {sorted(leaked)[:3]} (I2)"
-            )
-
-
-def summarize_splits(splits: Splits, strata: Mapping[str, str]) -> str:
-    """Sizes and stratum-component shares per split vs the whole set (P1-T4 'done' check)."""
-    groups = {"all": sorted(strata)}
-    groups["pilot"] = sorted((*splits.pilot_train_ids, *splits.pilot_test_ids))
-    groups.update(splits.id_lists())
-    column_names = list(groups)
-    lines = [f"sha256: {splits.sha256}  created_at: {splits.created_at}"]
-    lines.append("sizes: " + "  ".join(f"{name} {len(ids)}" for name, ids in groups.items()))
-
-    for component_index, component_name in enumerate(STRATUM_COMPONENT_NAMES):
-        shares = {
-            name: _component_shares(ids, strata, component_index) for name, ids in groups.items()
-        }
-        values = sorted(shares["all"], key=lambda value: -shares["all"][value])
-        lines.append(f"{component_name} (% of images):")
-        lines.append(f"  {'':<14}" + "".join(f"{name[:15]:>16}" for name in column_names))
-        for value in values:
-            lines.append(
-                f"  {value[:14]:<14}"
-                + "".join(f"{100 * shares[name].get(value, 0.0):>16.1f}" for name in column_names)
-            )
-        largest_gap = max(
-            abs(shares["pilot"].get(value, 0.0) - shares["all"][value]) for value in values
+        raise LeakError(f"{len(unknown)} fitting images are not in the manifest")
+    leaked = [image_id for image_id in fitting if split_by_image[image_id] in forbidden_splits]
+    if leaked:
+        raise LeakError(
+            f"{len(leaked)} fitting images are in forbidden splits {list(forbidden_splits)}, "
+            f"e.g. {sorted(leaked)[:3]}"
         )
-        lines.append(f"  largest pilot vs all gap: {100 * largest_gap:.2f} percentage points")
 
-    population_shares = _stratum_shares(groups["all"], strata)
-    pilot_shares = _stratum_shares(groups["pilot"], strata)
-    total_variation = 0.5 * sum(
-        abs(pilot_shares.get(stratum, 0.0) - share) for stratum, share in population_shares.items()
-    )
+
+def summarize_splits(manifest: pd.DataFrame) -> str:
+    lines = [f"split sha256: {split_assignment_sha256(manifest)}"]
+    counts = manifest["split"].value_counts()
     lines.append(
-        f"full strata: {len(population_shares)} in all, {len(pilot_shares)} in pilot; "
-        f"total variation distance pilot vs all = {total_variation:.3f}"
+        "images: " + ", ".join(f"{name} {int(counts.get(name, 0))}" for name in ALL_SPLIT_VALUES)
     )
+    for attribute in ("time_of_day", "weather"):
+        shares = defaultdict(dict)
+        for split_name, rows in manifest.groupby("split"):
+            for value, share in rows[attribute].value_counts(normalize=True).items():
+                shares[value][split_name] = share
+        lines.append(f"{attribute} (% of images per split):")
+        for value in sorted(shares):
+            cells = "  ".join(
+                f"{name} {100 * shares[value].get(name, 0.0):5.1f}"
+                for name in SPLIT_NAMES
+                if name in counts
+            )
+            lines.append(f"  {value:<14} {cells}")
     return "\n".join(lines)
-
-
-def _component_shares(
-    image_ids: Sequence[str], strata: Mapping[str, str], component_index: int
-) -> dict[str, float]:
-    counts = Counter(
-        strata[image_id].split(STRATUM_SEPARATOR)[component_index] for image_id in image_ids
-    )
-    return {value: count / len(image_ids) for value, count in counts.items()}
-
-
-def _stratum_shares(image_ids: Sequence[str], strata: Mapping[str, str]) -> dict[str, float]:
-    counts = Counter(strata[image_id] for image_id in image_ids)
-    return {stratum: count / len(image_ids) for stratum, count in counts.items()}

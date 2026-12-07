@@ -1,0 +1,156 @@
+"""End-to-end run of the CLI stages on the 20 fixture images (PROJECT_PLAN §10.4).
+
+The detector and DINOv3 are replaced by perturbed GT pre-labels and handcrafted features only,
+so it runs on CPU in CI. Each fixture image is reused under several ids to reach 60 images.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as parquet
+import pytest
+from typer.testing import CliRunner
+
+from alce.data.bdd_labels import load_bdd_labels
+from alce.data.prepare import build_manifest_and_ground_truth
+from alce.data.schema import GROUND_TRUTH_SCHEMA, MANIFEST_SCHEMA
+from alce.detectors.infer import prediction_rows, to_predictions_table
+from alce.pipeline import app
+
+FIXTURE_DIRECTORY = Path(__file__).parent / "fixtures" / "bdd"
+SPLIT_PLAN = (
+    ["estimator_train"] * 36 + ["estimator_val"] * 8 + ["calibration"] * 8 + ["final_test"] * 8
+)
+
+
+def perturbed_predictions(ground_truth: pd.DataFrame, image_id: str, seed: int) -> pd.DataFrame:
+    random_generator = np.random.default_rng(seed)
+    boxes = ground_truth[["x1", "y1", "x2", "y2"]].to_numpy(float)
+    classes = ground_truth["class_id"].to_numpy(int)
+    keep = random_generator.random(len(boxes)) > 0.2 * (seed % 3)  # ADD on some images
+    boxes = boxes[keep] + random_generator.normal(0, 2 + 3 * (seed % 2), size=(keep.sum(), 4))
+    classes = classes[keep].copy()
+    if len(classes) and seed % 4 == 0:
+        classes[0] = (classes[0] + 1) % 10  # RELABEL
+    if seed % 5 == 0:
+        boxes = np.vstack([boxes, [[600, 300, 700, 400]]])  # DELETE
+        classes = np.append(classes, 2)
+    confidences = random_generator.uniform(0.3, 0.95, len(classes))
+    below = np.array([[50, 50, 80, 90]]), np.array([0.1]), np.array([0])
+    return prediction_rows(
+        image_id,
+        np.vstack([boxes, below[0]]),
+        np.concatenate([confidences, below[1]]),
+        np.concatenate([classes, below[2]]),
+        0.25,
+        "test-detector",
+        1280,
+        720,
+    )
+
+
+@pytest.fixture(scope="module")
+def workspace(tmp_path_factory):
+    root = tmp_path_factory.mktemp("alce")
+    images = load_bdd_labels(FIXTURE_DIRECTORY / "labels.json")
+    manifest, ground_truth, _ = build_manifest_and_ground_truth(
+        {"val": images}, {"val": FIXTURE_DIRECTORY / "images"}
+    )
+    manifest_rows, ground_truth_rows, prediction_frames = [], [], {}
+    for index, split_name in enumerate(SPLIT_PLAN):
+        source = manifest.iloc[index % len(manifest)]
+        image_id = f"session{index // 2:03d}-{index:04d}"
+        manifest_rows.append(
+            source.to_dict()
+            | {"image_id": image_id, "split": split_name, "group_id": f"session{index // 2:03d}",
+               "sha256": f"{source['sha256'][:56]}{index:08d}"}
+        )  # fmt: skip
+        source_boxes = ground_truth[ground_truth["image_id"] == source["image_id"]]
+        ground_truth_rows.append(source_boxes.assign(image_id=image_id))
+        prediction_frames.setdefault(split_name, []).append(
+            perturbed_predictions(source_boxes, image_id, seed=index)
+        )
+    data = root / "data"
+    (data / "manifests").mkdir(parents=True)
+    (data / "targets").mkdir(parents=True)
+    parquet.write_table(
+        pa.Table.from_pandas(
+            pd.DataFrame(manifest_rows)[MANIFEST_SCHEMA.names], MANIFEST_SCHEMA,
+            preserve_index=False,
+        ),
+        data / "manifests" / "manifest.parquet",
+    )  # fmt: skip
+    parquet.write_table(
+        pa.Table.from_pandas(
+            pd.concat(ground_truth_rows), GROUND_TRUTH_SCHEMA, preserve_index=False
+        ),
+        data / "targets" / "ground_truth.parquet",
+    )
+    for split_name, frames in prediction_frames.items():
+        directory = data / "predictions" / split_name
+        directory.mkdir(parents=True)
+        parquet.write_table(
+            to_predictions_table(pd.concat(frames, ignore_index=True)),
+            directory / "part-00000.parquet",
+        )
+    return root
+
+
+def run(arguments, root, monkeypatch):
+    monkeypatch.setenv("ALCE_PATH_DATA", str(root / "data"))
+    monkeypatch.setenv("ALCE_PATH_MODELS", str(root / "models"))
+    monkeypatch.setenv("ALCE_PATH_EXPERIMENTS", str(root / "experiments"))
+    result = CliRunner().invoke(app, arguments, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+def test_pipeline_runs_end_to_end(workspace, monkeypatch):
+    root = workspace
+    output = run(["build-targets"], root, monkeypatch)
+    assert "oracle routes" in output
+    targets = parquet.read_table(root / "data" / "targets" / "targets.parquet").to_pandas()
+    assert len(targets) == 60
+    np.testing.assert_array_equal(
+        targets["n_gt"], targets["n_pred"] - targets["n_delete"] + targets["n_add"]
+    )
+
+    run(["extract-features", "--no-with-dinov3"], root, monkeypatch)
+    run(["train-estimator", "--variants", "B4_direct,B5_operation"], root, monkeypatch)
+    for variant in ("B4_direct", "B5_operation"):
+        directory = root / "models" / "estimator" / variant
+        assert (directory / "estimator.pkl").is_file()
+        assert (directory / "predictions_final_test.parquet").is_file()
+        out_of_fold = parquet.read_table(directory / "out_of_fold_estimator_train.parquet")
+        assert out_of_fold.num_rows == 36
+
+    run(["tune-gate", "--variant", "B5_operation"], root, monkeypatch)
+    locked_path = root / "models" / "policy" / "locked_policy.json"
+    assert json.loads(locked_path.read_text(encoding="utf-8"))["fusion_enabled"] is False
+
+    output = run(["calibrate"], root, monkeypatch)
+    locked = json.loads(locked_path.read_text(encoding="utf-8"))
+    # 8 calibration images cannot support ACCEPT (minimum 30 accepted): it is switched off
+    assert locked["policy"]["accept_enabled"] is False
+    assert locked["delta_interval"]["calibration_count"] == 8
+
+    output = run(["evaluate", "--resamples", "50"], root, monkeypatch)
+    results = pd.read_csv(root / "experiments" / "final_test" / "policy_results.csv")
+    methods = set(results["method"])
+    assert {"B0_always_manual", "B1_always_correction", "B11_oracle", "B5_operation"} <= methods
+    oracle = results.set_index("method").loc["B11_oracle"]
+    assert oracle["regret"] == pytest.approx(0.0)
+    assert (results["cost_per_image"] >= oracle["cost_per_image"] - 1e-9).all()
+
+    run(["sensitivity"], root, monkeypatch)
+    assert (
+        root / "experiments" / "final_test" / "sensitivity" / "summary_B5_operation.json"
+    ).is_file()
+
+    run(["decide"], root, monkeypatch)
+    decisions = parquet.read_table(root / "data" / "decisions" / "decisions_final_test.parquet")
+    assert decisions.num_rows == 8
+    assert "ACCEPT" not in set(decisions.column("route").to_pylist())

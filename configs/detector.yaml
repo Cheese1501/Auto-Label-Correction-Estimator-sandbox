@@ -1,0 +1,25 @@
+# YOLO26s pre-label detector (PROJECT_PLAN §6.1). Fine-tuned on detector_train only;
+# checkpoint chosen on detector_val. Thresholds below are locked after detector validation.
+pretrained_file: yolo26s.pt
+pretrained_sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
+
+train:
+  image_size: 640
+  epochs: 50
+  batch_size: 16
+  seed: 42
+  patience: 20          # early stopping on detector_val mAP
+  workers: 4
+  project: detector     # under paths.models
+  run_name: yolo26s_bdd
+  cache_images: false
+
+predict:
+  image_size: 640
+  batch_size: 32
+  maximum_detections: 300
+  store_confidence_threshold: 0.05     # boxes below the pre-label threshold are kept as features
+  prelabel_confidence_threshold: 0.25  # locked after comparing the thresholds below
+  rows_per_part: 2000                  # parquet part size = resume unit
+
+confidence_thresholds_to_compare: [0.15, 0.25, 0.4, 0.5]

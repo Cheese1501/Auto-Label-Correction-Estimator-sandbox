@@ -1,0 +1,1055 @@
+"""Stage-by-stage pipeline CLI (PROJECT_PLAN §10.3): `python -m alce.pipeline <stage>` or `alce`.
+
+Data layout under paths.data:
+  manifests/manifest.parquet              inference store: no GT counts
+  targets/ground_truth.parquet            target store: GT boxes (offline only)
+  targets/targets.parquet                 operation / quality / cost targets
+  yolo_dataset/                           detector_train + detector_val only
+  predictions/<split>/part-*.parquet      frozen pre-labels
+  features/<split>/part-*.parquet
+  jev/jev_cache.jsonl
+Models under paths.models (estimator/<variant>/, fusion/<variant>/, policy/locked_policy.json),
+reports under paths.experiments.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as parquet
+import typer
+
+from alce.configuration import (
+    current_environment,
+    environment_paths,
+    list_configuration_names,
+    load_configuration,
+    resolve_path,
+)
+from alce.data.schema import (
+    ESTIMATOR_SPLITS,
+    GROUND_TRUTH_SCHEMA,
+    MANIFEST_SCHEMA,
+    SPLIT_NAMES,
+)
+
+app = typer.Typer(help="ALCE pipeline: BDD100K pre-label quality, cost and routing.")
+config_app = typer.Typer(help="Inspect configuration.")
+app.add_typer(config_app, name="config")
+
+ShardOption = Annotated[str, typer.Option(help="i/N: process the i-th of N slices of images")]
+DeviceOption = Annotated[str, typer.Option(help="cuda device index, 'cpu' or 'cuda'")]
+
+
+# --- helpers -------------------------------------------------------------------------------------
+
+
+def data_path(*parts: str) -> Path:
+    return resolve_path("data").joinpath(*parts)
+
+
+def model_path(*parts: str) -> Path:
+    return resolve_path("models").joinpath(*parts)
+
+
+def experiment_path(*parts: str) -> Path:
+    return resolve_path("experiments").joinpath(*parts)
+
+
+def read_table(path: Path) -> pd.DataFrame:
+    if not Path(path).exists():
+        raise typer.BadParameter(f"{path} is missing: run the earlier stage first")
+    return parquet.read_table(path).to_pandas()
+
+
+def write_table(frame: pd.DataFrame, path: Path, schema: pa.Schema | None = None) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = pa.Table.from_pandas(frame, schema=schema, preserve_index=False)
+    temporary = path.with_suffix(".tmp")
+    parquet.write_table(table, temporary)
+    temporary.replace(path)
+
+
+def write_json(value, path: Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=1, default=_json_default), encoding="utf-8")
+
+
+def _json_default(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    return str(value)
+
+
+def parse_shard(shard: str) -> tuple[int, int]:
+    index, count = (int(value) for value in shard.split("/"))
+    if not 1 <= index <= count:
+        raise typer.BadParameter("shard must be i/N with 1 <= i <= N")
+    return index, count
+
+
+def shard_rows(frame: pd.DataFrame, shard: str) -> pd.DataFrame:
+    index, count = parse_shard(shard)
+    frame = frame.sort_values("image_id").reset_index(drop=True)
+    return frame.iloc[index - 1 :: count]
+
+
+def parse_splits(value: str) -> list[str]:
+    names = [name.strip() for name in value.split(",") if name.strip()]
+    unknown = set(names) - set(SPLIT_NAMES)
+    if unknown:
+        raise typer.BadParameter(f"unknown splits {sorted(unknown)}; expected {SPLIT_NAMES}")
+    return names
+
+
+def load_manifest() -> pd.DataFrame:
+    return read_table(data_path("manifests", "manifest.parquet"))
+
+
+def load_predictions(split_name: str) -> pd.DataFrame:
+    from alce.detectors.infer import read_parts
+
+    return read_parts(data_path("predictions", split_name))
+
+
+def aligned(features: pd.DataFrame, other: pd.DataFrame) -> pd.DataFrame:
+    """Rows of `other` in the order of features.image_id (1:1, all present)."""
+    indexed = other.set_index("image_id")
+    missing = set(features["image_id"]) - set(indexed.index)
+    if missing:
+        raise ValueError(f"{len(missing)} images lack rows, e.g. {sorted(missing)[:3]}")
+    return indexed.loc[features["image_id"]].reset_index()
+
+
+def stop(message: str) -> None:
+    typer.echo(message, err=True)
+    raise typer.Exit(1)
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+# --- config --------------------------------------------------------------------------------------
+
+
+@config_app.command("list")
+def config_list() -> None:
+    for name in list_configuration_names():
+        typer.echo(name)
+
+
+@config_app.command("show")
+def config_show(name: str) -> None:
+    typer.echo(json.dumps(load_configuration(name), indent=1, ensure_ascii=False))
+
+
+@config_app.command("paths")
+def config_paths() -> None:
+    typer.echo(f"ALCE_ENV={current_environment()}")
+    for key in environment_paths():
+        path = resolve_path(key)
+        typer.echo(f"{key:<20} {'ok ' if path.exists() else '-- '} {path}")
+
+
+# --- 1. data -------------------------------------------------------------------------------------
+
+
+@app.command()
+def prepare(
+    worker_count: int = 8,
+    official_splits: Annotated[str, typer.Option(help="train,val")] = "train,val",
+) -> None:
+    """Inventory images + labels, clean GT, group / stratify and assign leakage-safe splits."""
+    from alce.data.bdd_labels import load_bdd_labels
+    from alce.data.prepare import build_manifest_and_ground_truth, ground_truth_count_per_image
+    from alce.data.splits import (
+        SplitParameters,
+        assign_splits,
+        split_assignment_sha256,
+        summarize_splits,
+    )
+
+    names = [name.strip() for name in official_splits.split(",")]
+    images = {name: load_bdd_labels(resolve_path(f"bdd_labels_{name}")) for name in names}
+    directories = {name: resolve_path(f"bdd_images_{name}") for name in names}
+    manifest, ground_truth, report = build_manifest_and_ground_truth(
+        images, directories, worker_count=worker_count, show_progress=True
+    )
+    typer.echo(report.summary())
+    parameters = SplitParameters.from_configuration()
+    manifest = assign_splits(
+        manifest, ground_truth_count_per_image(manifest, ground_truth).tolist(), parameters
+    )
+    checksum = split_assignment_sha256(manifest)
+    if parameters.expected_split_sha256 and checksum != parameters.expected_split_sha256:
+        stop(
+            f"split sha256 {checksum} != frozen {parameters.expected_split_sha256} in "
+            "configs/dataset.yaml: data or settings changed"
+        )
+    manifest = manifest[MANIFEST_SCHEMA.names]
+    write_table(manifest, data_path("manifests", "manifest.parquet"), MANIFEST_SCHEMA)
+    write_table(ground_truth, data_path("targets", "ground_truth.parquet"), GROUND_TRUTH_SCHEMA)
+    summary = summarize_splits(manifest)
+    data_path("manifests", "preparation_report.txt").write_text(
+        report.summary() + "\n" + summary + "\n", encoding="utf-8"
+    )
+    typer.echo(summary)
+    if not parameters.expected_split_sha256:
+        typer.echo(f"freeze it: set splits.expected_split_sha256: {checksum} in dataset.yaml")
+
+
+# --- 2. detector ---------------------------------------------------------------------------------
+
+
+@app.command("export-yolo-dataset")
+def export_yolo_dataset_command() -> None:
+    """YOLO-format images/labels for detector_train / detector_val only."""
+    from alce.detectors.train import export_yolo_dataset
+
+    data_file = export_yolo_dataset(
+        load_manifest(),
+        read_table(data_path("targets", "ground_truth.parquet")),
+        data_path("yolo_dataset"),
+    )
+    typer.echo(f"wrote {data_file}")
+
+
+@app.command("train-detector")
+def train_detector_command(
+    device: DeviceOption = "0",
+    resume_from: Annotated[Path | None, typer.Option(help="last.pt of an earlier run")] = None,
+    time_limit_hours: Annotated[float | None, typer.Option(help="stop before this")] = None,
+) -> None:
+    """Fine-tune YOLO26s on detector_train; best checkpoint chosen on detector_val."""
+    from alce.detectors.infer import verify_weight_checksum
+    from alce.detectors.train import DetectorTrainingSettings, train_detector
+
+    configuration = load_configuration("detector")
+    pretrained = resolve_path("pretrained_weights") / configuration["pretrained_file"]
+    verify_weight_checksum(pretrained, configuration["pretrained_sha256"])
+    best = train_detector(
+        pretrained,
+        data_path("yolo_dataset", "data.yaml"),
+        resolve_path("models"),
+        DetectorTrainingSettings.from_configuration(),
+        device=device,
+        resume_from=resume_from,
+        time_limit_hours=time_limit_hours,
+    )
+    typer.echo(f"best checkpoint: {best}")
+
+
+@app.command("evaluate-detector")
+def evaluate_detector_command(device: DeviceOption = "0") -> None:
+    """detector_val mAP / recall per class and per candidate confidence threshold."""
+    from alce.detectors.infer import detector_version_of
+    from alce.detectors.train import evaluate_detector
+
+    configuration = load_configuration("detector")
+    weights = resolve_path("detector_weights")
+    report = evaluate_detector(
+        weights,
+        data_path("yolo_dataset", "data.yaml"),
+        configuration["confidence_thresholds_to_compare"],
+        int(configuration["predict"]["image_size"]),
+        device=device,
+    )
+    output = experiment_path("detector", detector_version_of(weights))
+    output.mkdir(parents=True, exist_ok=True)
+    report.to_csv(output / "detector_validation.csv", index=False)
+    typer.echo(report.to_string(index=False))
+
+
+@app.command("predict-detector")
+def predict_detector_command(
+    splits: str = ",".join(ESTIMATOR_SPLITS),
+    shard: ShardOption = "1/1",
+    device: DeviceOption = "0",
+) -> None:
+    """Frozen pre-labels for the estimator splits (resumable parts)."""
+    from alce.detectors.infer import PredictionSettings, run_detector
+
+    manifest = load_manifest()
+    settings = PredictionSettings.from_configuration()
+    shard_index, shard_count = parse_shard(shard)
+    for split_name in parse_splits(splits):
+        rows = shard_rows(manifest[manifest["split"] == split_name], shard)
+        run_detector(
+            resolve_path("detector_weights"),
+            [Path(path) for path in rows["path"]],
+            settings,
+            data_path("predictions", split_name),
+            device=device,
+            part_prefix=f"shard{shard_index}of{shard_count}",
+            show_progress=True,
+        )
+        typer.echo(f"{split_name}: {len(rows)} images predicted")
+
+
+# --- 3. targets ----------------------------------------------------------------------------------
+
+
+@app.command("build-targets")
+def build_targets_command(
+    splits: str = ",".join(ESTIMATOR_SPLITS),
+    minimum_iou: Annotated[float | None, typer.Option(help="sensitivity override")] = None,
+    keep_iou: Annotated[float | None, typer.Option(help="sensitivity override")] = None,
+    profile: Annotated[str | None, typer.Option(help="cost profile name")] = None,
+    output_name: str = "targets.parquet",
+) -> None:
+    """Hungarian matching + taxonomy + quality + simulated costs for each image."""
+    from dataclasses import replace
+
+    from alce.data.schema import TARGETS_SCHEMA
+    from alce.detectors.infer import prelabels_only
+    from alce.matching.taxonomy import MatchingParameters
+    from alce.simulator.cost import load_cost_profile
+    from alce.simulator.targets import build_targets_table
+
+    parameters = MatchingParameters.from_configuration()
+    if minimum_iou is not None:
+        parameters = replace(parameters, minimum_iou=minimum_iou)
+    if keep_iou is not None:
+        parameters = replace(parameters, keep_iou=keep_iou)
+    cost_profile = load_cost_profile(profile)
+    manifest = load_manifest()
+    ground_truth = read_table(data_path("targets", "ground_truth.parquet"))
+    tables = []
+    for split_name in parse_splits(splits):
+        image_ids = sorted(manifest.loc[manifest["split"] == split_name, "image_id"])
+        predictions = prelabels_only(load_predictions(split_name))
+        missing = set(image_ids) - set(predictions["image_id"])
+        # images without any stored box simply have no rows: P is empty there
+        tables.append(
+            build_targets_table(image_ids, predictions, ground_truth, parameters, cost_profile)
+        )
+        typer.echo(f"{split_name}: {len(image_ids)} images ({len(missing)} with no pre-label)")
+    table = pa.concat_tables(tables)
+    write_table(table.to_pandas(), data_path("targets", output_name), TARGETS_SCHEMA)
+    frame = table.to_pandas()
+    typer.echo(
+        frame[["n_add", "n_delete", "n_resize", "n_relabel", "quality", "bad"]]
+        .describe()
+        .T.to_string()
+    )
+    typer.echo("oracle routes: " + frame["oracle_route"].value_counts().to_json())
+
+
+# --- 4. features ---------------------------------------------------------------------------------
+
+
+@app.command("extract-features")
+def extract_features_command(
+    splits: str = ",".join(ESTIMATOR_SPLITS),
+    shard: ShardOption = "1/1",
+    with_dinov3: bool = True,
+    device: DeviceOption = "cuda",
+) -> None:
+    """Handcrafted + DINOv3 global (+ dense) features, resumable parts."""
+    from alce.features.extract import extract_features
+
+    detector = load_configuration("detector")["predict"]
+    dataset = load_configuration("dataset")
+    dinov3_configuration = load_configuration("dinov3")
+    runner, cache_key, batch_size = None, "", 16
+    if with_dinov3:
+        from alce.features.dinov3 import DinoRunner, DinoSettings
+
+        settings = DinoSettings.from_configuration()
+        runner = DinoRunner(settings, device=device)
+        cache_key, batch_size = settings.cache_key, settings.batch_size
+    manifest = load_manifest()
+    shard_index, shard_count = parse_shard(shard)
+    for split_name in parse_splits(splits):
+        rows = shard_rows(manifest[manifest["split"] == split_name], shard)
+        extract_features(
+            rows,
+            load_predictions(split_name),
+            float(detector["prelabel_confidence_threshold"]),
+            data_path("features", split_name, f"shard{shard_index}of{shard_count}"),
+            rows_per_part=int(dinov3_configuration["rows_per_part"]),
+            include_metadata=bool(dataset["use_metadata_features"]),
+            dinov3_runner=runner,
+            dinov3_cache_key=cache_key,
+            dinov3_batch_size=batch_size,
+            with_dense=bool(dinov3_configuration["dense"]["enabled"]),
+            context_ring_patches=int(dinov3_configuration["dense"]["context_ring_patches"]),
+            show_progress=True,
+        )
+        typer.echo(f"{split_name}: features for {len(rows)} images")
+
+
+def load_split_features(split_name: str) -> pd.DataFrame:
+    from alce.features.extract import read_features
+
+    directory = data_path("features", split_name)
+    shard_directories = sorted(path for path in directory.glob("shard*") if path.is_dir())
+    frames = [read_features(path) for path in shard_directories] or [read_features(directory)]
+    frame = pd.concat(frames, ignore_index=True).sort_values("image_id").reset_index(drop=True)
+    if frame["image_id"].duplicated().any():
+        raise ValueError(f"duplicated images across feature shards of {split_name}")
+    return frame
+
+
+# --- 5. estimators -------------------------------------------------------------------------------
+
+
+def estimator_inputs(split_name: str, manifest: pd.DataFrame, targets: pd.DataFrame):
+    features = load_split_features(split_name)
+    expected = set(manifest.loc[manifest["split"] == split_name, "image_id"])
+    if set(features["image_id"]) != expected:
+        raise ValueError(f"features of {split_name} do not cover exactly its images")
+    return features, aligned(features, targets), aligned(features, manifest)
+
+
+def variant_settings(variant: str) -> tuple[str, tuple[str, ...]]:
+    variants = load_configuration("estimator")["variants"]
+    if variant not in variants:
+        raise typer.BadParameter(f"unknown variant {variant}; have {sorted(variants)}")
+    return variants[variant]["kind"], tuple(variants[variant]["feature_groups"])
+
+
+@app.command("train-estimator")
+def train_estimator_command(
+    variants: Annotated[str, typer.Option(help="comma list; default all")] = "",
+) -> None:
+    """Fit on estimator_train (5-fold OOF + final model, early stopping on estimator_val);
+    store frozen predictions for estimator_val, calibration and final_test."""
+    from alce.data.splits import assert_no_leak
+    from alce.estimators.base import LightGBMSettings
+    from alce.estimators.estimator import ImageEstimator, out_of_fold_predictions
+    from alce.evaluation.metrics import classification_metrics, regression_metrics
+    from alce.simulator.cost import load_cost_profile
+
+    settings = LightGBMSettings.from_configuration()
+    profile = load_cost_profile()
+    manifest = load_manifest()
+    targets = read_table(data_path("targets", "targets.parquet"))
+    train_features, train_targets, train_manifest = estimator_inputs(
+        "estimator_train", manifest, targets
+    )
+    assert_no_leak(
+        train_features["image_id"],
+        manifest,
+        forbidden_splits=("detector_train", "detector_val", "calibration", "final_test"),
+    )
+    val_features, val_targets, _ = estimator_inputs("estimator_val", manifest, targets)
+    names = [name for name in variants.split(",") if name] or list(
+        load_configuration("estimator")["variants"]
+    )
+    for variant in names:
+        kind, groups = variant_settings(variant)
+        available = {name.split("__", 1)[0] for name in train_features.columns}
+        if not set(groups) <= available:
+            typer.echo(f"skip {variant}: missing feature groups {sorted(set(groups) - available)}")
+            continue
+        typer.echo(f"{variant}: out-of-fold predictions ({settings.fold_count} folds)")
+        out_of_fold = out_of_fold_predictions(
+            kind, groups, settings, profile, train_features, train_targets,
+            train_manifest["group_id"],
+        )  # fmt: skip
+        estimator = ImageEstimator(kind, groups, settings, profile).fit(
+            train_features, train_targets, train_manifest["group_id"], val_features, val_targets
+        )
+        out_of_fold_targets = aligned(out_of_fold, train_targets)
+        estimator.calibrate_bad_probability(out_of_fold["p_bad_raw"], out_of_fold_targets["bad"])
+        estimator.feature_version = str(train_features["feature_version"].iloc[0])
+        directory = model_path("estimator", variant)
+        estimator.save(directory / "estimator.pkl")
+        write_table(out_of_fold, directory / "out_of_fold_estimator_train.parquet")
+        for split_name in ("estimator_val", "calibration", "final_test"):
+            features = load_split_features(split_name)
+            write_table(
+                estimator.predict(features), directory / f"predictions_{split_name}.parquet"
+            )
+        validation = aligned(read_table(directory / "predictions_estimator_val.parquet"), targets)
+        predicted = read_table(directory / "predictions_estimator_val.parquet")
+        metrics = {
+            "proxy_corr": regression_metrics(
+                validation["proxy_corr"], predicted["cost_correction"]
+            ),
+            "proxy_manual": regression_metrics(
+                validation["proxy_manual"], predicted["cost_manual"]
+            ),
+            "quality": regression_metrics(validation["quality"], predicted["quality"]),
+            "bad": classification_metrics(validation["bad"], predicted["p_bad"]),
+        }
+        if kind == "operation":
+            for name in ("add", "delete", "resize", "relabel"):
+                metrics[f"n_{name}"] = regression_metrics(
+                    validation[f"n_{name}"], predicted[f"expected_{name}"]
+                )
+        write_json(
+            {"variant": variant, "kind": kind, "groups": groups, "estimator_val": metrics},
+            directory / "metrics.json",
+        )
+        typer.echo(json.dumps(metrics, indent=1, default=_json_default))
+
+
+# --- 6. Jev and fusion ---------------------------------------------------------------------------
+
+
+def development_subset(
+    manifest_rows: pd.DataFrame, out_of_fold: pd.DataFrame, count: int, seed: int
+) -> list[str]:
+    """Fixed before looking at any test result: stratified by time of day x predicted
+    uncertainty tertile (OOF interval width), so easy and hard images are both present."""
+    frame = manifest_rows[["image_id", "time_of_day"]].merge(
+        out_of_fold[["image_id", "delta_low_raw", "delta_high_raw"]], on="image_id"
+    )
+    width = frame["delta_high_raw"] - frame["delta_low_raw"]
+    frame["uncertainty"] = pd.qcut(width.rank(method="first"), 3, labels=False)
+    frame["stratum"] = frame["time_of_day"] + "|" + frame["uncertainty"].astype(str)
+    random_generator = np.random.default_rng(seed)
+    share = min(1.0, count / len(frame))
+    chosen = []
+    for _, members in frame.sort_values("image_id").groupby("stratum"):
+        take = int(round(share * len(members)))
+        chosen += list(random_generator.choice(members["image_id"], size=take, replace=False))
+    return sorted(chosen)[:count]
+
+
+@app.command("collect-jev")
+def collect_jev_command(
+    split: str = "estimator_train",
+    variant: str = "",
+    selection: Annotated[str, typer.Option(help="development | gate | all")] = "development",
+    limit: Annotated[int | None, typer.Option(help="call at most this many images")] = None,
+) -> None:
+    """Call Jev on a fixed image selection; judgments cached in jev_cache.jsonl."""
+    from alce.detectors.infer import prelabels_only
+    from alce.judges.cache import JudgmentCache
+    from alce.judges.jev_adapter import JevClient, JevSettings
+
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    manifest = load_manifest()
+    rows = manifest[manifest["split"] == split]
+    directory = model_path("estimator", variant)
+    if selection == "development":
+        if split != "estimator_train":
+            raise typer.BadParameter("development selection is drawn from estimator_train")
+        fusion = load_configuration("estimator")["fusion"]
+        out_of_fold = read_table(directory / "out_of_fold_estimator_train.parquet")
+        image_ids = development_subset(
+            rows, out_of_fold, int(fusion["development_image_count"]),
+            int(load_configuration("estimator")["seed"]),
+        )  # fmt: skip
+    elif selection == "gate":
+        from alce.routing.gate import RuleGate
+
+        locked = json.loads(model_path("policy", "locked_policy.json").read_text("utf-8"))
+        estimates = read_table(directory / f"predictions_{split}.parquet")
+        mask = RuleGate(**locked["gate"]).select(estimates)
+        image_ids = sorted(estimates.loc[mask, "image_id"])
+    elif selection == "all":
+        image_ids = sorted(rows["image_id"])
+    else:
+        raise typer.BadParameter("selection must be development, gate or all")
+    if limit is not None:
+        image_ids = image_ids[:limit]
+    base = read_table(
+        directory
+        / (
+            "out_of_fold_estimator_train.parquet"
+            if split == "estimator_train"
+            else f"predictions_{split}.parquet"
+        )
+    ).set_index("image_id")
+    predictions = prelabels_only(load_predictions(split))
+    boxes_by_image = dict(tuple(predictions.groupby("image_id", sort=False)))
+    client = JevClient(
+        JevSettings.from_configuration(), JudgmentCache(data_path("jev", "jev_cache.jsonl"))
+    )
+    by_image = rows.set_index("image_id")
+    status_counts: dict[str, int] = {}
+    for position, image_id in enumerate(image_ids, start=1):
+        boxes = boxes_by_image.get(image_id, predictions.iloc[0:0])
+        base_scores = {
+            "quality": round(float(base.at[image_id, "quality"]), 3),
+            "p_bad": round(float(base.at[image_id, "p_bad"]), 3),
+        }
+        record = client.evaluate(
+            image_id,
+            Path(by_image.at[image_id, "path"]),
+            by_image.at[image_id, "sha256"],
+            boxes[["x1", "y1", "x2", "y2"]].to_numpy().tolist(),
+            boxes["class_id"].tolist(),
+            boxes["confidence"].tolist(),
+            base_scores,
+        )
+        status_counts[record["status"]] = status_counts.get(record["status"], 0) + 1
+        if position % 50 == 0 or position == len(image_ids):
+            typer.echo(f"{position}/{len(image_ids)} {status_counts}")
+
+
+def load_judgments(image_ids) -> pd.DataFrame:
+    """Latest successful judgment per image for the current settings (any image otherwise
+    gets status 'missing')."""
+    from alce.judges.questions import JUDGMENT_FIELDS
+
+    path = data_path("jev", "jev_cache.jsonl")
+    model = load_configuration("jev")["model"]
+    records = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            if record.get("requested_model") != model:
+                continue
+            previous = records.get(record["image_id"])
+            if previous is None or previous["status"] != "ok":
+                records[record["image_id"]] = record
+    rows = []
+    for image_id in image_ids:
+        record = records.get(image_id, {"status": "missing", "normalized_judgments": {}})
+        judgments = record.get("normalized_judgments") or {}
+        rows.append(
+            {
+                "image_id": image_id,
+                "status": record["status"],
+                **{name: judgments.get(name) for name in JUDGMENT_FIELDS},
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+@app.command("train-fusion")
+def train_fusion_command(variant: str = "") -> None:
+    """Fusion of base OOF outputs + Jev judgments on the development subset; frozen fused
+    predictions for every image of val / calibration / test that has a successful judgment."""
+    from alce.estimators.base import LightGBMSettings
+    from alce.estimators.estimator import ImageEstimator
+    from alce.estimators.fusion import fusion_input
+    from alce.simulator.cost import load_cost_profile
+
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    fusion_settings = load_configuration("estimator")["fusion"]
+    _, groups = variant_settings(variant)
+    manifest = load_manifest()
+    targets = read_table(data_path("targets", "targets.parquet"))
+    features = load_split_features("estimator_train")
+    out_of_fold = read_table(
+        model_path("estimator", variant, "out_of_fold_estimator_train.parquet")
+    )
+    judgments = load_judgments(features["image_id"])
+    frame = fusion_input(features, out_of_fold, judgments)
+    if len(frame) < int(fusion_settings["minimum_successful_judgments"]):
+        stop(f"only {len(frame)} successful judgments: fusion not trained (base system stands)")
+    frame_targets = aligned(frame, targets)
+    group_ids = aligned(frame, manifest)["group_id"]
+    fusion = ImageEstimator(
+        "operation", (*groups, "base", "jev"), LightGBMSettings.from_configuration(),
+        load_cost_profile(),
+    ).fit(frame, frame_targets, group_ids)  # fmt: skip
+    directory = model_path("fusion", variant)
+    fusion.save(directory / "fusion.pkl")
+    for split_name in ("estimator_val", "calibration", "final_test"):
+        split_features = load_split_features(split_name)
+        base = read_table(model_path("estimator", variant, f"predictions_{split_name}.parquet"))
+        split_frame = fusion_input(split_features, base, load_judgments(split_features["image_id"]))
+        fused = fusion.predict(split_frame) if len(split_frame) else pd.DataFrame()
+        write_table(fused, directory / f"fused_{split_name}.parquet")
+        typer.echo(f"{split_name}: fused {len(fused)} images")
+    typer.echo(f"fusion trained on {len(frame)} development images")
+
+
+# --- 7. gate, policy, calibration ----------------------------------------------------------------
+
+
+def combined_estimates(variant: str, split_name: str, gate=None) -> pd.DataFrame:
+    """Base estimates, fused where the gate selects an image and its Jev call succeeded."""
+    from alce.routing.decide import final_estimates
+
+    base = read_table(model_path("estimator", variant, f"predictions_{split_name}.parquet"))
+    fused_path = model_path("fusion", variant, f"fused_{split_name}.parquet")
+    if gate is None or not fused_path.exists():
+        return final_estimates(base, np.zeros(len(base), dtype=bool))
+    judgments = load_judgments(base["image_id"]).set_index("image_id")["status"]
+    called = gate.select(base)
+    fused = read_table(fused_path)
+    return final_estimates(base, called, judgments, fused if len(fused) else None)
+
+
+@app.command("tune-gate")
+def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
+    """Choose policy thresholds (and the gate call rate when fusion exists) on validation by
+    total simulated cost under the quality constraint; lock them in locked_policy.json."""
+    from itertools import product
+
+    from alce.estimators.estimator import ImageEstimator
+    from alce.evaluation.metrics import policy_outcome
+    from alce.evaluation.policy_replay import meets_quality_constraint
+    from alce.routing.gate import RuleGate
+    from alce.routing.policy import RoutingPolicy
+
+    if split != "estimator_val":
+        raise typer.BadParameter("the gate and thresholds are tuned on estimator_val only")
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    routing = load_configuration("routing")
+    tuning, accept = routing["tuning"], routing["accept"]
+    estimator = ImageEstimator.load(model_path("estimator", variant, "estimator.pkl"))
+    ood_policy = estimator.preprocessor.ood_threshold(float(accept["ood_quantile"]))
+    ood_gate = estimator.preprocessor.ood_threshold(float(routing["gate"]["ood_quantile"]))
+    targets = read_table(data_path("targets", "targets.parquet"))
+    has_fusion = model_path("fusion", variant, f"fused_{split}.parquet").exists()
+    call_rates = tuning["maximum_call_rate_grid"] if has_fusion else [0.0]
+    limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
+    base_policy = RoutingPolicy.from_configuration(ood_threshold=ood_policy)
+    best = None
+    for call_rate in call_rates:
+        gate = RuleGate.from_configuration(ood_threshold=ood_gate)
+        gate = RuleGate(**{**gate.to_dict(), "maximum_call_rate": float(call_rate)})
+        estimates = combined_estimates(variant, split, gate if has_fusion else None)
+        split_targets = aligned(estimates, targets)
+        call_cost = float(tuning["call_cost_seconds"]) * estimates["called_jev"].sum()
+        for quality_minimum, bad_maximum, margin in product(
+            tuning["quality_minimum_grid"],
+            tuning["bad_probability_maximum_grid"],
+            tuning["correction_margin_grid"],
+        ):
+            policy = base_policy.with_changes(
+                quality_minimum=float(quality_minimum),
+                bad_probability_maximum=float(bad_maximum),
+                correction_margin=float(margin),
+            )
+            routes = policy.decide(estimates)["route"].to_numpy(object)
+            if not meets_quality_constraint(routes, split_targets, limit, level):
+                continue
+            total = policy_outcome(routes, split_targets)["total_cost"] + call_cost
+            if best is None or total < best["total_cost"]:
+                best = {
+                    "total_cost": total,
+                    "policy": policy.to_dict(),
+                    "gate": gate.to_dict(),
+                    "fusion_enabled": has_fusion,
+                    "call_rate": float(estimates["called_jev"].mean()),
+                }
+    if best is None:
+        stop("no setting meets the quality constraint on validation")
+    locked = {"variant": variant, "locked_at": now(), "tuned_on": split, **best}
+    write_json(locked, model_path("policy", "locked_policy.json"))
+    typer.echo(json.dumps(locked, indent=1, default=_json_default))
+
+
+@app.command()
+def calibrate(variant: str = "", split: str = "calibration") -> None:
+    """After locking: CQR interval of Delta on the calibration split, and the one-sided false
+    acceptance bound of the locked policy; ACCEPT is switched off if the bound is too high."""
+    from alce.estimators.estimator import ImageEstimator
+    from alce.estimators.uncertainty import fit_conformal_interval
+    from alce.routing.gate import RuleGate
+    from alce.routing.policy import RoutingPolicy, accept_risk_check
+
+    if split != "calibration":
+        raise typer.BadParameter("calibration uses the calibration split only")
+    locked_path = model_path("policy", "locked_policy.json")
+    locked = json.loads(locked_path.read_text(encoding="utf-8"))
+    variant = variant or locked["variant"]
+    targets = read_table(data_path("targets", "targets.parquet"))
+    estimator_path = model_path("estimator", variant, "estimator.pkl")
+    estimator = ImageEstimator.load(estimator_path)
+    base = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
+    observed = aligned(base, targets)["proxy_delta"]
+    coverage = estimator.settings.interval_coverage
+    estimator.delta_interval = fit_conformal_interval(
+        base["delta_low_raw"], base["delta_high_raw"], observed, coverage
+    )
+    estimator.save(estimator_path)
+    # refresh stored predictions so they carry the calibrated interval
+    for split_name in ("estimator_val", "calibration", "final_test"):
+        write_table(
+            estimator.predict(load_split_features(split_name)),
+            model_path("estimator", variant, f"predictions_{split_name}.parquet"),
+        )
+    gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
+    estimates = combined_estimates(variant, split, gate)
+    routes = RoutingPolicy(**locked["policy"]).decide(estimates)["route"]
+    accept = load_configuration("routing")["accept"]
+    check = accept_risk_check(
+        routes,
+        aligned(estimates, targets)["bad"],
+        float(accept["false_acceptance_rate_limit"]),
+        float(accept["confidence_level"]),
+        int(accept["minimum_accepted_for_bound"]),
+    )
+    locked["accept_check"] = check
+    locked["policy"]["accept_enabled"] = bool(locked["policy"]["accept_enabled"]) and bool(
+        check["accept_kept"]
+    )
+    locked["delta_interval"] = estimator.delta_interval.to_dict()
+    locked["calibrated_at"] = now()
+    write_json(locked, locked_path)
+    typer.echo(json.dumps({"delta_interval": locked["delta_interval"], **check}, indent=1))
+
+
+# --- 8. evaluation -------------------------------------------------------------------------------
+
+
+@app.command()
+def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
+    """Run the locked protocol once on the test split: baselines, estimators, Jev, oracle."""
+    from alce.data.schema import ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL
+    from alce.estimators.uncertainty import interval_coverage_and_width
+    from alce.evaluation.bootstrap import (
+        paired_bootstrap_mean_difference,
+        paired_bootstrap_saving_percent,
+    )
+    from alce.evaluation.metrics import (
+        classification_metrics,
+        per_image_route_costs,
+        regression_metrics,
+        subgroup_table,
+    )
+    from alce.evaluation.policy_replay import (
+        CountConfidenceRegression,
+        add_savings,
+        constant_routes,
+        evaluate_routes,
+        tune_confidence_baseline,
+    )
+    from alce.routing.gate import RuleGate
+    from alce.routing.policy import RoutingPolicy
+
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    accept = load_configuration("routing")["accept"]
+    limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
+    manifest = load_manifest()
+    targets = read_table(data_path("targets", "targets.parquet"))
+    features = load_split_features(split)
+    split_targets = aligned(features, targets)
+    split_manifest = aligned(features, manifest)
+    count = len(features)
+    rows, routes_by_method = [], {}
+
+    def record(name: str, routes, call_rate: float = 0.0):
+        routes_by_method[name] = np.asarray(routes, dtype=object)
+        rows.append(evaluate_routes(name, routes, split_targets, limit, level, call_rate))
+
+    record("B0_always_manual", constant_routes(ROUTE_MANUAL, count))
+    record("B1_always_correction", constant_routes(ROUTE_CORRECTION, count))
+    record("B1a_always_accept", constant_routes(ROUTE_ACCEPT, count))
+    val_features = load_split_features("estimator_val")
+    val_targets = aligned(val_features, targets)
+    b2 = tune_confidence_baseline(
+        val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level
+    )
+    record("B2_confidence_threshold", b2.routes(features))
+    train_features = load_split_features("estimator_train")
+    b3 = CountConfidenceRegression().fit(train_features, aligned(train_features, targets))
+    record("B3_count_confidence_regression", b3.routes(features))
+
+    policy = RoutingPolicy(**locked["policy"])
+    estimate_metrics = {}
+    for variant in load_configuration("estimator")["variants"]:
+        path = model_path("estimator", variant, f"predictions_{split}.parquet")
+        if not path.exists():
+            continue
+        estimates = aligned(features, read_table(path))
+        record(variant, policy.decide(estimates)["route"])
+        estimate_metrics[variant] = {
+            "proxy_corr": regression_metrics(
+                split_targets["proxy_corr"], estimates["cost_correction"]
+            ),
+            "proxy_delta": regression_metrics(split_targets["proxy_delta"], estimates["delta"]),
+            "quality": regression_metrics(split_targets["quality"], estimates["quality"]),
+            "bad": classification_metrics(split_targets["bad"], estimates["p_bad"]),
+            "delta_interval": interval_coverage_and_width(
+                estimates["delta_low"], estimates["delta_high"], split_targets["proxy_delta"]
+            ),
+        }
+        if variant == locked["variant"]:
+            record(
+                "B1b_binary_correction_manual",
+                policy.with_changes(accept_enabled=False).decide(estimates)["route"],
+            )
+    variant = locked["variant"]
+    if locked.get("fusion_enabled"):
+        judgments = load_judgments(features["image_id"])
+        ok = judgments["status"].to_numpy() == "ok"
+        route_columns = ["p_route_accept", "p_route_correction", "p_route_manual"]
+        direct = np.where(
+            ok,
+            np.array([ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL], dtype=object)[
+                np.nan_to_num(judgments[route_columns].to_numpy(np.float64), nan=-1).argmax(1)
+            ],
+            ROUTE_MANUAL,
+        )
+        record("B8_jev_direct_decision", direct, call_rate=float(ok.mean()))
+        full_gate = RuleGate(**{**locked["gate"], "maximum_call_rate": 1.0})
+        full = aligned(features, combined_estimates(variant, split, full_gate))
+        record("B9_fusion_full_call", policy.decide(full)["route"], float(full["fused"].mean()))
+        adaptive = aligned(features, combined_estimates(variant, split, RuleGate(**locked["gate"])))
+        record(
+            "B10_adaptive_fusion",
+            policy.decide(adaptive)["route"],
+            float(adaptive["called_jev"].mean()),
+        )
+    record("B11_oracle", split_targets["oracle_route"].to_numpy(object))
+
+    results = add_savings(pd.DataFrame(rows))
+    output = experiment_path(split)
+    output.mkdir(parents=True, exist_ok=True)
+    results.to_csv(output / "policy_results.csv", index=False)
+
+    # primary comparison declared up front: B10 vs B7 (or the best available pair)
+    comparisons = {}
+    group_ids = split_manifest["group_id"]
+    candidates = [("B10_adaptive_fusion", variant), (variant, "B6_dinov3_global")]
+    for first, second in candidates:
+        if first in routes_by_method and second in routes_by_method and first != second:
+            first_costs = per_image_route_costs(routes_by_method[first], split_targets)
+            second_costs = per_image_route_costs(routes_by_method[second], split_targets)
+            comparisons[f"{first}_vs_{second}"] = {
+                "cost_per_image_difference": paired_bootstrap_mean_difference(
+                    first_costs, second_costs, group_ids, resamples
+                ),
+                "saving_percent_vs_second": paired_bootstrap_saving_percent(
+                    first_costs, second_costs, group_ids, resamples
+                ),
+            }
+    subgroup_frame = split_manifest[["image_id", "time_of_day", "weather", "scene"]].copy()
+    subgroup_frame["density_quartile"] = pd.qcut(
+        split_targets["n_gt"].rank(method="first"), 4, labels=["q1", "q2", "q3", "q4"]
+    ).astype(str)
+    main_method = "B10_adaptive_fusion" if "B10_adaptive_fusion" in routes_by_method else variant
+    if main_method in routes_by_method:
+        subgroup_frame["regret"] = per_image_route_costs(
+            routes_by_method[main_method], split_targets
+        ) - per_image_route_costs(split_targets["oracle_route"].to_numpy(object), split_targets)
+        subgroup_table(
+            subgroup_frame, "regret", ["time_of_day", "weather", "scene", "density_quartile"]
+        ).to_csv(output / f"subgroups_{main_method}.csv", index=False)
+    write_json(
+        {
+            "split": split,
+            "evaluated_at": now(),
+            "locked_policy": locked,
+            "estimator_metrics": estimate_metrics,
+            "paired_comparisons": comparisons,
+            "disclaimer": "Simulated costs from GT-derived operations, not human annotation time",
+        },
+        output / "report.json",
+    )
+    columns = [
+        "method", "cost_per_image", "saving_vs_manual_percent", "saving_vs_assisted_percent",
+        "regret", "acceptance_coverage", "false_acceptance_rate", "meets_quality_constraint",
+        "call_rate",
+    ]  # fmt: skip
+    typer.echo(results[[name for name in columns if name in results]].to_string(index=False))
+
+
+@app.command()
+def sensitivity(split: str = "final_test", variant: str = "") -> None:
+    """Monte Carlo cost weights + density scenario for the locked operation-aware policy."""
+    from alce.evaluation.sensitivity import evaluate_profile, sample_profiles, summarize_sensitivity
+    from alce.routing.policy import RoutingPolicy
+    from alce.simulator.cost import load_cost_profile
+
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    variant = variant or locked["variant"]
+    kind, _ = variant_settings(variant)
+    if kind != "operation":
+        raise typer.BadParameter("sensitivity re-costs expected counts: operation variants only")
+    configuration = load_configuration("cost_profiles")["sensitivity"]
+    estimates = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
+    targets = aligned(estimates, read_table(data_path("targets", "targets.parquet")))
+    policy = RoutingPolicy(**locked["policy"])
+    profiles = sample_profiles(
+        load_cost_profile(configuration["lower_profile"]),
+        load_cost_profile(configuration["upper_profile"]),
+        int(configuration["sample_count"]),
+        float(configuration["correlated_fraction"]),
+        int(configuration["seed"]),
+    )
+    rows = [evaluate_profile(profile, targets, estimates, policy) for profile in profiles]
+    density = float(configuration["density_scan_seconds_per_box"])
+    rows += [
+        evaluate_profile(load_cost_profile(name), targets, estimates, policy, density)
+        for name in load_configuration("cost_profiles")["profiles"]
+    ]
+    results = pd.DataFrame(rows)
+    output = experiment_path(split, "sensitivity")
+    output.mkdir(parents=True, exist_ok=True)
+    results.to_csv(output / f"profiles_{variant}.csv", index=False)
+    summary = summarize_sensitivity(results.iloc[: len(profiles)])
+    write_json(summary, output / f"summary_{variant}.json")
+    typer.echo(json.dumps(summary, indent=1))
+
+
+# --- 9. decisions and CVAT -----------------------------------------------------------------------
+
+
+@app.command()
+def decide(split: str = "final_test", limit: int | None = None) -> None:
+    """decisions.parquet with the locked pipeline (no GT is read)."""
+    from alce.routing.decide import build_decisions, decisions_table
+    from alce.routing.gate import RuleGate
+    from alce.routing.policy import RoutingPolicy
+
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
+    estimates = combined_estimates(locked["variant"], split, gate)
+    if limit is not None:
+        estimates = estimates.sort_values("image_id").head(limit)
+    frame = build_decisions(
+        estimates,
+        RoutingPolicy(**locked["policy"]),
+        model_version=f"{locked['variant']}@{locked['locked_at']}",
+        cost_profile=load_configuration("cost_profiles")["default_profile"],
+    )
+    path = data_path("decisions", f"decisions_{split}.parquet")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parquet.write_table(decisions_table(frame), path)
+    typer.echo(frame["route"].value_counts().to_string())
+
+
+@app.command("export-cvat")
+def export_cvat_command(
+    split: str = "final_test",
+    batch_id: Annotated[str, typer.Option(help="idempotency key of this batch")] = "demo",
+    limit: Annotated[int | None, typer.Option(help="first N images")] = None,
+    sandbox: Annotated[bool, typer.Option(help="use the SIMULATED sandbox project")] = False,
+) -> None:
+    """Push routed tasks to CVAT: ACCEPT keeps P, CORRECTION imports P, MANUAL is empty."""
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings, connect_to_cvat
+    from alce.annotation.formats import plan_routed_tasks, write_sidecar
+    from alce.detectors.infer import prelabels_only
+
+    settings = CvatSettings.from_configuration()
+    decisions = read_table(data_path("decisions", f"decisions_{split}.parquet"))
+    decisions = decisions.sort_values("image_id")
+    if limit is not None:
+        decisions = decisions.head(limit)
+    manifest = load_manifest()
+    model_version = str(decisions["model_version"].iloc[0]).replace(":", "").replace("@", "-")
+    plans = plan_routed_tasks(decisions, manifest, batch_id, model_version[:40])
+    prelabels = prelabels_only(load_predictions(split))
+    sizes = {
+        row.image_id: (int(row.width), int(row.height))
+        for row in manifest[manifest["image_id"].isin(decisions["image_id"])].itertuples()
+    }
+    project = settings.sandbox_project_name if sandbox else settings.project_name
+    with connect_to_cvat(settings.default_url) as client:
+        adapter = CvatAdapter(client, settings, project_name=project)
+        mappings = adapter.create_routed_tasks(plans, prelabels, sizes)
+    sidecar = data_path("cvat", f"{batch_id}_mapping.json")
+    write_sidecar(sidecar, mappings, decisions)
+    for plan in plans:
+        typer.echo(f"{plan.name}: {len(plan.image_ids)} images, pre-labels {plan.import_prelabels}")
+    typer.echo(f"mapping: {sidecar}")
+
+
+if __name__ == "__main__":
+    app()

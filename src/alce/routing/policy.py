@@ -1,0 +1,116 @@
+"""Three-branch cost-sensitive policy (PROJECT_PLAN §6.7).
+
+ACCEPT only if enabled, not OOD, Q >= quality_minimum, p_bad <= bad_probability_maximum and
+expected operations <= expected_operations_maximum (skipped when the estimator has no counts,
+i.e. the direct baseline). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL
+(a tie goes to MANUAL). p_bad is never derived from 1 - Q. ACCEPT stays on only when the
+one-sided upper bound of the false acceptance rate on an independent set is below the limit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+
+import numpy as np
+import pandas as pd
+from scipy.stats import beta
+
+from alce.configuration import load_configuration
+from alce.data.schema import ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL
+
+REASON_ACCEPT = "LOW_PREDICTED_RISK"
+REASON_POSITIVE_SAVING = "POSITIVE_EXPECTED_SAVING"
+REASON_MANUAL_CHEAPER = "MANUAL_NOT_MORE_EXPENSIVE"
+
+
+@dataclass(frozen=True)
+class RoutingPolicy:
+    accept_enabled: bool = True
+    quality_minimum: float = 0.95
+    bad_probability_maximum: float = 0.01
+    expected_operations_maximum: float = 0.1
+    ood_threshold: float = float("inf")
+    correction_margin: float = 0.0
+
+    @classmethod
+    def from_configuration(cls, ood_threshold: float = float("inf")) -> RoutingPolicy:
+        values = load_configuration("routing")
+        accept = values["accept"]
+        return cls(
+            accept_enabled=bool(accept["enabled"]),
+            quality_minimum=float(accept["quality_minimum"]),
+            bad_probability_maximum=float(accept["bad_probability_maximum"]),
+            expected_operations_maximum=float(accept["expected_operations_maximum"]),
+            ood_threshold=ood_threshold,
+            correction_margin=float(values["correction_margin"]),
+        )
+
+    def with_changes(self, **changes) -> RoutingPolicy:
+        return replace(self, **changes)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def accept_mask(self, estimates: pd.DataFrame) -> np.ndarray:
+        if not self.accept_enabled:
+            return np.zeros(len(estimates), dtype=bool)
+        operations = estimates["expected_operations"].to_numpy(np.float64)
+        operations_ok = np.isnan(operations) | (operations <= self.expected_operations_maximum)
+        return (
+            (estimates["ood_score"].to_numpy() <= self.ood_threshold)
+            & (estimates["quality"].to_numpy() >= self.quality_minimum)
+            & (estimates["p_bad"].to_numpy() <= self.bad_probability_maximum)
+            & operations_ok
+        )
+
+    def decide(self, estimates: pd.DataFrame) -> pd.DataFrame:
+        """estimates: quality, p_bad, expected_operations, ood_score, cost_correction,
+        cost_manual. Returns image_id, route, reason."""
+        accept = self.accept_mask(estimates)
+        saving = estimates["cost_manual"].to_numpy() - estimates["cost_correction"].to_numpy()
+        correction = saving > self.correction_margin
+        routes = np.where(
+            accept, ROUTE_ACCEPT, np.where(correction, ROUTE_CORRECTION, ROUTE_MANUAL)
+        )
+        reasons = np.where(
+            accept,
+            REASON_ACCEPT,
+            np.where(correction, REASON_POSITIVE_SAVING, REASON_MANUAL_CHEAPER),
+        )
+        return pd.DataFrame(
+            {"image_id": estimates["image_id"].to_numpy(), "route": routes, "reason": reasons}
+        )
+
+
+def false_acceptance_upper_bound(
+    accepted_bad_count: int, accepted_count: int, confidence_level: float
+) -> float:
+    """One-sided Clopper-Pearson upper bound of P(bad | ACCEPT); 1.0 when nothing accepted."""
+    if accepted_count == 0:
+        return 1.0
+    if accepted_bad_count >= accepted_count:
+        return 1.0
+    return float(
+        beta.ppf(confidence_level, accepted_bad_count + 1, accepted_count - accepted_bad_count)
+    )
+
+
+def accept_risk_check(
+    routes, bad, limit: float, confidence_level: float, minimum_accepted: int
+) -> dict:
+    """Decide whether ACCEPT may stay on, from routes and GT `bad` on an independent set."""
+    routes = np.asarray(routes, dtype=object)
+    accepted = routes == ROUTE_ACCEPT
+    accepted_count = int(accepted.sum())
+    accepted_bad = int((np.asarray(bad, dtype=bool) & accepted).sum())
+    upper = false_acceptance_upper_bound(accepted_bad, accepted_count, confidence_level)
+    keep = accepted_count >= minimum_accepted and upper <= limit
+    return {
+        "accepted_count": accepted_count,
+        "accepted_bad_count": accepted_bad,
+        "false_acceptance_rate": accepted_bad / accepted_count if accepted_count else None,
+        "upper_bound": upper,
+        "confidence_level": confidence_level,
+        "limit": limit,
+        "accept_kept": bool(keep),
+    }

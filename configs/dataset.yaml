@@ -1,0 +1,28 @@
+# Dataset, class mapping and splits (PROJECT_PLAN §3).
+# Class order = class_id used by the detector, predictions.parquet and CVAT labels.
+# The class list itself lives in src/alce/data/schema.py (BDD_CLASSES); 2018 names are renamed
+# by bdd_labels.py. rider and pedestrian are never merged.
+
+splits:
+  seed: 42
+  # Shares of the usable official-train pool (nominal 45k / 5k / 12k / 4k / 4k of 70k).
+  # The official validation set (10k) is the internal final test, never a benchmark test.
+  official_train_shares:
+    detector_train: 0.642857     # 45 / 70
+    detector_val: 0.071429       # 5 / 70
+    estimator_train: 0.171429    # 12 / 70
+    estimator_val: 0.057143      # 4 / 70
+    calibration: 0.057142        # 4 / 70
+  # MVP: keep this fraction of the groups (same proportions); 1.0 = full research scale.
+  subset_fraction: 1.0
+  # Strata for the group-level stratified split; density = GT box count tertile.
+  stratify_by: [weather, time_of_day, scene, density]
+  # Once the split is created, paste its sha256 here: `prepare` then refuses any other split.
+  expected_split_sha256: null
+
+# Images sharing the name prefix before "-" come from the same recording session:
+# they always stay in the same split. Identical files (same sha256) are merged into one group.
+group_separator: "-"
+
+# Metadata (weather, scene, time of day) is a feature only in the metadata ablation (§8.3).
+use_metadata_features: false

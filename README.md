@@ -1,49 +1,64 @@
 # ALCE — Auto-Label Correction Estimator
 
-Với mỗi ảnh BDD100K và bộ pre-label từ YOLO26, dự đoán chất lượng bộ nhãn (Q), thời gian người sửa (T_sửa P50/P90, T_vẽ_mới), số lỗi, rồi định tuyến ảnh vào **Auto-Accept / Human Correction / Manual**.
+Với một ảnh BDD100K chưa có nhãn và bộ pre-label từ YOLO26s: nên **giữ nguyên** (ACCEPT), **sửa**
+(CORRECTION) hay **gán từ đầu** (MANUAL)? Hệ thống ước lượng chất lượng, số thao tác sửa từng loại
+và chi phí mô phỏng, có thể hỏi thêm mô hình đánh giá Jev, rồi tạo task CVAT theo ba nhánh.
 
-- Kế hoạch & bất biến: [PROJECT_PLAN.md](PROJECT_PLAN.md) (nguồn sự thật duy nhất)
-- Lịch, phụ thuộc, rủi ro: [docs/ROADMAP.md](docs/ROADMAP.md)
+> Mọi thời gian/chi phí là **mô phỏng từ GT** (bảng đơn giá giả định + phân tích độ nhạy), không
+> phải thời gian người gán nhãn đo được.
 
-## Cài đặt (dev)
+- Kế hoạch: [PROJECT_PLAN.md](PROJECT_PLAN.md) · Tiến độ: [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Cần Python ≥ 3.11.
+## Cài đặt
+
+Python ≥ 3.11.
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    ·    Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"            # lõi: matching, simulator, LightGBM, đánh giá
+pip install -e ".[vision]"         # YOLO26s + DINOv3 (GPU)
+pip install -e ".[cvat,dashboard]" # CVAT SDK, Streamlit
+cp .env.example .env               # điền TYPESAFE_API_KEY, HF_TOKEN, thông tin CVAT
 ```
 
-Các nhóm phụ thuộc nặng cài khi cần: `.[vision]`, `.[vlm]`, `.[train]`, `.[pilot]`, `.[export]`, `.[service]`.
-Trên Kaggle torch đã có sẵn nên không nằm trong phụ thuộc lõi.
-
-## Dùng
+## Chạy theo stage
 
 ```bash
-alce --help
-alce config list
-alce config show data
-ALCE_ENV=kaggle alce config paths     # PowerShell: $env:ALCE_ENV="kaggle"; alce config paths
+alce prepare                  # manifest, GT sạch, chia tập chống rò rỉ
+alce export-yolo-dataset
+alce train-detector           # fine-tune YOLO26s (Kaggle: kaggle/detector_finetune.ipynb)
+alce evaluate-detector
+alce predict-detector         # pre-label cho estimator_train/val, calibration, final_test
+alce build-targets            # Hungarian + taxonomy + Q + chi phí mô phỏng
+alce extract-features         # thủ công + DINOv3 (Kaggle: kaggle/predict_and_features.ipynb)
+alce train-estimator          # B4 direct, B5 operation, B6 +DINOv3 global, B7 +dense
+alce collect-jev --limit 100  # thử Jev trên 50–100 ảnh trước
+alce train-fusion
+alce tune-gate                # chọn ngưỡng + gate trên estimator_val, khóa policy
+alce calibrate                # CQR + cận false acceptance trên calibration
+alce evaluate                 # chạy một lần trên final_test: B0–B11, bootstrap, subgroup
+alce sensitivity              # 1.000 bộ trọng số chi phí
+alce decide ; alce export-cvat --batch-id demo --limit 50
+streamlit run dashboard/app.py
 ```
+
+`python -m alce.pipeline <stage>` tương đương `alce <stage>`.
 
 | Biến môi trường | Ý nghĩa | Mặc định |
 |---|---|---|
 | `ALCE_ENV` | profile trong `configs/paths.yaml` (`local`, `kaggle`, `server`) | `local` |
 | `ALCE_ROOT` | gốc để giải đường dẫn tương đối | thư mục hiện tại |
-| `ALCE_CONFIG_DIR` | thư mục config thay thế | `configs/` của repo |
+| `ALCE_PATH_<KHÓA>` | ghi đè một đường dẫn, vd `ALCE_PATH_DETECTOR_WEIGHTS` | — |
 
 ## Kiểm tra
 
 ```bash
 ruff check . && ruff format --check .
-pytest
+pytest -m "not slow"
 ```
-
-## Quy ước
-
-Làm việc trên nhánh `dev` (`git pull --rebase` trước khi push); `main` chỉ nhận `dev` khi đạt mốc. Commit `P1-T2: ...`, không commit dữ liệu/trọng số/cache. Xem mục 12 của PROJECT_PLAN.md.
 
 ## License
 
-AGPL-3.0 (do phụ thuộc Ultralytics YOLO26). Xem [LICENSE](LICENSE).
+AGPL-3.0 (do phụ thuộc Ultralytics YOLO26). DINOv3 theo DINOv3 License; BDD100K và Jev theo điều
+khoản riêng. Xem [LICENSE](LICENSE).
