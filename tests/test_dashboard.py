@@ -83,6 +83,7 @@ def route_cards(application) -> list[str]:
 def test_analysis_page_waits_for_a_click(dashboard_environment):
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
     application.run()
+    application.sidebar.button(key="navigate_analysis").click().run()
     assert not application.exception
     assert any("Đã kết nối API" in item.value for item in application.markdown)
     # a sample image is chosen but nothing is analysed before the click
@@ -94,6 +95,7 @@ def test_analysis_page_waits_for_a_click(dashboard_environment):
 def test_analysis_page_analyses_a_test_image(dashboard_environment):
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
     application.run()
+    application.sidebar.button(key="navigate_analysis").click().run()
     analysis_button(application).click().run()
     assert not application.exception and not application.error
     [card] = route_cards(application)
@@ -112,6 +114,7 @@ def test_analysis_page_without_api_offers_only_the_stored_sample(dashboard_envir
     try:
         application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
         application.run()
+        application.sidebar.button(key="navigate_analysis").click().run()
         assert application.warning and "Chưa kết nối được API" in application.warning[0].value
         analysis_button(application).click().run()
         assert not application.exception
@@ -124,6 +127,37 @@ def test_analysis_page_without_api_offers_only_the_stored_sample(dashboard_envir
         assert analysis_button(application).disabled
     finally:
         monkeypatch.undo()
+
+
+def test_demo_opens_sample_batch_and_compares_to_ground_truth(dashboard_environment, monkeypatch):
+    from alce.annotation import uploaded_batch
+
+    staged = []
+
+    def capture_sample_batch(directory, sandbox):
+        assert sandbox is True
+        staged.append(uploaded_batch.read_batch(directory))
+
+    monkeypatch.setattr(uploaded_batch, "send_batch_to_cvat", capture_sample_batch)
+    application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
+    assert not application.exception, [item.value for item in application.exception]
+    assert application.title[0].value == "Lô gán nhãn"
+    assert application.sidebar.button(key="navigate_batch").proto.type == "primary"
+    assert route_cards(application)
+    assert not application.file_uploader
+    assert any("Công sửa dự kiến:" in item.value for item in application.markdown)
+    assert not any("Đề xuất theo nhãn chuẩn:" in item.value for item in application.markdown)
+
+    application.toggle(key="demo_reference").set_value(True).run()
+    assert not application.exception, [item.value for item in application.exception]
+    assert any("Đề xuất theo nhãn chuẩn:" in item.value for item in application.markdown)
+
+    application.button(key="send_demo_batch").click().run()
+    assert not application.exception, [item.value for item in application.exception]
+    assert not application.error, [item.value for item in application.error]
+    [batch] = staged
+    assert batch["finished"] and len(batch["images"]) == len(application.dataframe[0].value)
+    assert all("prelabels" in image["answer"] for image in batch["images"])
 
 
 def test_uploaded_batch_saves_multiple_results_and_reuses_cvat_tasks(
@@ -157,7 +191,7 @@ def test_uploaded_batch_saves_multiple_results_and_reuses_cvat_tasks(
     image_directory = Path(__file__).parent / "fixtures" / "bdd" / "images"
     images = sorted(image_directory.glob("*.jpg"))[:2]
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
-    application.sidebar.button(key="navigate_batch").click().run()
+    application.button_group(key="batch_view").set_value("upload").run()
     application.selectbox[0].set_value("always_correct")
     application.file_uploader(key="batch_uploads").set_value(
         [("same-name.jpg", image.read_bytes(), "image/jpeg") for image in images]

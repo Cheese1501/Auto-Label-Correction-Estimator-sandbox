@@ -13,10 +13,12 @@ page and in the clearly marked offline check of a BDD sample.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import io
 import json
+import math
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -44,6 +46,7 @@ from alce.data.schema import BDD_CLASSES, ROUTES
 API_URL = os.environ.get("ALCE_API_URL", "http://127.0.0.1:8000").rstrip("/")
 MAXIMUM_UPLOAD_BYTES = 25 * 1024 * 1024  # same limit as the API
 SAMPLE_IMAGE_LIMIT = 300
+DEMO_IMAGE_COUNT = 6
 DISCLAIMER = (
     "Thời gian là giây mô phỏng, tính từ số thao tác sửa theo bảng đơn giá giả định; "
     "không phải thời gian người gán nhãn đo được."
@@ -77,9 +80,9 @@ CLASS_LABELS = {
 }
 BOX_COLOR = "#F59E0B"  # amber outline, visible on day and night road scenes
 PAGES = {
+    "batch": "Lô gán nhãn",
     "analysis": "Kiểm tra ảnh",
     "history": "Ảnh đã phân tích",
-    "batch": "Lô gán nhãn",
     "overview": "Tổng quan",
     "evaluation": "Đối chiếu nhãn gốc",
     "experiments": "Thí nghiệm",
@@ -383,26 +386,34 @@ def stored_answer(data_directory: Path, image_id: str) -> dict | None:
     row = decisions.loc[image_id]
     predictions = read_split_predictions(str(data_directory / "predictions" / "final_test"))
     boxes = predictions[(predictions["image_id"] == image_id) & predictions["is_prelabel"]]
-    expected = {name: float(row[f"expected_{name}"]) for name in OPERATION_LABELS}
+    return stored_prediction(row, boxes, image_id)
+
+
+def stored_prediction(row: pd.Series, boxes: pd.DataFrame, image_id: str) -> dict:
+    """Build the same display fields for saved decisions and BDD demo images."""
+    expected = {name: number_or_none(row[f"expected_{name}"]) for name in OPERATION_LABELS}
+    correction = number_or_none(row["cost_correction"])
+    manual = number_or_none(row["cost_manual"])
     return {
         "image_id": image_id,
         "route": row["route"],
         "reason": row["reason"],
-        "quality_score": float(row["quality"]),
-        "p_bad": float(row["p_bad"]),
-        "p_critical_miss": None
-        if pd.isna(row["p_critical_miss"])
-        else float(row["p_critical_miss"]),
+        "quality_score": number_or_none(row["quality"]),
+        "p_bad": number_or_none(row["p_bad"]),
+        "p_critical_miss": number_or_none(row["p_critical_miss"]),
         "n_predictions": int(row["n_pred"]),
         "expected_errors": expected,
-        "expected_operations": sum(expected.values()),
+        "expected_operations": sum(expected.values()) if None not in expected.values() else None,
         "estimated_gt_count": None,
-        "proxy_correction_seconds": float(row["cost_correction"]),
-        "proxy_manual_seconds": float(row["cost_manual"]),
-        "proxy_delta_seconds": float(row["cost_manual"] - row["cost_correction"]),
-        "proxy_delta_interval_90": [float(row["delta_low"]), float(row["delta_high"])],
+        "proxy_correction_seconds": correction,
+        "proxy_manual_seconds": manual,
+        "proxy_delta_seconds": manual - correction if None not in (manual, correction) else None,
+        "proxy_delta_interval_90": [
+            number_or_none(row["delta_low"]),
+            number_or_none(row["delta_high"]),
+        ],
         "proxy_accept_seconds": 0.0,
-        "ood_score": float(row["ood_score"]),
+        "ood_score": number_or_none(row["ood_score"]),
         "cost_profile": row["cost_profile"],
         "model_version": row["model_version"],
         "jev_called": bool(row["called_jev"]),
@@ -416,6 +427,11 @@ def stored_answer(data_directory: Path, image_id: str) -> dict | None:
             for box in boxes.sort_values("confidence", ascending=False).itertuples()
         ],
     }
+
+
+def number_or_none(value) -> float | None:
+    number = float(value) if pd.notna(value) else math.nan
+    return number if math.isfinite(number) else None
 
 
 def read_upload(upload) -> tuple[bytes | None, str | None]:
@@ -513,22 +529,23 @@ def show_offline_check(data_directory: Path, image_id: str, answer: dict) -> Non
         return
     truth = targets.loc[image_id]
     with st.expander("Đối chiếu với nhãn gốc (chỉ để kiểm tra, không dùng khi ra quyết định)"):
-        expected = answer.get("expected_errors") or {}
-        st.dataframe(
-            pd.DataFrame(
-                {
-                    "Thao tác": list(OPERATION_LABELS.values()),
-                    "Dự đoán": [number_text(expected.get(name)) for name in OPERATION_LABELS],
-                    "Thực tế từ nhãn gốc": [int(truth[f"n_{name}"]) for name in OPERATION_LABELS],
-                }
-            ),
-            hide_index=True,
-            width="stretch",
-        )
-        st.markdown(
-            f"Luồng tốt nhất theo nhãn gốc: **{route_label(truth['oracle_route'])}** "
-            f"({truth['oracle_route']})"
-        )
+        show_target_comparison(answer, truth)
+
+
+def show_target_comparison(answer: dict, truth: pd.Series) -> None:
+    expected = answer.get("expected_errors") or {}
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Thao tác": list(OPERATION_LABELS.values()),
+                "Dự đoán": [number_text(expected.get(name)) for name in OPERATION_LABELS],
+                "Theo nhãn chuẩn": [int(truth[f"n_{name}"]) for name in OPERATION_LABELS],
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    st.markdown(f"Đề xuất theo nhãn chuẩn: **{route_label(truth['oracle_route'])}**")
 
 
 def show_analysis_page(data_directory: Path) -> None:
@@ -965,6 +982,8 @@ def uploaded_results(batch: dict) -> pd.DataFrame:
                 "file_name": image["name"],
                 "route": assignment_route(batch, answer) if answer else None,
                 "suggested_route": answer["route"] if answer else None,
+                "quality_score": answer.get("quality_score") if answer else None,
+                "expected_operations": answer.get("expected_operations") if answer else None,
                 "simulated_correction_seconds": answer.get("proxy_correction_seconds")
                 if answer
                 else None,
@@ -1005,6 +1024,18 @@ def show_uploaded_results(directory: Path, batch: dict) -> None:
 
     images = {image["image_id"]: image for image in batch["images"] if image.get("answer")}
     if images:
+        overview = results.loc[
+            results["route"].notna(), ["file_name", "quality_score", "expected_operations", "route"]
+        ].rename(
+            columns={
+                "file_name": "Ảnh",
+                "quality_score": "Chất lượng nhãn (0–1)",
+                "expected_operations": "Thao tác dự kiến",
+                "route": "Giao việc",
+            }
+        )
+        overview["Giao việc"] = overview["Giao việc"].map(BATCH_ROUTE_LABELS)
+        st.dataframe(overview, hide_index=True, height="auto")
         with st.expander("Xem kết quả từng ảnh"):
             image_id = st.selectbox(
                 "Ảnh",
@@ -1066,7 +1097,7 @@ def show_batch_review(directory: Path, batch: dict) -> None:
             )
 
 
-def show_uploaded_cvat(directory: Path, batch: dict) -> None:
+def show_uploaded_cvat(directory: Path, batch: dict, *, sandbox_only: bool = False) -> None:
     st.subheader("Công việc trên CVAT")
     cvat = batch.get("cvat")
     if not cvat:
@@ -1078,8 +1109,8 @@ def show_uploaded_cvat(directory: Path, batch: dict) -> None:
         frozen_project = batch.get("cvat_project")
         sandbox = st.checkbox(
             "Dùng dự án thử nghiệm",
-            value=frozen_project != settings.project_name,
-            disabled=bool(frozen_project),
+            value=sandbox_only or frozen_project != settings.project_name,
+            disabled=sandbox_only or bool(frozen_project),
             key=f"cvat_sandbox_{batch['id']}",
         )
         project = settings.sandbox_project_name if sandbox else settings.project_name
@@ -1220,22 +1251,244 @@ def show_saved_batch(data_directory: Path) -> None:
         st.dataframe(mapping.groupby(["route", "task_id"]).size().rename("Số ảnh"))
 
 
-def show_batch(data_directory: Path) -> None:
+@st.cache_data(show_spinner=False)
+def demo_thumbnail(path: str) -> str:
+    with Image.open(path) as source:
+        thumbnail = source.convert("RGB")
+        thumbnail.thumbnail((160, 96))
+        buffer = io.BytesIO()
+        thumbnail.save(buffer, format="JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def demo_samples(data_directory: Path) -> list[dict]:
+    decisions_path = data_directory / "decisions" / "decisions_final_test.parquet"
+    predictions_directory = data_directory / "predictions" / "final_test"
+    if not decisions_path.is_file() or not any(predictions_directory.glob("*.parquet")):
+        return []
+    candidates = sample_images(data_directory).merge(
+        read_parquet(str(decisions_path)), on="image_id"
+    )
+    if candidates.empty:
+        return []
+    columns = [f"expected_{name}" for name in OPERATION_LABELS]
+    effort = candidates[columns].sum(axis=1, min_count=len(columns))
+    candidates = (
+        candidates.assign(effort=effort)
+        .dropna(subset=["effort", "quality"])
+        .sort_values(["effort", "image_id"])
+    )
+    count = min(len(candidates), DEMO_IMAGE_COUNT)
+    positions = [round(index * (len(candidates) - 1) / max(count - 1, 1)) for index in range(count)]
+    if not positions:
+        return []
+    selected = candidates.iloc[positions].set_index("image_id")
+    predictions = read_split_predictions(str(predictions_directory))
+    matching = predictions[
+        predictions["is_prelabel"] & predictions["image_id"].isin(selected.index)
+    ]
+    return [
+        {
+            "path": row["path"],
+            "answer": stored_prediction(row, matching[matching["image_id"] == image_id], image_id),
+        }
+        for image_id, row in selected.iterrows()
+    ]
+
+
+def show_demo_image(data_directory: Path, sample: dict) -> None:
+    answer = sample["answer"]
+    path = sample["path"]
+    left, right = st.columns([3, 2], gap="large")
+    boxes = [tuple(box["box_xyxy"]) for box in answer["prelabels"]]
+    with Image.open(path) as image:
+        left.image(
+            draw_numbered_boxes(image, boxes, False),
+            caption=f"{len(boxes)} khung YOLO",
+            width="stretch",
+        )
+    with right:
+        st.markdown(route_card_html(answer), unsafe_allow_html=True)
+        st.markdown(
+            f"**Chất lượng nhãn:** {number_text(answer['quality_score'], 2)} / 1  \n"
+            f"**Công sửa dự kiến:** {number_text(answer['expected_operations'])} thao tác"
+        )
+        st.markdown(cost_comparison_html(answer), unsafe_allow_html=True)
+
+    targets_path = data_directory / "targets" / "targets.parquet"
+    if not targets_path.is_file():
+        return
+    image_id = answer["image_id"]
+    if not st.toggle("Đối chiếu nhãn chuẩn", key="demo_reference"):
+        return
+    target = parquet.read_table(targets_path, filters=[("image_id", "=", image_id)]).to_pandas()
+    if target.empty:
+        st.info("Ảnh này chưa có kết quả đối chiếu.")
+        return
+    truth = target.iloc[0]
+    total = sum(int(truth[f"n_{name}"]) for name in OPERATION_LABELS)
+    st.caption(
+        f"Theo nhãn chuẩn: {total} thao tác · "
+        f"điểm chất lượng {number_text(truth['quality'], 2)} / 1."
+    )
+    ground_truth = data_directory / "targets" / "ground_truth.parquet"
+    if ground_truth.is_file():
+        original = parquet.read_table(
+            ground_truth, filters=[("image_id", "=", image_id)]
+        ).to_pandas()
+        st.image(draw_boxes(path, original, "#4ADE80"), caption="Khung theo nhãn chuẩn BDD100K")
+    show_target_comparison(answer, truth)
+
+
+def stage_demo_batch(directory: Path, samples: list[dict]) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    images = []
+    for sample in samples:
+        source = Path(sample["path"])
+        answer = sample["answer"]
+        stored_name = answer["image_id"] + source.suffix.lower()
+        with Image.open(source) as image:
+            width, height = image.size
+        (directory / stored_name).write_bytes(source.read_bytes())
+        images.append(
+            {
+                "image_id": answer["image_id"],
+                "stored_name": stored_name,
+                "name": source.name,
+                "width": width,
+                "height": height,
+                "answer": answer,
+            }
+        )
+    save_batch(
+        directory,
+        {
+            "id": directory.name,
+            "name": "Lô mẫu BDD100K",
+            "created_at": utc_now(),
+            "workflow": "alce",
+            "cost_profile": samples[0]["answer"]["cost_profile"],
+            "images": images,
+            "finished": True,
+        },
+    )
+
+
+def show_demo_cvat(data_directory: Path, samples: list[dict]) -> None:
+    identity = [(item["answer"]["image_id"], item["answer"]["model_version"]) for item in samples]
+    batch_id = "bdd-demo-" + hashlib.sha256(repr(identity).encode()).hexdigest()[:12]
+    directory = data_directory / "demo_batches" / batch_id
+    with st.expander("Chuyển lô mẫu sang CVAT"):
+        if (directory / "batch.json").is_file():
+            show_uploaded_cvat(directory, read_batch(directory), sandbox_only=True)
+            return
+        st.caption("Lô mẫu được gửi vào dự án CVAT thử nghiệm cùng các khung YOLO.")
+        if st.button("Gửi lô mẫu sang CVAT", key="send_demo_batch"):
+            try:
+                with st.spinner("Đang gửi lô mẫu…"):
+                    stage_demo_batch(directory, samples)
+                    send_batch_to_cvat(directory, sandbox=True)
+            except (OSError, ValueError, RuntimeError, ModuleNotFoundError) as error:
+                st.error(str(error))
+            except Exception as error:
+                st.error(f"Chưa gửi xong lô mẫu. ({type(error).__name__})")
+            else:
+                st.rerun()
+
+
+def show_demo_evidence(experiments_directory: Path) -> None:
+    report_path = experiments_directory / "final_test" / "report.json"
+    results_path = report_path.with_name("policy_results.csv")
+    if not (report_path.is_file() and results_path.is_file()):
+        return
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    model = report.get("locked_policy", {}).get("variant")
+    rows = pd.read_csv(results_path).set_index("method")
+    method = "B10_adaptive_fusion" if "B10_adaptive_fusion" in rows.index else model
+    if method not in rows.index:
+        return
+    result = rows.loc[method]
+    costs = rows["cost_per_image"]
+    comparisons = [
+        experiment_cost_comparison(costs[method], costs.get(baseline), label)
+        for baseline, label in (
+            ("B1_always_correction", "luôn sửa nhãn"),
+            ("B0_always_manual", "luôn gán từ đầu"),
+        )
+    ]
+    with st.container(border=True):
+        st.subheader(f"Kết quả trên {number_text(result['image_count'], 0)} ảnh kiểm tra")
+        st.write(" ".join(filter(None, comparisons)))
+        estimate = report.get("estimator_metrics", {}).get(model, {}).get("proxy_corr", {})
+        if estimate.get("mae") is not None:
+            source = " của mô hình gốc" if method != model else ""
+            st.caption(
+                f"Sai số tuyệt đối trung bình khi dự đoán chi phí sửa{source}: "
+                f"{number_text(estimate['mae'])} giây mô phỏng/ảnh."
+            )
+
+
+def show_bdd_demo(data_directory: Path, experiments_directory: Path) -> None:
+    samples = demo_samples(data_directory)
+    if not samples:
+        st.info("Chưa tìm thấy ảnh BDD100K có kết quả. Bạn có thể chuyển sang tải ảnh của mình.")
+        return
+    st.caption("Lô tính sẵn minh họa các mức công sửa khác nhau. Chọn một dòng để xem ảnh.")
+    rows = pd.DataFrame(
+        [
+            {
+                "Ảnh": demo_thumbnail(sample["path"]),
+                "Chất lượng": number_text(sample["answer"]["quality_score"], 2),
+                "Thao tác dự kiến": number_text(sample["answer"]["expected_operations"]),
+                "Đề xuất": route_label(sample["answer"]["route"]),
+            }
+            for sample in samples
+        ]
+    )
+    selected = st.dataframe(
+        rows,
+        column_config={"Ảnh": st.column_config.ImageColumn("Ảnh")},
+        hide_index=True,
+        row_height=47,
+        height="auto",
+        on_select="rerun",
+        selection_mode="single-row",
+        key="demo_rows",
+    ).selection.rows
+    position = selected[0] if selected and selected[0] < len(samples) else 0
+    st.subheader(f"Ảnh {position + 1} / {len(samples)}")
+    show_demo_image(data_directory, samples[position])
+    show_demo_evidence(experiments_directory)
+    show_demo_cvat(data_directory, samples)
+
+
+def show_batch(data_directory: Path, experiments_directory: Path) -> None:
     st.title(PAGES["batch"])
-    uploads, saved = st.tabs(["Tải ảnh và phân tích", "Kết quả BDD đã lưu"])
-    with uploads:
+    st.caption("Xem chất lượng khung YOLO và công dự kiến để sửa từng ảnh.")
+    labels = {"demo": "Lô mẫu BDD100K", "upload": "Tải nhiều ảnh"}
+    source = st.segmented_control(
+        "Nguồn ảnh",
+        list(labels),
+        default="demo",
+        format_func=labels.__getitem__,
+        label_visibility="collapsed",
+        key="batch_view",
+    )
+    if source == "upload":
         show_uploaded_batches(data_directory / "uploaded_batches")
-    with saved:
-        show_saved_batch(data_directory)
+        with st.expander("Kết quả BDD đã lưu"):
+            show_saved_batch(data_directory)
+    else:
+        show_bdd_demo(data_directory, experiments_directory)
 
 
 # ---------------------------------------------------------------- layout
-st.set_page_config(page_title="ALCE · Kiểm tra nhãn ảnh", layout="wide")
+st.set_page_config(page_title="ALCE · Lô gán nhãn", layout="wide")
 st.markdown(STYLES, unsafe_allow_html=True)
 data, experiments = resolve_path("data"), resolve_path("experiments")
 st.sidebar.markdown("### ALCE")
 st.sidebar.caption("Kiểm tra nhãn ảnh giao thông")
-page = st.session_state.setdefault("active_page", "analysis")
+page = st.session_state.setdefault("active_page", "batch")
 
 
 def select_page(page_id: str) -> None:
@@ -1271,4 +1524,4 @@ elif page == "evaluation":
 elif page == "experiments":
     show_experiments(experiments, results_path, split)
 else:
-    show_batch(data)
+    show_batch(data, experiments)

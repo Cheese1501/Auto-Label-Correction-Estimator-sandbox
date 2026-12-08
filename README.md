@@ -60,7 +60,10 @@ streamlit run dashboard/app.py    # "Kiểm tra ảnh" hoặc "Lô gán nhãn"
   kết quả tính sẵn của `alce decide` (gắn nhãn "Kết quả mẫu"). Chạy từ gốc repo để dùng giao diện
   trong `.streamlit/config.toml`.
 
-Trong **Lô gán nhãn**, chọn nhiều ảnh JPEG/PNG và chọn **Phân luồng bằng ALCE** hoặc
+Dashboard mở ở **Lô gán nhãn → Lô mẫu BDD100K**. Chọn một ảnh để xem chất lượng nhãn,
+công sửa dự kiến và đề xuất. Bật **Đối chiếu nhãn chuẩn** để xem số thao tác tham chiếu.
+
+Trong **Tải nhiều ảnh**, chọn nhiều ảnh JPEG/PNG và chọn **Phân luồng bằng ALCE** hoặc
 **Đối chứng · luôn kiểm tra và sửa**. Dashboard lưu ảnh và kết quả trong
 `data/uploaded_batches/`, cho tải CSV và gửi các ảnh phân tích thành công sang CVAT.
 Để thử, giữ tùy chọn **Dùng dự án thử nghiệm**. Khi xử lý xong, nhập số phút thao tác
