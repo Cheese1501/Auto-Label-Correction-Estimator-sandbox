@@ -120,3 +120,15 @@ def test_targets_table_includes_images_without_predictions():
         SevereErrorParameters(bad_definition="any"),
     ).to_pandas()  # fmt: skip
     assert strict["bad"].iloc[0] == 1 and strict["oracle_route"].iloc[0] == "MANUAL"
+
+
+def test_missed_objects_do_not_change_correction_versus_manual():
+    # both routes draw every missed object, so ADD cancels in C_m - C_c
+    def delta(n_pred, n_add, n_delete):
+        n_gt = n_pred - n_delete + n_add
+        return manual_cost(BASE, n_gt) - correction_cost(BASE, n_pred, n_add, n_delete, 0, 0)
+
+    assert delta(10, 0, 3) == pytest.approx(delta(10, 7, 3))
+    # break-even with the default weights: (10 - 2) * N_pred = (10 + 1.5) * N_delete
+    assert delta(23, 0, 15) > 0 > delta(23, 0, 17)
+    assert delta(23, 0, 16) == pytest.approx(0.0)  # tie -> MANUAL

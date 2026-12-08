@@ -16,6 +16,7 @@ Plan v2.1 (08/12/2026, `PROJECT_PLAN.md` mục 13.3) đã có trong code:
 - ACCEPT sai bị tính rework × 2.
 - Có luật chặn ACCEPT khi `p_critical_miss` > 0,10.
 - Có baseline B2b và chỉ số `gap_closed`.
+- MANUAL hiếm với bảng chi phí gốc (plan mục 4.3). `sensitivity` chạy thêm kịch bản pre-label nhiễu (`noisy_prelabel_<variant>.csv`) để tìm điểm MANUAL bắt đầu có lợi.
 
 Khi chạy `build-targets` lần đầu, xem tỷ lệ bad nghiêm trọng / bad chặt / sót người đi bộ mà lệnh
 in ra. Nếu ACCEPT vẫn gần 0% thì xem lại ngưỡng diện tích trong `configs/matching.yaml`.

@@ -147,6 +147,12 @@ Chi phí ADD giả định đã bao gồm kiểm tra box mới. Có thể bổ s
 
 **Ví dụ:** GT 5 box, prediction 5 box, ADD=1, DELETE=1, RESIZE=1, RELABEL=1. C_c=33 giây mô phỏng, C_m=55; lợi ích 22 giây (40%).
 
+**Hệ quả cho CORRECTION/MANUAL (v2.1).** Thay $N_G$ vào hai công thức:
+
+$$C_m-C_c=(w_a-w_v)N_P-(w_a+w_d)N_{delete}-w_r N_{resize}-w_l N_{relabel}$$
+
+$N_{add}$ triệt tiêu: object bị sót phải vẽ ở cả hai nhánh, nên không ảnh hưởng lựa chọn CORRECTION hay MANUAL (chỉ ảnh hưởng ACCEPT và tổng chi phí). Với bảng cơ sở, $C_m-C_c=8N_P-11{,}5N_{delete}-4N_{resize}-2{,}5N_{relabel}$: mỗi box đúng tiết kiệm 8 giây cho CORRECTION, và MANUAL chỉ rẻ hơn khi khoảng 70% box là thừa (khoảng 30% nếu box còn lại cũng lệch và sai lớp). Tỷ lệ này gần như không đổi giữa các profile fast/base/careful vì chúng co giãn cùng chiều. Với detector đã fine-tune, MANUAL dự kiến hiếm; lợi ích so với always-correction chủ yếu đến từ ACCEPT. Báo cáo trung thực điều này, không chỉnh bảng chi phí để MANUAL xuất hiện; kịch bản "pre-label nhiễu" ở mục 8.4 cho thấy điểm hòa vốn.
+
 ### 4.4. Chi phí và oracle ba nhánh
 
 Lưu hai định nghĩa (v2.1). `bad_any = (ADD + DELETE + RESIZE + RELABEL > 0)` (chặt, chỉ để báo cáo). `bad` = có **lỗi nghiêm trọng** (`n_severe > 0`), dùng cho oracle, p_bad, false acceptance và rework. Một object "quan trọng" khi diện tích hộp ≥ 32×32 px (ranh giới "small" của COCO), hoặc ≥ 16×16 px với pedestrian/rider. Lỗi nghiêm trọng: sót object quan trọng (ADD), hộp thừa mà nếu đúng thì quan trọng (DELETE, xét theo hộp và lớp dự đoán), sai lớp trên object quan trọng (RELABEL), hộp quan trọng ghép với IoU < 0,5 (RESIZE thô). RESIZE với IoU 0,5–0,85 và mọi lỗi trên object nhỏ là lỗi nhẹ: vẫn tính vào C_c, vẫn báo cáo tỷ lệ ảnh ACCEPT còn lỗi nhẹ. Lý do: ảnh BDD trung bình ~18 object, một phần ba là đèn/biển báo; với định nghĩa chặt hầu như không ảnh nào hợp lệ để ACCEPT và bài toán ba nhánh suy biến thành hai nhánh. `matching.yaml: bad_definition: any` khôi phục định nghĩa chặt (ablation). Thêm `critical_miss` = sót pedestrian/rider quan trọng. ACCEPT giữ nguyên P và có chi phí mô phỏng $C_a=0$ (không có thao tác người dùng; overhead xuất dữ liệu/API báo cáo riêng). ACCEPT chỉ hợp lệ theo oracle khi `bad=False`; ngưỡng KEEP ở mục 4.1 xác định dung sai localization. CORRECTION và MANUAL giả định sửa đủ lỗi tới tiêu chuẩn đó. Trong mô phỏng, có thể thay toàn bộ bằng GT để tạo kết quả lý tưởng; phải ghi rõ đây là oracle, không phải kết quả annotation thật.
@@ -497,7 +503,7 @@ Final label quality mô phỏng: giữ nguyên P với ACCEPT, giả định COR
 | RESIZE | 2 | 4 | 8 |
 | RELABEL | 1 | 2,5 | 5 |
 
-Chạy 1.000 bộ trọng số lấy mẫu trong các khoảng trên, seed cố định; bổ sung kịch bản trọng số tương quan và scan phụ thuộc mật độ. Đây là stress test giả định, không phải phân bố hành vi con người được đo. Báo cáo median/P5/P95 savings, tỷ lệ thắng baseline, worst-case regret. Thử ngưỡng ACCEPT, giới hạn false acceptance, chi phí overhead ACCEPT và chất lượng theo domain; báo cáo coverage cùng risk. Thử IoU matching 0,1/0,2/0,3/0,5 và KEEP 0,7/0,85/0,9; hệ số phạt ACCEPT sai λ = 1/1,5/2/3; định nghĩa `bad` nghiêm trọng vs chặt (`build-targets --bad-definition any`). Khi thay target definition, phân biệt đánh giá zero-shot transfer với retrain. Nếu thay cost weights mà giữ taxonomy cố định, operation-aware counts tái sử dụng được; direct cost baseline phải được huấn luyện tương ứng hoặc nhận cost profile làm input.
+Chạy 1.000 bộ trọng số lấy mẫu trong các khoảng trên, seed cố định; bổ sung kịch bản trọng số tương quan và scan phụ thuộc mật độ. Đây là stress test giả định, không phải phân bố hành vi con người được đo. Báo cáo median/P5/P95 savings, tỷ lệ thắng baseline, worst-case regret. Thử ngưỡng ACCEPT, giới hạn false acceptance, chi phí overhead ACCEPT và chất lượng theo domain; báo cáo coverage cùng risk. Thử IoU matching 0,1/0,2/0,3/0,5 và KEEP 0,7/0,85/0,9; hệ số phạt ACCEPT sai λ = 1/1,5/2/3; định nghĩa `bad` nghiêm trọng vs chặt (`build-targets --bad-definition any`). Kịch bản **pre-label nhiễu khó sửa**: giữ bảng base, tăng verify/delete theo các cặp (2; 1,5), (4; 3), (6; 4), (8; 4), (9,5; 5). Với mỗi cặp, báo cáo tỷ lệ MANUAL của oracle và policy, saving và regret (`sensitivity/noisy_prelabel_<variant>.csv`, biểu đồ trên dashboard). Ngưỡng box thừa để MANUAL rẻ hơn giảm từ ~70% (verify 2) xuống ~29% (verify 6) và ~14% (verify 8). Mục đích: kiểm tra policy có tự chuyển sang MANUAL đúng lúc khi sửa khó hơn giả định. Khi thay target definition, phân biệt đánh giá zero-shot transfer với retrain. Nếu thay cost weights mà giữ taxonomy cố định, operation-aware counts tái sử dụng được; direct cost baseline phải được huấn luyện tương ứng hoặc nhận cost profile làm input.
 
 ### 8.5. Thống kê và báo cáo
 
@@ -808,6 +814,7 @@ Các nguồn CVAT được đối chiếu khi cập nhật phiên bản 2.0; ch�
 | Rework ACCEPT sai × λ = 2 | Với λ = 1, always-ACCEPT có chi phí bằng oracle |
 | Luật an toàn p_critical_miss ≤ 0,10 (lấy lại π_max của plan v1) | Plan v2.0 chỉ báo cáo critical FN recall, không chặn |
 | Baseline B2b + chỉ số GapClosed | B2 (confidence trung bình) quá yếu để làm mốc |
+| Ghi rõ MANUAL hiếm (N_add triệt tiêu trong C_m − C_c) + kịch bản pre-label nhiễu | Với bảng chi phí gốc, CORRECTION gần như luôn rẻ hơn; cần biết MANUAL có lợi từ đâu |
 
 ## Chốt kiến trúc và thứ tự bắt đầu
 

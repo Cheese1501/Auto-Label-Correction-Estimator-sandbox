@@ -1271,7 +1271,12 @@ def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:
 @app.command()
 def sensitivity(split: str = "final_test", variant: str = "") -> None:
     """Monte Carlo cost weights + density scenario for the locked operation-aware policy."""
-    from alce.evaluation.sensitivity import evaluate_profile, sample_profiles, summarize_sensitivity
+    from alce.evaluation.sensitivity import (
+        evaluate_profile,
+        noisy_prelabel_profiles,
+        sample_profiles,
+        summarize_sensitivity,
+    )
     from alce.routing.policy import RoutingPolicy
     from alce.simulator.cost import load_cost_profile, load_false_acceptance_penalty
 
@@ -1294,23 +1299,41 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
     )
     rows = [
         evaluate_profile(profile, targets, estimates, policy, false_acceptance_penalty=penalty)
+        | {"scenario": "monte_carlo"}
         for profile in profiles
     ]
     density = float(configuration["density_scan_seconds_per_box"])
     rows += [
         evaluate_profile(load_cost_profile(name), targets, estimates, policy, density, penalty)
+        | {"scenario": "density_scan"}
         for name in load_configuration("cost_profiles")["profiles"]
     ]
     # rework-penalty sweep on the default profile (Monte Carlo rows come first for the summary)
     rows += [
         evaluate_profile(load_cost_profile(), targets, estimates, policy, 0.0, float(factor))
+        | {"scenario": "false_acceptance_penalty"}
         for factor in configuration["false_acceptance_penalty_grid"]
     ]
+    noisy_rows = [
+        evaluate_profile(profile, targets, estimates, policy, false_acceptance_penalty=penalty)
+        | {"scenario": "noisy_prelabel"}
+        for profile in noisy_prelabel_profiles(
+            load_cost_profile(), configuration["noisy_prelabel_scenarios"]
+        )
+    ]
+    rows += noisy_rows
     results = pd.DataFrame(rows)
     output = experiment_path(split, "sensitivity")
     output.mkdir(parents=True, exist_ok=True)
     results.to_csv(output / f"profiles_{variant}.csv", index=False)
     summary = summarize_sensitivity(results.iloc[: len(profiles)])
+    noisy_columns = [
+        "verify", "delete", "oracle_manual_share", "manual_share", "accept_share",
+        "saving_vs_manual_percent", "saving_vs_assisted_percent", "regret_per_image",
+    ]  # fmt: skip
+    noisy = pd.DataFrame(noisy_rows)[noisy_columns]
+    noisy.to_csv(output / f"noisy_prelabel_{variant}.csv", index=False)
+    summary["noisy_prelabel"] = json.loads(noisy.to_json(orient="records"))
     write_json(summary, output / f"summary_{variant}.json")
     typer.echo(json.dumps(summary, indent=1))
 

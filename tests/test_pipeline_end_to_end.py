@@ -169,9 +169,12 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     assert risk_coverage["B11_oracle_ranking"]["aurc"] <= risk_coverage["B5_operation"]["aurc"]
 
     run(["sensitivity"], root, monkeypatch)
-    assert (
-        root / "experiments" / "final_test" / "sensitivity" / "summary_B5_operation.json"
-    ).is_file()
+    sensitivity_directory = root / "experiments" / "final_test" / "sensitivity"
+    assert (sensitivity_directory / "summary_B5_operation.json").is_file()
+    noisy = pd.read_csv(sensitivity_directory / "noisy_prelabel_B5_operation.csv")
+    assert noisy["verify"].is_monotonic_increasing
+    # dearer checking can only make MANUAL more attractive for the oracle
+    assert noisy["oracle_manual_share"].is_monotonic_increasing
 
     run(["decide"], root, monkeypatch)
     decisions = parquet.read_table(root / "data" / "decisions" / "decisions_final_test.parquet")

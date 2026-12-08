@@ -5,8 +5,9 @@ plus a share of correlated draws with one speed factor for every weight), and a 
 scenario where scan grows with the pre-label count. For each profile, true costs are recomputed
 from the GT operation counts, predicted costs from the operation-aware expected counts (no
 retraining), the policy re-routes, and savings / regret are measured. A separate sweep varies
-the false-acceptance penalty (rework factor) on the default profile. A stress test of assumed
-weights, not a measured distribution of human behaviour.
+the false-acceptance penalty (rework factor) on the default profile, and a "noisy pre-label"
+sweep raises the verify / delete weights to find where MANUAL starts to pay off. A stress test
+of assumed weights, not a measured distribution of human behaviour.
 """
 
 from __future__ import annotations
@@ -121,7 +122,25 @@ def evaluate_profile(
         "beats_manual": policy_total < manual_total,
         "beats_assisted": policy_total < assisted_total,
         "manual_share": float((routed == ROUTE_MANUAL).mean()),
+        "accept_share": float((routed == ROUTE_ACCEPT).mean()),
+        "oracle_manual_share": float((oracle == ROUTE_MANUAL).mean()),
+        "oracle_accept_share": float((oracle == ROUTE_ACCEPT).mean()),
     }
+
+
+def noisy_prelabel_profiles(base: CostProfile, scenarios) -> list[CostProfile]:
+    """The base profile with each scenario's verify / delete weights."""
+    from dataclasses import replace
+
+    return [
+        replace(
+            base,
+            name=f"noisy_verify{float(item['verify']):g}_delete{float(item['delete']):g}",
+            verify=float(item["verify"]),
+            delete=float(item["delete"]),
+        )
+        for item in scenarios
+    ]
 
 
 def summarize_sensitivity(results: pd.DataFrame) -> dict:

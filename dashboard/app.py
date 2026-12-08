@@ -327,6 +327,16 @@ elif page == "Experiments":
     for path in sorted((experiments / split).glob("subgroups_*.csv")):
         st.subheader(path.stem)
         st.dataframe(pd.read_csv(path))
+    for path in sorted((experiments / split / "sensitivity").glob("noisy_prelabel_*.csv")):
+        noisy = pd.read_csv(path)
+        st.subheader(f"Noisy pre-labels: when does MANUAL pay off? ({path.stem})")
+        st.caption(
+            "Checking a box (verify) and judging a false box (delete) cost more; other weights "
+            "stay at the default profile. Shares of images routed to MANUAL by the oracle and "
+            "by the policy."
+        )
+        st.line_chart(noisy, x="verify", y=["oracle_manual_share", "manual_share"])
+        st.dataframe(noisy)
     for path in sorted((experiments / split / "sensitivity").glob("profiles_*.csv")):
         profiles = pd.read_csv(path)
         st.subheader(f"Cost-weight sensitivity: {path.stem}")

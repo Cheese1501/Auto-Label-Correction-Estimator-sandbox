@@ -26,7 +26,12 @@ from alce.evaluation.policy_replay import (
     tune_class_calibrated_baseline,
     tune_confidence_baseline,
 )
-from alce.evaluation.sensitivity import evaluate_profile, sample_profiles, summarize_sensitivity
+from alce.evaluation.sensitivity import (
+    evaluate_profile,
+    noisy_prelabel_profiles,
+    sample_profiles,
+    summarize_sensitivity,
+)
 from alce.routing.policy import RoutingPolicy
 from alce.simulator.cost import load_cost_profile
 from synthetic import synthetic_dataset
@@ -207,3 +212,23 @@ def test_gap_closed_only_for_methods_within_the_constraint():
     gap = add_gap_closed(results).set_index("method")["gap_closed"]
     assert gap["B5"] == pytest.approx(0.5) and gap["B11_oracle"] == pytest.approx(1.0)
     assert np.isnan(gap["reckless"])
+
+
+def test_noisy_prelabel_profiles_raise_only_verify_and_delete(dataset):
+    _, targets, _ = dataset
+    base = load_cost_profile("base_v1")
+    profiles = noisy_prelabel_profiles(
+        base, [{"verify": 2.0, "delete": 1.5}, {"verify": 9.5, "delete": 5.0}]
+    )
+    assert profiles[1].verify == 9.5 and profiles[1].delete == 5.0
+    assert profiles[1].add == base.add and profiles[1].scan == base.scan
+    shares = [
+        evaluate_profile(profile, targets, targets.assign(
+            p_bad=targets["bad"].astype(float), p_critical_miss=0.0, quality=1.0,
+            expected_add=targets["n_add"], expected_delete=targets["n_delete"],
+            expected_resize=targets["n_resize"], expected_relabel=targets["n_relabel"],
+            expected_operations=0.0, ood_score=0.0,
+        ), RoutingPolicy())["oracle_manual_share"]
+        for profile in profiles
+    ]  # fmt: skip
+    assert shares[1] > shares[0]
