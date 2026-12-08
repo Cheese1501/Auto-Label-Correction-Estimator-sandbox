@@ -19,12 +19,25 @@ import io
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pandas as pd
 import pyarrow.parquet as parquet
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
+from alce.annotation.cvat_adapter import CvatSettings
+from alce.annotation.uploaded_batch import (
+    analyse_batch,
+    assignment_route,
+    cvat_destination,
+    read_batch,
+    record_batch_review,
+    refresh_cvat_status,
+    save_batch,
+    send_batch_to_cvat,
+    utc_now,
+)
 from alce.configuration import load_configuration, resolve_path
 from alce.data.schema import BDD_CLASSES, ROUTES
 
@@ -38,11 +51,12 @@ DISCLAIMER = (
 NO_DATA = "Chưa có dữ liệu"
 
 ROUTE_LABELS = {"ACCEPT": "Giữ nguyên", "CORRECTION": "Sửa nhãn", "MANUAL": "Gán nhãn từ đầu"}
-ROUTE_SUMMARIES = {
-    "ACCEPT": "Dùng pre-label như hiện tại, không cần người sửa.",
-    "CORRECTION": "Giữ các khung YOLO và cho người gán nhãn sửa lại.",
-    "MANUAL": "Bỏ các khung YOLO, người gán nhãn vẽ lại từ đầu.",
+BATCH_ROUTE_LABELS = {**ROUTE_LABELS, "ACCEPT": "Kiểm tra nhanh"}
+BATCH_WORKFLOWS = {
+    "alce": "Phân luồng bằng ALCE",
+    "always_correct": "Đối chứng · luôn kiểm tra và sửa",
 }
+PROFILE_LABELS = {"base_v1": "Tiêu chuẩn", "fast": "Thao tác nhanh", "careful": "Cẩn thận"}
 OPERATION_LABELS = {
     "add": "Thêm khung bị sót",
     "delete": "Xóa khung thừa",
@@ -62,14 +76,14 @@ CLASS_LABELS = {
     "traffic sign": "biển báo",
 }
 BOX_COLOR = "#F59E0B"  # amber outline, visible on day and night road scenes
-PAGES = (
-    "Phân tích ảnh",
-    "Tổng quan",
-    "Xem từng ảnh",
-    "Đánh giá offline",
-    "Thí nghiệm",
-    "Xử lý theo lô",
-)
+PAGES = {
+    "analysis": "Kiểm tra ảnh",
+    "history": "Ảnh đã phân tích",
+    "batch": "Lô gán nhãn",
+    "overview": "Tổng quan",
+    "evaluation": "Đối chiếu nhãn gốc",
+    "experiments": "Thí nghiệm",
+}
 SPLIT_LABELS = {
     "final_test": "final_test (tập kiểm tra cuối)",
     "calibration": "calibration (tập hiệu chỉnh)",
@@ -79,50 +93,64 @@ SPLIT_LABELS = {
 STYLES = """
 <style>
 :root {
-  --alce-border: #E2E8F0;
-  --alce-muted: #475569;
-  --alce-primary: #2563EB;
+  --alce-border: #D8DFD4;
+  --alce-muted: #4F6157;
+  --alce-primary: #30604F;
 }
-.block-container { max-width: 1440px; padding-top: 2rem; }
-h1 { font-size: 1.6rem !important; font-weight: 600 !important; }
+.block-container { max-width: 1280px; padding-top: clamp(2rem, 5vw, 4rem); }
+h1 { font-size: clamp(1.8rem, 4vw, 2.65rem) !important; font-weight: 650 !important;
+  letter-spacing: -0.04em; }
 h2 { font-size: 1.25rem !important; font-weight: 600 !important; }
 h3 { font-size: 1.05rem !important; font-weight: 600 !important; }
 *:focus-visible { outline: 2px solid var(--alce-primary) !important; outline-offset: 2px; }
-.alce-lead { color: var(--alce-muted); margin: -0.5rem 0 1rem 0; line-height: 1.5; }
-.alce-status { font-size: 0.875rem; color: var(--alce-muted); margin-bottom: 0.75rem; }
-.alce-status strong { color: #166534; }
+.alce-lead { color: var(--alce-muted); margin: -0.25rem 0 0.65rem; line-height: 1.6; }
+[data-testid="stVerticalBlockBorderWrapper"] > div { border-radius: 1.1rem; }
+.st-key-image_controls button[kind="primary"] { min-height: 2.85rem; padding-inline: 1.35rem; }
+.st-key-image_controls button[kind="primary"]:hover:not(:disabled) { background: #244C3D; }
+.st-key-image_workspace [data-testid="stImage"] img { border-radius: 1rem; }
+.st-key-page_navigation [data-testid="stVerticalBlock"] { gap: 0.35rem; }
+.st-key-page_navigation button {
+  min-height: 2.75rem; justify-content: flex-start; text-align: left;
+  padding-inline: 0.9rem; border-radius: 0.85rem;
+}
+.st-key-page_navigation button[kind="secondary"] { background: #F7F9F3; color: #34483E; }
+.st-key-page_navigation button[kind="secondary"]:hover { background: #D8E4D8; color: #26372E; }
+.st-key-page_navigation button[kind="primary"] { font-weight: 650; }
+.alce-status { font-size: 0.875rem; color: var(--alce-muted); }
+.alce-status strong { color: var(--alce-primary); }
 .alce-tag {
-  display: inline-block; border: 1px solid #CBD5E1; border-radius: 4px; padding: 0 0.4rem;
-  font-size: 0.8rem; font-weight: 600; color: #334155; background: #F1F5F9;
+  display: inline-block; border-radius: 999px; padding: 0.25rem 0.7rem;
+  font-size: 0.76rem; font-weight: 600; color: #4A503F; background: #F3EAD5;
   margin-bottom: 0.5rem;
 }
 .alce-route {
-  border: 1px solid var(--alce-border); border-left: 6px solid var(--route-color);
-  background: #FFFFFF; border-radius: 6px; padding: 0.9rem 1rem; margin-bottom: 1rem;
+  border: 1px solid var(--alce-border); background: var(--route-surface);
+  border-radius: 1.25rem; padding: clamp(1rem, 3vw, 1.5rem);
 }
-.alce-route .eyebrow { font-size: 0.8rem; color: var(--alce-muted); letter-spacing: 0.02em; }
-.alce-route .name { font-size: 1.6rem; font-weight: 700; color: var(--route-color);
-  line-height: 1.25; margin: 0.15rem 0; }
-.alce-route .code { font-size: 0.8rem; color: var(--alce-muted); font-weight: 500; }
-.alce-route .summary { margin: 0.25rem 0 0.5rem 0; font-weight: 500; }
-.alce-route .reason { margin: 0; color: #334155; line-height: 1.5; }
-.alce-costs { border: 1px solid var(--alce-border); background: #FFFFFF; border-radius: 6px;
-  padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
+.alce-route .eyebrow { font-size: 0.85rem; color: var(--alce-muted); }
+.alce-route .name { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 700;
+  color: var(--route-color); line-height: 1.25; margin: 0.35rem 0 0.65rem; }
+.alce-route .reason { margin: 0; color: #34483E; line-height: 1.6; }
+.alce-costs { padding: 0.25rem 0.15rem 0.75rem; }
 .alce-costs .title { font-weight: 600; margin-bottom: 0.5rem; }
 .alce-cost-row { margin: 0.5rem 0; }
 .alce-cost-row .label { display: flex; justify-content: space-between; gap: 0.5rem;
   font-size: 0.95rem; }
 .alce-cost-row .value { font-variant-numeric: tabular-nums; font-weight: 600; }
-.alce-cost-row .track { height: 10px; background: #F1F5F9; border-radius: 3px;
+.alce-cost-row .track { height: 6px; background: #E6EBE1; border-radius: 999px;
   margin-top: 0.25rem; }
-.alce-cost-row .bar { height: 10px; background: #94A3B8; border-radius: 3px; }
+.alce-cost-row .bar { height: 6px; background: #83978B; border-radius: 999px; }
 .alce-cost-row.chosen .bar { background: var(--alce-primary); }
 .alce-cost-row.chosen .label { font-weight: 600; }
 .alce-costs .note { font-size: 0.85rem; color: var(--alce-muted); margin-top: 0.5rem;
   line-height: 1.45; }
 </style>
 """
-ROUTE_COLORS = {"ACCEPT": "#15803D", "CORRECTION": "#1D4ED8", "MANUAL": "#B91C1C"}
+ROUTE_COLORS = {
+    "ACCEPT": ("#24583D", "#E7F0E5"),
+    "CORRECTION": ("#28555B", "#E4EFED"),
+    "MANUAL": ("#745025", "#F5EAD9"),
+}
 
 
 # ---------------------------------------------------------------- stored outputs
@@ -194,12 +222,23 @@ def api_predict(content: bytes, file_name: str, image_id: str | None, profile: s
         raise AnalysisError(
             "API không trả lời sau 5 phút. Thử lại hoặc dùng ảnh nhỏ hơn."
         ) from error
+    except requests.RequestException as error:
+        raise AnalysisError("Không nhận được phản hồi đầy đủ từ API. Hãy thử lại.") from error
     if response.status_code in (400, 413, 415):
-        detail = response.json().get("detail", "") if response.content else ""
+        try:
+            detail = response.json().get("detail", "")
+        except (ValueError, AttributeError):
+            detail = ""
         raise AnalysisError(f"API từ chối tệp này ({response.status_code}): {detail}")
     if not response.ok:
         raise AnalysisError(f"API báo lỗi {response.status_code}: {response.text[:300]}")
-    return response.json()
+    try:
+        answer = response.json()
+    except ValueError as error:
+        raise AnalysisError("API trả kết quả không đọc được.") from error
+    if not isinstance(answer, dict) or answer.get("route") not in ROUTES:
+        raise AnalysisError("API trả kết quả phân luồng không hợp lệ.")
+    return answer
 
 
 # ---------------------------------------------------------------- drawing
@@ -255,42 +294,32 @@ def percent_text(value) -> str:
 
 
 def route_explanation(answer: dict) -> str:
-    """One Vietnamese sentence on why this route, from the numbers the policy used."""
+    """Explain the route using the available costs without inferring which boxes are wrong."""
     route = answer.get("route")
     correction = answer.get("proxy_correction_seconds")
     manual = answer.get("proxy_manual_seconds")
-    p_bad = answer.get("p_bad")
     if route == "ACCEPT":
-        return (
-            f"Xác suất pre-label có lỗi nghiêm trọng chỉ khoảng {percent_text(p_bad)}, "
-            "đạt các ngưỡng an toàn đã kiểm định trên tập hiệu chỉnh."
-        )
-    if correction is None or manual is None:
-        return "Thiếu ước lượng chi phí cho ảnh này."
-    gap = abs(float(manual) - float(correction))
-    blocked = (
-        f"Chưa đủ an toàn để giữ nguyên (xác suất có lỗi nghiêm trọng {percent_text(p_bad)}). "
-    )
+        return "Bộ nhãn hiện tại đạt các điều kiện để giữ nguyên."
+    costs_available = pd.notna(correction) and pd.notna(manual)
     if route == "CORRECTION":
-        return (
-            blocked + f"Sửa pre-label dự kiến nhanh hơn gán từ đầu khoảng "
-            f"{number_text(gap)} giây mô phỏng."
-        )
-    return (
-        blocked + "Gán từ đầu dự kiến không tốn hơn sửa "
-        f"(chênh {number_text(gap)} giây mô phỏng), vì nhiều khung YOLO phải xóa hoặc chỉnh."
-    )
+        if costs_available and correction < manual:
+            return "Sửa các khung có sẵn dự kiến ít tốn công hơn gán lại từ đầu."
+        return "Hệ thống đề xuất kiểm tra và sửa các khung có sẵn."
+    if route == "MANUAL":
+        if costs_available and manual <= correction:
+            return "Theo ước lượng, gán từ đầu tốn ít công hơn hoặc bằng sửa nhãn."
+        return "Mức tiết kiệm dự kiến khi sửa chưa đủ để ưu tiên dùng lại các khung có sẵn."
+    return "Chưa có đề xuất cho ảnh này."
 
 
 def route_card_html(answer: dict) -> str:
     route = answer.get("route", "")
+    color, surface = ROUTE_COLORS.get(route, ("#34483E", "#E7EDE2"))
     return (
-        f'<div class="alce-route" style="--route-color: {ROUTE_COLORS.get(route, "#334155")}" '
+        f'<div class="alce-route" style="--route-color: {color}; --route-surface: {surface}" '
         'role="status" aria-live="polite">'
-        '<div class="eyebrow">ĐỀ XUẤT CỦA HỆ THỐNG</div>'
-        f'<div class="name">{html.escape(route_label(route))} '
-        f'<span class="code">({html.escape(route)})</span></div>'
-        f'<p class="summary">{html.escape(ROUTE_SUMMARIES.get(route, ""))}</p>'
+        '<div class="eyebrow">Đề xuất cho ảnh này</div>'
+        f'<div class="name">{html.escape(route_label(route) or "Chưa có đề xuất")}</div>'
         f'<p class="reason">{html.escape(route_explanation(answer))}</p>'
         "</div>"
     )
@@ -398,7 +427,7 @@ def read_upload(upload) -> tuple[bytes | None, str | None]:
         with Image.open(io.BytesIO(content)) as opened:
             image_format = opened.format
             opened.verify()
-    except (UnidentifiedImageError, OSError):
+    except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError):
         return None, "Không đọc được tệp này như một ảnh. Chọn tệp JPEG hoặc PNG khác."
     if image_format not in ("JPEG", "PNG"):
         return None, f"Chỉ nhận ảnh JPEG hoặc PNG (tệp này là {image_format})."
@@ -503,71 +532,64 @@ def show_offline_check(data_directory: Path, image_id: str, answer: dict) -> Non
 
 
 def show_analysis_page(data_directory: Path) -> None:
-    st.title("Phân tích pre-label")
+    st.title("Kiểm tra nhãn ảnh")
     st.markdown(
-        '<p class="alce-lead">Chọn một ảnh, bấm <strong>Phân tích ảnh</strong>. Hệ thống chạy '
-        "YOLO để tạo khung, ước lượng lỗi và chi phí sửa, rồi đề xuất giữ nguyên, sửa nhãn hay "
-        "gán nhãn từ đầu.</p>",
+        '<p class="alce-lead">Chọn ảnh để xem các khung có sẵn và nên xử lý chúng thế nào.</p>',
         unsafe_allow_html=True,
     )
     health = api_health(API_URL)
-    status_column, retry_column = st.columns([5, 1], vertical_alignment="center")
     if health is None:
-        status_column.warning(
-            f"Chưa kết nối được API phân tích ({API_URL}). Mở terminal và chạy `alce serve`. "
-            "Trong lúc đó, ảnh mẫu BDD vẫn xem được kết quả đã tính sẵn (nếu có)."
+        st.warning(
+            "Chưa kết nối được API phân tích. Bạn vẫn có thể xem các ảnh mẫu có kết quả lưu sẵn."
         )
-    else:
-        status_column.markdown(
-            '<div class="alce-status"><strong>Đã kết nối API</strong> · mô hình '
-            f"{html.escape(str(health.get('model_version', '?')))} · detector "
-            f"{html.escape(str(health.get('detector_version', '?')))}</div>",
-            unsafe_allow_html=True,
-        )
-    if retry_column.button("Kiểm tra lại kết nối", width="stretch"):
-        api_health.clear()
-        st.rerun()
-
-    controls = st.columns([2, 3, 2], vertical_alignment="bottom")
-    source = controls[0].radio("Nguồn ảnh", ["Ảnh mẫu BDD", "Tải ảnh lên"], horizontal=True)
-    content, file_name, image_id, upload_error = None, "image.jpg", None, None
-    if source == "Ảnh mẫu BDD":
-        samples = sample_images(data_directory)
-        if samples.empty:
-            controls[1].info("Không tìm thấy ảnh mẫu trên máy này.")
+    work_area = st.container()
+    cost_configuration = load_configuration("cost_profiles")
+    profiles = list(cost_configuration["profiles"])
+    with st.expander("Cài đặt phân tích"):
+        profile = st.selectbox(
+            "Bảng đơn giá", profiles, index=profiles.index(cost_configuration["default_profile"]),
+            format_func=lambda value: PROFILE_LABELS.get(value, value), disabled=health is None
+        )  # fmt: skip
+        if health is None:
+            st.caption("Kết quả lưu sẵn dùng bảng đơn giá tại thời điểm phân tích.")
+            st.caption("Để phân tích ảnh mới, khởi động `alce serve`.")
         else:
-            image_id = controls[1].selectbox(
-                "Ảnh mẫu",
-                samples["image_id"].tolist(),
-                help="Ảnh trong tập kiểm tra BDD có trên máy này.",
+            st.markdown(
+                '<div class="alce-status"><strong>Đã kết nối API</strong> · '
+                f"{html.escape(str(health.get('model_version', '?')))}</div>",
+                unsafe_allow_html=True,
             )
-            path = Path(samples.set_index("image_id").at[image_id, "path"])
-            content, file_name = path.read_bytes(), path.name
-    else:
-        upload = controls[1].file_uploader(
-            "Ảnh JPEG hoặc PNG, tối đa 25 MB", type=["jpg", "jpeg", "png"]
-        )
-        if upload is not None:
-            content, upload_error = read_upload(upload)
-            file_name = upload.name
-    profiles = list(load_configuration("cost_profiles")["profiles"])
-    profile = controls[2].selectbox(
-        "Bảng đơn giá", profiles, help="Đơn giá (giây) cho mỗi thao tác khi tính chi phí mô phỏng."
-    )
-    if upload_error:
-        st.error(upload_error)
+        if st.button("Kiểm tra lại kết nối"):
+            api_health.clear()
+            st.rerun()
 
-    offline_sample = health is None and source == "Ảnh mẫu BDD"
-    can_analyse = content is not None and (health is not None or offline_sample)
-    analyse = st.button(
-        "Phân tích ảnh",
-        type="primary",
-        disabled=not can_analyse,
-        help=None if can_analyse else "Cần chọn ảnh hợp lệ và có kết nối API.",
-    )
+    content, file_name, image_id, upload_error = None, "image.jpg", None, None
+    with work_area.container(border=True, key="image_controls"):
+        source = st.radio("Nguồn ảnh", ["Ảnh mẫu BDD", "Tải ảnh lên"], horizontal=True)
+        input_column, action_column = st.columns([3, 1], vertical_alignment="bottom")
+        if source == "Ảnh mẫu BDD":
+            samples = sample_images(data_directory)
+            if samples.empty:
+                input_column.info("Không tìm thấy ảnh mẫu trên máy này.")
+            else:
+                image_id = input_column.selectbox("Chọn ảnh mẫu", samples["image_id"].tolist())
+                path = Path(samples.set_index("image_id").at[image_id, "path"])
+                content, file_name = path.read_bytes(), path.name
+        else:
+            upload = input_column.file_uploader(
+                "Chọn ảnh JPEG hoặc PNG, tối đa 25 MB", type=["jpg", "jpeg", "png"]
+            )
+            if upload is not None:
+                content, upload_error = read_upload(upload)
+                file_name = upload.name
+        offline_sample = health is None and source == "Ảnh mẫu BDD"
+        can_analyse = content is not None and (health is not None or offline_sample)
+        analyse = action_column.button(
+            "Phân tích ảnh", type="primary", disabled=not can_analyse, width="stretch"
+        )
+        if upload_error:
+            st.error(upload_error)
     if content is None:
-        if not upload_error:
-            st.info("Chưa có ảnh. Chọn một ảnh mẫu hoặc tải ảnh lên để bắt đầu.")
         return
 
     selection_key = (hashlib.sha256(content).hexdigest(), profile, offline_sample)
@@ -584,7 +606,7 @@ def show_analysis_page(data_directory: Path) -> None:
                 return
             stored = {"key": selection_key, "answer": answer, "sample": True}
         else:
-            with st.spinner("Đang phân tích ảnh: YOLO, trích đặc trưng, ước lượng, đề xuất..."):
+            with st.spinner("Đang kiểm tra các khung trên ảnh…"):
                 try:
                     answer = api_predict(content, file_name, image_id, profile)
                 except AnalysisError as error:
@@ -595,42 +617,44 @@ def show_analysis_page(data_directory: Path) -> None:
         st.session_state["analysis"] = stored
     image = Image.open(io.BytesIO(content))
     if not stored or stored["key"] != selection_key:
-        left, right = st.columns([3, 2], gap="large")
-        left.image(image, caption=f"{file_name} · chưa phân tích", width="stretch")
-        right.info(
-            "Ảnh đã sẵn sàng. Bấm **Phân tích ảnh** để xem "
-            + ("kết quả tính sẵn (API chưa chạy)." if offline_sample else "khung YOLO và đề xuất.")
-        )
+        with work_area.container(key="image_workspace"):
+            left, right = st.columns([3, 2], gap="large")
+            left.image(image, caption="Ảnh đã chọn", width="stretch")
+            with right.container(border=True):
+                st.info(
+                    "Bấm **Phân tích ảnh** để xem "
+                    + ("kết quả đã lưu." if offline_sample else "các khung và đề xuất.")
+                )
         return
 
     answer = stored["answer"]
-    if stored["sample"] and answer.get("cost_profile") != profile:
-        st.caption(f"Kết quả tính sẵn dùng bảng đơn giá {answer.get('cost_profile')}.")
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        show_numbers = st.toggle("Hiện số thứ tự trên khung", value=True)
-        boxes = [tuple(box["box_xyxy"]) for box in answer.get("prelabels", [])]
-        st.image(
-            draw_numbered_boxes(image, boxes, show_numbers),
-            caption=f"{len(boxes)} khung YOLO (pre-label) trên {file_name}",
-            width="stretch",
-        )
-    with right:
-        if stored["sample"]:
-            st.markdown(
-                '<span class="alce-tag">KẾT QUẢ MẪU · tính sẵn bằng alce decide, không qua API'
-                "</span>",
-                unsafe_allow_html=True,
+    prelabels = answer.get("prelabels", [])
+    with work_area.container(key="image_workspace"):
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            show_numbers = st.toggle("Hiện số thứ tự trên khung")
+            boxes = [tuple(box["box_xyxy"]) for box in prelabels]
+            st.image(
+                draw_numbered_boxes(image, boxes, show_numbers),
+                caption=f"{len(boxes)} khung được phát hiện"
+                if boxes
+                else "Chưa phát hiện khung nào",
+                width="stretch",
             )
-        st.markdown(route_card_html(answer), unsafe_allow_html=True)
-        st.markdown(cost_comparison_html(answer), unsafe_allow_html=True)
-        st.markdown("**Các khung YOLO**")
-        show_box_table(answer.get("prelabels", []))
-    show_details(answer)
-    if source == "Ảnh mẫu BDD" and image_id:
-        show_offline_check(data_directory, image_id, answer)
-    with st.expander("Phản hồi API (JSON)"):
-        st.json(answer)
+        with right:
+            if stored["sample"]:
+                st.markdown('<span class="alce-tag">KẾT QUẢ MẪU</span>', unsafe_allow_html=True)
+            st.markdown(route_card_html(answer), unsafe_allow_html=True)
+            with st.expander("So sánh công sửa và gán mới"):
+                st.markdown(cost_comparison_html(answer), unsafe_allow_html=True)
+    with work_area:
+        with st.expander("Danh sách khung"):
+            show_box_table(prelabels)
+        show_details(answer)
+        if source == "Ảnh mẫu BDD" and image_id:
+            show_offline_check(data_directory, image_id, answer)
+        with st.expander("Phản hồi API (JSON)"):
+            st.json(answer)
 
 
 # ---------------------------------------------------------------- report pages
@@ -662,7 +686,7 @@ def show_overview(decisions_path: Path | None, results_path: Path | None, split:
 
 
 def show_image_inspection(data_directory: Path, decisions_path: Path | None, split: str) -> None:
-    st.title("Xem từng ảnh")
+    st.title(PAGES["history"])
     if decisions_path is None:
         st.info(f"{NO_DATA}: chạy `alce decide --split {split}` trước.")
         return
@@ -708,7 +732,7 @@ def show_image_inspection(data_directory: Path, decisions_path: Path | None, spl
 
 
 def show_offline_evaluation(data_directory: Path, decisions_path: Path | None) -> None:
-    st.title("Đánh giá offline (dùng nhãn gốc)")
+    st.title(PAGES["evaluation"])
     targets_path = existing(data_directory / "targets" / "targets.parquet")
     if targets_path is None or decisions_path is None:
         st.info(f"{NO_DATA}: cần targets.parquet và kết quả `alce decide`.")
@@ -738,70 +762,441 @@ def show_offline_evaluation(data_directory: Path, decisions_path: Path | None) -
     st.json(targets.loc[image_id].to_dict(), expanded=False)
 
 
-def show_experiments(experiments_directory: Path, results_path: Path | None, split: str) -> None:
-    st.title("Thí nghiệm")
-    directory = experiments_directory / split
-    if results_path is None:
-        st.info(f"{NO_DATA}: chạy `alce evaluate --split {split}` trước.")
+def experiment_cost_comparison(cost, baseline, label: str) -> str:
+    if pd.isna(cost) or pd.isna(baseline) or baseline <= 0:
+        return ""
+    saving = (baseline - cost) / baseline
+    if saving == 0:
+        return f"ALCE tốn công mô phỏng ngang với phương án {label}."
+    if abs(saving) < 0.0001:
+        return f"ALCE tốn công mô phỏng gần ngang với phương án {label}."
+    direction = "ít tốn" if saving > 0 else "tốn nhiều"
+    return f"ALCE {direction} công mô phỏng hơn {percent_text(abs(saving))} so với {label}."
+
+
+def show_experiment_summary(results: pd.DataFrame, report: dict) -> None:
+    rows = results.set_index("method")
+    model = report.get("locked_policy", {}).get("variant")
+    if model is None:
+        model = load_configuration("estimator")["proposed_variant"]
+    adaptive = "B10_adaptive_fusion"
+    method = adaptive if adaptive in rows.index else model
+    manual = "B0_always_manual"
+    correction = "B1_always_correction"
+    labels = {manual: "Luôn gán từ đầu", correction: "Luôn sửa nhãn", method: "ALCE"}
+    costs = rows["cost_per_image"]
+    if method not in rows.index:
+        st.info("Báo cáo này chưa có kết quả cho phương án ALCE.")
     else:
-        st.subheader("Kết quả các policy")
-        st.dataframe(pd.read_csv(results_path), hide_index=True)
-    report = existing(directory / "report.json")
-    if report is not None:
-        st.subheader("So sánh từng cặp (bootstrap)")
-        st.json(
-            json.loads(report.read_text(encoding="utf-8"))["paired_comparisons"], expanded=False
+        result = rows.loc[method]
+        image_count = number_text(result["image_count"], 0)
+        coverage = result["acceptance_coverage"]
+        error_rate = result["false_acceptance_rate"]
+        comparison = experiment_cost_comparison(
+            costs[method], costs.get(correction), "luôn sửa nhãn"
         )
-    curves_path = existing(directory / "risk_coverage_curves.csv")
-    if curves_path is not None:
-        st.subheader("Rủi ro – độ phủ: giữ nguyên các ảnh an toàn nhất trước")
-        st.caption(
-            "Độ phủ = tỉ lệ ảnh được giữ nguyên không cần xem; rủi ro = tỉ lệ ảnh đã giữ nguyên "
-            "mà vẫn cần sửa. Đường càng thấp càng tốt (AURC nhỏ hơn)."
+        manual_comparison = experiment_cost_comparison(
+            costs[method], costs.get(manual), "luôn gán từ đầu"
         )
-        curves = pd.read_csv(curves_path)
-        st.line_chart(curves, x="coverage", y="risk", color="method")
-        if report is not None:
-            summary = json.loads(report.read_text(encoding="utf-8")).get("risk_coverage", {})
-            st.dataframe(
-                pd.DataFrame(
-                    {"method": list(summary), "aurc": [item["aurc"] for item in summary.values()]}
-                ).sort_values("aurc"),
-                hide_index=True,
+        with st.container(border=True):
+            st.subheader(f"Kết quả trên {image_count} ảnh")
+            if comparison or manual_comparison:
+                st.write(" ".join(filter(None, (comparison, manual_comparison))))
+            if coverage == 0:
+                st.write(
+                    "ALCE chưa giữ nguyên ảnh nào trong lần đánh giá này, nên chưa có tỷ lệ "
+                    "giữ nhầm nhãn lỗi."
+                )
+            elif pd.notna(coverage):
+                st.write(
+                    f"ALCE giữ nguyên **{percent_text(coverage)}** số ảnh. "
+                    f"Tỷ lệ có lỗi nghiêm trọng trong nhóm này: **{percent_text(error_rate)}**."
+                )
+
+    chart = costs.reindex(labels).dropna().rename(index=labels)
+    if not chart.empty:
+        st.subheader("Mỗi cách tốn bao nhiêu công?")
+        st.bar_chart(
+            chart.rename("Giây mô phỏng mỗi ảnh").rename_axis("Cách xử lý").reset_index(),
+            x="Cách xử lý",
+            y="Giây mô phỏng mỗi ảnh",
+            horizontal=True,
+            color="#527D6D",
+        )
+        st.caption("Chi phí trung bình trên mỗi ảnh, đã tính công sửa lại khi giữ nhầm nhãn lỗi.")
+
+
+def show_experiment_details(directory: Path, results_path: Path | None, report: dict) -> None:
+    files = {
+        "Kết quả đầy đủ theo phương án": results_path,
+        "Giữ nguyên thêm ảnh thì rủi ro thay đổi thế nào?": directory / "risk_coverage_curves.csv",
+        "Giữ được bao nhiêu ảnh ở từng mức rủi ro?": directory / "risk_coverage_levels.csv",
+        "Khi chi phí sửa và gán mới gần bằng nhau": directory / "correction_manual_near_tie.csv",
+    }
+    for pattern, label in (
+        ("subgroups_*.csv", "Kết quả theo nhóm ảnh"),
+        ("sensitivity/noisy_prelabel_*.csv", "Khi nhãn tạo sẵn có nhiều lỗi"),
+        ("sensitivity/profiles_*.csv", "Khi thay đổi đơn giá thao tác"),
+    ):
+        matches = sorted(directory.glob(pattern))
+        for path in matches:
+            name = f"{label} · {path.stem}" if len(matches) > 1 else label
+            files[name] = path
+
+    files = {name: path for name, path in files.items() if path is not None and path.is_file()}
+    if not files and not report:
+        return
+    with st.expander("Xem số liệu và tải báo cáo"):
+        if files:
+            choice = st.selectbox("Nội dung muốn xem", list(files), key="experiment_detail")
+            path = files[choice]
+            details = pd.read_csv(path)
+            if path.name == "risk_coverage_curves.csv":
+                st.caption(
+                    "Độ phủ là tỷ lệ ảnh được giữ nguyên. Rủi ro là tỷ lệ ảnh có lỗi nghiêm trọng "
+                    "trong nhóm đó."
+                )
+                st.line_chart(
+                    details.rename(columns={"coverage": "Độ phủ", "risk": "Rủi ro"}),
+                    x="Độ phủ",
+                    y="Rủi ro",
+                    color="method",
+                )
+            else:
+                if path.name.startswith("noisy_prelabel_"):
+                    st.caption(
+                        "Xem tỷ lệ ảnh phải gán lại thay đổi thế nào khi việc kiểm tra "
+                        "và xóa khung trở nên tốn công hơn."
+                    )
+                    st.line_chart(
+                        details.rename(
+                            columns={
+                                "verify": "Công kiểm tra mỗi khung",
+                                "oracle_manual_share": "Theo nhãn chuẩn",
+                                "manual_share": "ALCE",
+                            }
+                        ),
+                        x="Công kiểm tra mỗi khung",
+                        y=["Theo nhãn chuẩn", "ALCE"],
+                    )
+                elif path.name.startswith("profiles_"):
+                    st.bar_chart(
+                        details["saving_vs_manual_percent"].round().value_counts().sort_index()
+                    )
+                st.dataframe(details, hide_index=True)
+            st.download_button(
+                "Tải số liệu này (CSV)", path.read_bytes(), file_name=path.name, mime="text/csv"
             )
-    near_tie_path = existing(directory / "correction_manual_near_tie.csv")
-    if near_tie_path is not None:
-        st.subheader("Sửa nhãn hay gán từ đầu khi chi phí gần bằng nhau")
-        st.caption(
-            "Ảnh mà cả policy lẫn oracle đều không giữ nguyên, chia theo chênh lệch dự đoán "
-            "|C_m − C_c|: tỉ lệ chọn sai và chi phí phát sinh."
-        )
-        st.dataframe(pd.read_csv(near_tie_path), hide_index=True)
-    levels_path = existing(directory / "risk_coverage_levels.csv")
-    if levels_path is not None:
-        st.subheader("Độ phủ ở từng mức rủi ro chấp nhận (ngưỡng chọn trên tập hiệu chỉnh)")
-        st.dataframe(pd.read_csv(levels_path), hide_index=True)
-    for path in sorted(directory.glob("subgroups_*.csv")):
-        st.subheader(f"Theo nhóm: {path.stem}")
-        st.dataframe(pd.read_csv(path), hide_index=True)
-    for path in sorted((directory / "sensitivity").glob("noisy_prelabel_*.csv")):
-        noisy = pd.read_csv(path)
-        st.subheader(f"Pre-label nhiễu: khi nào gán từ đầu có lợi? ({path.stem})")
-        st.caption(
-            "Đơn giá kiểm một khung (verify) và xóa khung thừa (delete) tăng dần, các đơn giá khác "
-            "giữ như bảng gốc. Tỉ lệ ảnh oracle và policy chọn gán từ đầu."
-        )
-        st.line_chart(noisy, x="verify", y=["oracle_manual_share", "manual_share"])
-        st.dataframe(noisy, hide_index=True)
-    for path in sorted((directory / "sensitivity").glob("profiles_*.csv")):
-        profiles = pd.read_csv(path)
-        st.subheader(f"Độ nhạy theo bảng đơn giá: {path.stem}")
-        st.bar_chart(profiles["saving_vs_manual_percent"].round().value_counts().sort_index())
-    st.caption(DISCLAIMER)
+        if report:
+            st.download_button(
+                "Tải báo cáo đầy đủ (JSON)",
+                (directory / "report.json").read_bytes(),
+                file_name="report.json",
+                mime="application/json",
+            )
 
 
-def show_batch(data_directory: Path, decisions_path: Path | None, split: str) -> None:
-    st.title("Xử lý theo lô")
+def show_experiments(experiments_directory: Path, results_path: Path | None, split: str) -> None:
+    st.title(PAGES["experiments"])
+    st.caption("So sánh ALCE với hai cách gán nhãn cố định trên cùng một tập ảnh.")
+    directory = experiments_directory / split
+    report_path = existing(directory / "report.json")
+    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path else {}
+    if results_path is None:
+        st.info(f"Chưa có kết quả cho tập này. {SPLIT_LABELS['final_test']} là tập đánh giá chính.")
+    else:
+        show_experiment_summary(pd.read_csv(results_path), report)
+    show_experiment_details(directory, results_path, report)
+
+
+def start_uploaded_batch(root: Path, name: str, uploads, workflow: str) -> Path:
+    batch_id = uuid4().hex[:16]
+    directory = root / batch_id
+    directory.mkdir(parents=True)
+    images = []
+    for index, upload in enumerate(uploads, start=1):
+        image_id = f"image_{index:06}"
+        content, error = read_upload(upload)
+        image = {"image_id": image_id, "name": upload.name, "error": error}
+        if content is not None:
+            with Image.open(io.BytesIO(content)) as opened:
+                width, height = opened.size
+                extension = ".png" if opened.format == "PNG" else ".jpg"
+            stored_name = image_id + extension
+            (directory / stored_name).write_bytes(content)
+            image.update(stored_name=stored_name, width=width, height=height)
+        images.append(image)
+    save_batch(
+        directory,
+        {
+            "id": batch_id,
+            "name": name.strip() or f"Lô {batch_id[:6]}",
+            "created_at": utc_now(),
+            "workflow": workflow,
+            "cost_profile": load_configuration("cost_profiles")["default_profile"],
+            "images": images,
+            "finished": False,
+        },
+    )
+    return directory
+
+
+def run_uploaded_batch(directory: Path) -> None:
+    bar = st.progress(0, text="Đang chuẩn bị phân tích…")
+
+    def update(position: int, total: int) -> None:
+        bar.progress(position / total, text=f"Đã xử lý {position}/{total} ảnh")
+
+    try:
+        analyse_batch(directory, api_predict, AnalysisError, update)
+    except (OSError, ValueError) as error:
+        st.error(str(error))
+
+
+def uploaded_results(batch: dict) -> pd.DataFrame:
+    rows = []
+    cvat_images = {image["image_id"]: image for image in batch.get("cvat", {}).get("images", [])}
+    for image in batch["images"]:
+        answer = image.get("answer")
+        cvat_image = cvat_images.get(image["image_id"], {})
+        rows.append(
+            {
+                "image_id": image["image_id"],
+                "file_name": image["name"],
+                "route": assignment_route(batch, answer) if answer else None,
+                "suggested_route": answer["route"] if answer else None,
+                "simulated_correction_seconds": answer.get("proxy_correction_seconds")
+                if answer
+                else None,
+                "simulated_manual_seconds": answer.get("proxy_manual_seconds") if answer else None,
+                "cvat_task_id": cvat_image.get("task_id"),
+                "cvat_job_id": cvat_image.get("job_id"),
+                "error": image.get("error"),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def spreadsheet_text(value):
+    """Keep uploaded filenames and error text from being evaluated by spreadsheet apps."""
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def show_uploaded_results(directory: Path, batch: dict) -> None:
+    results = uploaded_results(batch)
+    counts = results["route"].value_counts()
+    successful = int(counts.sum())
+    st.caption(BATCH_WORKFLOWS[batch["workflow"]])
+    st.write(f"**{successful}/{len(results)} ảnh** đã phân tích thành công.")
+    if successful:
+        st.write(
+            " · ".join(f"{BATCH_ROUTE_LABELS[route]}: {counts.get(route, 0)}" for route in ROUTES)
+        )
+    if counts.get("ACCEPT", 0):
+        st.caption("Ảnh kiểm tra nhanh vẫn cần người duyệt trong CVAT.")
+    errors = results.loc[results["error"].notna(), ["file_name", "error"]]
+    if not errors.empty:
+        with st.expander(f"{len(errors)} ảnh gặp lỗi"):
+            st.dataframe(
+                errors.rename(columns={"file_name": "Ảnh", "error": "Lỗi"}), hide_index=True
+            )
+
+    images = {image["image_id"]: image for image in batch["images"] if image.get("answer")}
+    if images:
+        with st.expander("Xem kết quả từng ảnh"):
+            image_id = st.selectbox(
+                "Ảnh",
+                list(images),
+                format_func=lambda key: f"{int(key.rsplit('_', 1)[1])}. {images[key]['name']}",
+                key=f"preview_{batch['id']}",
+            )
+            image = images[image_id]
+            answer = image["answer"]
+            left, right = st.columns([3, 2])
+            with Image.open(directory / image["stored_name"]) as opened:
+                boxes = [tuple(box["box_xyxy"]) for box in answer.get("prelabels", [])]
+                left.image(draw_numbered_boxes(opened, boxes, False), width="stretch")
+            right.markdown(route_card_html(answer), unsafe_allow_html=True)
+            right.caption(f"Giao việc: {BATCH_ROUTE_LABELS[assignment_route(batch, answer)]}")
+            right.markdown(cost_comparison_html(answer), unsafe_allow_html=True)
+
+    for column in ("file_name", "error"):
+        results[column] = results[column].map(spreadsheet_text)
+    st.download_button(
+        "Tải kết quả lô (CSV)",
+        results.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"alce-{batch['id']}.csv",
+        mime="text/csv",
+        key=f"download_{batch['id']}",
+    )
+
+
+def show_batch_review(directory: Path, batch: dict) -> None:
+    review = batch.get("review", {})
+    sent = len(batch["cvat"]["images"])
+    with st.expander("Ghi nhận thời gian và chất lượng"):
+        st.caption("Nhập số phút thao tác thực tế của nhóm, cùng kết quả duyệt của số ảnh đó.")
+        with st.form(f"review_{batch['id']}"):
+            minutes = st.number_input(
+                "Số phút thao tác", min_value=0.0, value=review.get("minutes", 0.0), step=0.5
+            )
+            reviewed = st.number_input("Ảnh đã duyệt", 0, sent, value=review.get("reviewed", 0))
+            first_pass = st.number_input(
+                "Ảnh đạt ngay lần đầu", 0, sent, value=review.get("first_pass", 0)
+            )
+            reworked = st.number_input(
+                "Ảnh phải mở lại để sửa", 0, sent, value=review.get("reworked", 0)
+            )
+            if st.form_submit_button("Lưu kết quả"):
+                try:
+                    record_batch_review(directory, minutes, reviewed, first_pass, reworked)
+                except (ValueError, OSError) as error:
+                    st.error(str(error))
+                else:
+                    st.rerun()
+        if review:
+            minutes_per_thousand = 1000 * review["minutes"] / review["reviewed"]
+            first_pass_share = review["first_pass"] / review["reviewed"]
+            st.write(
+                f"**{number_text(minutes_per_thousand)} phút / 1.000 ảnh** (quy đổi) · "
+                f"**{percent_text(first_pass_share)}** đạt ngay lần đầu · "
+                f"**{review['reworked']} ảnh** phải mở lại."
+            )
+
+
+def show_uploaded_cvat(directory: Path, batch: dict) -> None:
+    st.subheader("Công việc trên CVAT")
+    cvat = batch.get("cvat")
+    if not cvat:
+        successful = sum(bool(image.get("answer")) for image in batch["images"])
+        if not batch["finished"] or not successful:
+            st.caption("Cần có ảnh đã phân tích thành công để gửi.")
+            return
+        settings = CvatSettings.from_configuration()
+        frozen_project = batch.get("cvat_project")
+        sandbox = st.checkbox(
+            "Dùng dự án thử nghiệm",
+            value=frozen_project != settings.project_name,
+            disabled=bool(frozen_project),
+            key=f"cvat_sandbox_{batch['id']}",
+        )
+        project = settings.sandbox_project_name if sandbox else settings.project_name
+        st.caption(f"Gửi {successful} ảnh tới dự án {project} tại {cvat_destination()}.")
+        if st.button("Gửi sang CVAT", key=f"send_cvat_{batch['id']}"):
+            try:
+                with st.spinner("Đang tải ảnh và tạo tác vụ CVAT…"):
+                    send_batch_to_cvat(directory, sandbox)
+            except (ValueError, RuntimeError, ModuleNotFoundError) as error:
+                st.error(str(error))
+            except Exception as error:
+                st.error(f"Chưa gửi xong. Có thể bấm gửi lại. ({type(error).__name__})")
+            else:
+                st.rerun()
+        return
+
+    for task in cvat["tasks"]:
+        st.link_button(
+            f"Mở CVAT · {BATCH_ROUTE_LABELS[task['route']]}",
+            f"{cvat['url']}/tasks/{task['id']}",
+        )
+    if st.button("Cập nhật trạng thái CVAT", key=f"refresh_cvat_{batch['id']}"):
+        try:
+            refresh_cvat_status(directory)
+        except Exception as error:
+            st.error(f"Không đọc được trạng thái CVAT. ({type(error).__name__})")
+        else:
+            st.rerun()
+    if cvat.get("jobs"):
+        st.dataframe(pd.DataFrame(cvat["jobs"]), hide_index=True)
+    show_batch_review(directory, batch)
+
+
+def show_uploaded_batches(root: Path) -> None:
+    available = api_health(API_URL) is not None
+    if not available:
+        st.info("Cần khởi động API ALCE để phân tích ảnh mới. Các lô đã lưu vẫn xem được.")
+    with st.form("new_uploaded_batch"):
+        name = st.text_input("Tên lô", placeholder="Ví dụ: Ảnh đường phố ngày 1", max_chars=80)
+        uploads = st.file_uploader(
+            "Chọn nhiều ảnh JPEG hoặc PNG",
+            type=["jpg", "jpeg", "png"],
+            accept_multiple_files=True,
+            key="batch_uploads",
+        )
+        workflow = st.selectbox(
+            "Quy trình giao việc", list(BATCH_WORKFLOWS), format_func=BATCH_WORKFLOWS.get
+        )
+        submitted = st.form_submit_button("Phân tích lô", type="primary", disabled=not available)
+    if submitted:
+        if not uploads:
+            st.warning("Chọn ít nhất một ảnh để bắt đầu.")
+        else:
+            try:
+                directory = start_uploaded_batch(root, name, uploads, workflow)
+            except OSError as error:
+                st.error(f"Không lưu được lô ảnh: {error}")
+            else:
+                st.session_state["uploaded_batch"] = directory.name
+                run_uploaded_batch(directory)
+
+    batches = {
+        path.parent.name: read_batch(path.parent)
+        for path in sorted(
+            root.glob("*/batch.json"), key=lambda path: path.stat().st_mtime, reverse=True
+        )
+    }
+    if not batches:
+        return
+    batch_id = st.selectbox(
+        "Lô đã tải lên",
+        list(batches),
+        format_func=lambda key: f"{batches[key]['name']} · {key[:6]}",
+        key="uploaded_batch",
+    )
+    directory = root / batch_id
+    batch = batches[batch_id]
+    needs_analysis = not batch["finished"] or any(
+        image.get("stored_name") and not image.get("answer") for image in batch["images"]
+    )
+    if (
+        available
+        and needs_analysis
+        and not batch.get("cvat_started_at")
+        and st.button("Phân tích ảnh còn lại", key=f"retry_{batch_id}")
+    ):
+        run_uploaded_batch(directory)
+        batch = read_batch(directory)
+    show_uploaded_results(directory, batch)
+    show_uploaded_cvat(directory, batch)
+    recorded = [
+        {"Quy trình": BATCH_WORKFLOWS[item["workflow"]], **item["review"]}
+        for item in batches.values()
+        if item.get("review")
+    ]
+    if recorded:
+        totals = (
+            pd.DataFrame(recorded)
+            .groupby("Quy trình")[["minutes", "reviewed", "first_pass", "reworked"]]
+            .sum()
+        )
+        comparison = pd.DataFrame(
+            {
+                "Ảnh đã duyệt": totals["reviewed"],
+                "Phút / 1.000 ảnh": (1000 * totals["minutes"] / totals["reviewed"]).round(1),
+                "Đạt lần đầu (%)": (100 * totals["first_pass"] / totals["reviewed"]).round(1),
+                "Ảnh phải mở lại": totals["reworked"],
+            }
+        )
+        with st.expander("So sánh quy trình đã ghi nhận"):
+            st.caption("So sánh hiệu quả trên các lô có độ khó tương đương.")
+            st.dataframe(comparison)
+
+
+def show_saved_batch(data_directory: Path) -> None:
+    split = st.selectbox("Tập dữ liệu", list(SPLIT_LABELS), format_func=SPLIT_LABELS.__getitem__)
+    decisions_path = existing(data_directory / "decisions" / f"decisions_{split}.parquet")
     st.markdown(
         "Chạy policy đã khóa từ dòng lệnh, rồi đẩy lô đã phân luồng lên CVAT:\n\n"
         f"```\nalce decide --split {split}\n"
@@ -825,31 +1220,55 @@ def show_batch(data_directory: Path, decisions_path: Path | None, split: str) ->
         st.dataframe(mapping.groupby(["route", "task_id"]).size().rename("Số ảnh"))
 
 
+def show_batch(data_directory: Path) -> None:
+    st.title(PAGES["batch"])
+    uploads, saved = st.tabs(["Tải ảnh và phân tích", "Kết quả BDD đã lưu"])
+    with uploads:
+        show_uploaded_batches(data_directory / "uploaded_batches")
+    with saved:
+        show_saved_batch(data_directory)
+
+
 # ---------------------------------------------------------------- layout
-st.set_page_config(page_title="ALCE · Phân tích pre-label", layout="wide")
+st.set_page_config(page_title="ALCE · Kiểm tra nhãn ảnh", layout="wide")
 st.markdown(STYLES, unsafe_allow_html=True)
 data, experiments = resolve_path("data"), resolve_path("experiments")
 st.sidebar.markdown("### ALCE")
-st.sidebar.caption("Ước lượng chi phí sửa pre-label")
-page = st.sidebar.radio("Trang", PAGES)
+st.sidebar.caption("Kiểm tra nhãn ảnh giao thông")
+page = st.session_state.setdefault("active_page", "analysis")
+
+
+def select_page(page_id: str) -> None:
+    st.session_state["active_page"] = page_id
+
+
+with st.sidebar.container(key="page_navigation"):
+    for page_id, label in PAGES.items():
+        st.button(
+            label,
+            key=f"navigate_{page_id}",
+            type="primary" if page == page_id else "secondary",
+            width="stretch",
+            on_click=select_page,
+            args=(page_id,),
+        )
 split = "final_test"
-if page != PAGES[0]:
+if page not in ("analysis", "batch"):
     split = st.sidebar.selectbox(
         "Tập dữ liệu", list(SPLIT_LABELS), format_func=SPLIT_LABELS.__getitem__
     )
-st.sidebar.caption(DISCLAIMER)
 decisions_path = existing(data / "decisions" / f"decisions_{split}.parquet")
 results_path = existing(experiments / split / "policy_results.csv")
 
-if page == "Phân tích ảnh":
+if page == "analysis":
     show_analysis_page(data)
-elif page == "Tổng quan":
+elif page == "overview":
     show_overview(decisions_path, results_path, split)
-elif page == "Xem từng ảnh":
+elif page == "history":
     show_image_inspection(data, decisions_path, split)
-elif page == "Đánh giá offline":
+elif page == "evaluation":
     show_offline_evaluation(data, decisions_path)
-elif page == "Thí nghiệm":
+elif page == "experiments":
     show_experiments(experiments, results_path, split)
 else:
-    show_batch(data, decisions_path, split)
+    show_batch(data)

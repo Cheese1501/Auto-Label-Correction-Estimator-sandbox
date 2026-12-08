@@ -51,7 +51,7 @@ Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate
 
 ```bash
 alce serve --device cuda          # http://127.0.0.1:8000, tài liệu API ở /docs
-streamlit run dashboard/app.py    # trang "Phân tích ảnh": chọn ảnh mẫu BDD hoặc tải ảnh lên
+streamlit run dashboard/app.py    # "Kiểm tra ảnh" hoặc "Lô gán nhãn"
 ```
 
 - `POST /predict` (ảnh JPEG/PNG, tùy chọn `image_id`, `cost_profile`) → JSON theo PROJECT_PLAN mục 9.3.
@@ -59,6 +59,12 @@ streamlit run dashboard/app.py    # trang "Phân tích ảnh": chọn ảnh mẫ
 - Dashboard tìm API qua biến `ALCE_API_URL`. Demo không gọi Jev. Khi API chưa chạy, ảnh mẫu BDD hiện
   kết quả tính sẵn của `alce decide` (gắn nhãn "Kết quả mẫu"). Chạy từ gốc repo để dùng giao diện
   trong `.streamlit/config.toml`.
+
+Trong **Lô gán nhãn**, chọn nhiều ảnh JPEG/PNG và chọn **Phân luồng bằng ALCE** hoặc
+**Đối chứng · luôn kiểm tra và sửa**. Dashboard lưu ảnh và kết quả trong
+`data/uploaded_batches/`, cho tải CSV và gửi các ảnh phân tích thành công sang CVAT.
+Để thử, giữ tùy chọn **Dùng dự án thử nghiệm**. Khi xử lý xong, nhập số phút thao tác
+thực tế và kết quả duyệt để so sánh các lô đã ghi nhận.
 
 `python -m alce.pipeline <stage>` tương đương `alce <stage>`.
 

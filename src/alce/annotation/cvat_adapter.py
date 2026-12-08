@@ -131,24 +131,30 @@ class CvatAdapter:
         project = self.ensure_project()
         mappings: list[FrameMapping] = []
         for plan in plans:
-            task = self.find_task(plan.name)
-            if task is None:
-                task = with_retries(
-                    lambda plan=plan: self.client.tasks.create_from_data(
-                        spec=models.TaskWriteRequest(
-                            name=plan.name,
-                            project_id=project.id,
-                            segment_size=self.settings.segment_size,
-                        ),
-                        resource_type=ResourceType.LOCAL,
-                        resources=list(plan.image_paths),
-                        data_params={
-                            "sorting_method": "lexicographical",
-                            "image_quality": self.settings.image_quality,
-                        },
+
+            def get_or_create_task(plan=plan):
+                task = self.find_task(plan.name)
+                if task is not None:
+                    return task
+                return self.client.tasks.create(
+                    spec=models.TaskWriteRequest(
+                        name=plan.name,
+                        project_id=project.id,
+                        segment_size=self.settings.segment_size,
                     ),
-                    self.settings.maximum_retries,
-                    self.settings.backoff_seconds,
+                )
+
+            task = with_retries(
+                get_or_create_task, self.settings.maximum_retries, self.settings.backoff_seconds
+            )
+            if getattr(task, "data", None) is None:
+                task.upload_data(
+                    list(plan.image_paths),
+                    resource_type=ResourceType.LOCAL,
+                    params={
+                        "sorting_method": "lexicographical",
+                        "image_quality": self.settings.image_quality,
+                    },
                 )
             frame_names = [frame.name for frame in task.get_meta().frames]
             image_id_by_file_name = {

@@ -6,8 +6,10 @@ Needs the dashboard and api extras (skipped in CI, which installs .[dev] only).
 import socket
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 streamlit_testing = pytest.importorskip("streamlit.testing.v1")
@@ -19,11 +21,11 @@ from test_service import served, workspace  # noqa: E402, F401  (module fixtures
 
 DASHBOARD = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 STORED_PAGES = (
-    "Tổng quan",
-    "Xem từng ảnh",
-    "Đánh giá offline",
-    "Thí nghiệm",
-    "Xử lý theo lô",
+    ("overview", "Tổng quan"),
+    ("history", "Ảnh đã phân tích"),
+    ("evaluation", "Đối chiếu nhãn gốc"),
+    ("experiments", "Thí nghiệm"),
+    ("batch", "Lô gán nhãn"),
 )
 
 
@@ -59,12 +61,14 @@ def dashboard_environment(served):  # noqa: F811
     monkeypatch.undo()
 
 
-@pytest.mark.parametrize("page", STORED_PAGES)
-def test_stored_output_pages_render(dashboard_environment, page):
+@pytest.mark.parametrize(("page_id", "title"), STORED_PAGES)
+def test_stored_output_pages_render(dashboard_environment, page_id, title):
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
     application.run()
-    application.sidebar.radio[0].set_value(page).run()
+    application.sidebar.button(key=f"navigate_{page_id}").click().run()
     assert not application.exception, [item.value for item in application.exception]
+    assert application.title[0].value == title
+    assert application.sidebar.button(key=f"navigate_{page_id}").proto.type == "primary"
 
 
 def analysis_button(application):
@@ -120,3 +124,71 @@ def test_analysis_page_without_api_offers_only_the_stored_sample(dashboard_envir
         assert analysis_button(application).disabled
     finally:
         monkeypatch.undo()
+
+
+def test_uploaded_batch_saves_multiple_results_and_reuses_cvat_tasks(
+    dashboard_environment, monkeypatch
+):
+    from alce.annotation import uploaded_batch
+    from alce.annotation.formats import FrameMapping
+    from alce.configuration import resolve_path
+
+    sent_plans = []
+
+    class FakeCvatAdapter:
+        def __init__(self, client, settings, project_name):
+            assert project_name == settings.sandbox_project_name
+
+        def create_routed_tasks(self, plans, boxes, sizes):
+            sent_plans.extend(plans)
+            return [
+                FrameMapping(image_id, 1, index, 2, plan.route, "pending_correction")
+                for plan in plans
+                for index, image_id in enumerate(plan.image_ids)
+            ]
+
+        def sync_task_status(self, names):
+            assert names == [plan.name for plan in sent_plans]
+            return pd.DataFrame([{"task_id": 1, "job_id": 2, "state": "completed"}])
+
+    monkeypatch.setattr(uploaded_batch, "CvatAdapter", FakeCvatAdapter)
+    monkeypatch.setattr(uploaded_batch, "connect_to_cvat", lambda url: nullcontext())
+
+    image_directory = Path(__file__).parent / "fixtures" / "bdd" / "images"
+    images = sorted(image_directory.glob("*.jpg"))[:2]
+    application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
+    application.sidebar.button(key="navigate_batch").click().run()
+    application.selectbox[0].set_value("always_correct")
+    application.file_uploader(key="batch_uploads").set_value(
+        [("same-name.jpg", image.read_bytes(), "image/jpeg") for image in images]
+        + [("broken.png", b"not an image", "image/png")]
+    )
+    next(button for button in application.button if button.label == "Phân tích lô").click().run()
+    assert not application.exception and not application.error
+
+    root = resolve_path("data") / "uploaded_batches"
+    [directory] = list(root.iterdir())
+    batch = uploaded_batch.read_batch(directory)
+    assert batch["finished"] and sum(bool(image.get("answer")) for image in batch["images"]) == 2
+    assert batch["images"][-1]["error"] and not batch["images"][-1].get("stored_name")
+    assert batch["images"][0]["stored_name"] != batch["images"][1]["stored_name"]
+
+    application.button(key=f"send_cvat_{batch['id']}").click().run()
+    assert not application.exception and not application.error
+    assert len(sent_plans) == 1 and sent_plans[0].import_prelabels
+    assert len(sent_plans[0].image_ids) == 2
+    assert uploaded_batch.send_batch_to_cvat(directory, sandbox=True)["tasks"][0]["id"] == 1
+    assert len(sent_plans) == 1
+
+    application.button(key=f"refresh_cvat_{batch['id']}").click().run()
+    assert not application.exception and not application.error
+    assert uploaded_batch.read_batch(directory)["cvat"]["jobs"][0]["state"] == "completed"
+
+    inputs = {widget.label: widget for widget in application.number_input}
+    inputs["Số phút thao tác"].set_value(3.0)
+    inputs["Ảnh đã duyệt"].set_value(2)
+    inputs["Ảnh đạt ngay lần đầu"].set_value(1)
+    inputs["Ảnh phải mở lại để sửa"].set_value(1)
+    next(button for button in application.button if button.label == "Lưu kết quả").click().run()
+    assert not application.exception and not application.error
+    assert uploaded_batch.read_batch(directory)["review"]["first_pass"] == 1

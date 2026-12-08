@@ -129,3 +129,44 @@ def test_task_names_of_batch_only_lists_that_batch():
     settings = CvatSettings("http://x", "alce-inference", "alce-sandbox-SIMULATED", 50, 95, 0, 0)
     adapter = CvatAdapter(client, settings)
     assert adapter.task_names_of_batch("demo") == ["alce-demo-accept-v1", "alce-demo-manual-v1"]
+
+
+def test_cvat_retry_uploads_to_the_task_left_by_an_interrupted_upload(monkeypatch):
+    from types import SimpleNamespace
+
+    from alce.annotation.cvat_adapter import CvatAdapter, CvatSettings
+
+    pytest.importorskip("cvat_sdk")
+    plan = plan_routed_tasks(DECISIONS.iloc[[1]], MANIFEST, "retry", "v1")[0]
+    task = SimpleNamespace(
+        id=7,
+        name=plan.name,
+        data=None,
+        get_meta=lambda: SimpleNamespace(frames=[SimpleNamespace(name="b.jpg")]),
+        get_jobs=lambda: [SimpleNamespace(id=70, start_frame=0, stop_frame=0)],
+    )
+    tasks = []
+    attempted_uploads = []
+
+    def create_task(spec):
+        tasks.append(task)
+        return task
+
+    def upload_data(resources, **kwargs):
+        attempted_uploads.append(resources)
+        if len(attempted_uploads) == 1:
+            raise TimeoutError("Upload interrupted")
+        task.data = 12
+
+    task.upload_data = upload_data
+    client = SimpleNamespace(tasks=SimpleNamespace(list=lambda: tasks, create=create_task))
+    settings = CvatSettings("http://x", "alce-inference", "alce-sandbox-SIMULATED", 50, 95, 0, 0)
+    adapter = CvatAdapter(client, settings)
+    monkeypatch.setattr(adapter, "ensure_project", lambda: SimpleNamespace(id=1))
+
+    with pytest.raises(TimeoutError):
+        adapter.create_routed_tasks([plan], pd.DataFrame(), {})
+    mappings = adapter.create_routed_tasks([plan], pd.DataFrame(), {})
+    assert adapter.create_routed_tasks([plan], pd.DataFrame(), {}) == mappings
+    assert len(tasks) == 1 and attempted_uploads == [["/i/b.jpg"], ["/i/b.jpg"]]
+    assert mappings[0].task_id == 7 and mappings[0].job_id == 70

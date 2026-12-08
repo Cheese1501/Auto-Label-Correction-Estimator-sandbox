@@ -1,22 +1,21 @@
-# Dashboard theme (design direction: ui-ux-pro-max, "internal annotation dashboard",
-# variance 3, motion 1, density 7): light neutral surfaces, 1px borders, one blue accent.
-# Fira Sans has Vietnamese glyphs; without internet the browser falls back to sans-serif.
+# Warm canvas, sage navigation and a high-contrast green primary action.
 [theme]
 base = "light"
-primaryColor = "#2563EB"
-backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1E293B"
-borderColor = "#E2E8F0"
+primaryColor = "#30604F"
+backgroundColor = "#F6F3EB"
+secondaryBackgroundColor = "#FFFDF8"
+textColor = "#26372E"
+borderColor = "#D8DFD4"
 showWidgetBorder = true
-linkColor = "#1D4ED8"
-baseRadius = "small"
-font = "Fira Sans:https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700&display=swap, sans-serif"
+linkColor = "#30604F"
+baseRadius = "large"
+buttonRadius = "full"
+font = "Be Vietnam Pro:https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap, sans-serif"
 baseFontSize = 16
 
 [theme.sidebar]
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F8FAFC"
+backgroundColor = "#E7EDE2"
+secondaryBackgroundColor = "#F7F9F3"
 
 [client]
 toolbarMode = "minimal"
