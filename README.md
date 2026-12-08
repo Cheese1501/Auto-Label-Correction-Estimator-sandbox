@@ -51,12 +51,14 @@ Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate
 
 ```bash
 alce serve --device cuda          # http://127.0.0.1:8000, tài liệu API ở /docs
-streamlit run dashboard/app.py    # trang "Live demo": tải ảnh lên hoặc chọn ảnh test BDD
+streamlit run dashboard/app.py    # trang "Phân tích ảnh": chọn ảnh mẫu BDD hoặc tải ảnh lên
 ```
 
 - `POST /predict` (ảnh JPEG/PNG, tùy chọn `image_id`, `cost_profile`) → JSON theo PROJECT_PLAN mục 9.3.
 - `GET /metrics?split=final_test` → báo cáo `evaluate` / `sensitivity` đã lưu.
-- Dashboard tìm API qua biến `ALCE_API_URL`. Demo không gọi Jev.
+- Dashboard tìm API qua biến `ALCE_API_URL`. Demo không gọi Jev. Khi API chưa chạy, ảnh mẫu BDD hiện
+  kết quả tính sẵn của `alce decide` (gắn nhãn "Kết quả mẫu"). Chạy từ gốc repo để dùng giao diện
+  trong `.streamlit/config.toml`.
 
 `python -m alce.pipeline <stage>` tương đương `alce <stage>`.
 

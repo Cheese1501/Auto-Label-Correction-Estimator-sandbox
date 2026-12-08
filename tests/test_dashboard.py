@@ -19,11 +19,11 @@ from test_service import served, workspace  # noqa: E402, F401  (module fixtures
 
 DASHBOARD = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 STORED_PAGES = (
-    "Overview",
-    "Image inspection",
-    "Offline evaluation",
-    "Experiments",
-    "Batch inference",
+    "Tổng quan",
+    "Xem từng ảnh",
+    "Đánh giá offline",
+    "Thí nghiệm",
+    "Xử lý theo lô",
 )
 
 
@@ -67,18 +67,56 @@ def test_stored_output_pages_render(dashboard_environment, page):
     assert not application.exception, [item.value for item in application.exception]
 
 
-def test_live_demo_analyses_a_test_image(dashboard_environment):
+def analysis_button(application):
+    [analyse] = [button for button in application.button if button.label == "Phân tích ảnh"]
+    return analyse
+
+
+def route_cards(application) -> list[str]:
+    return [item.value for item in application.markdown if 'class="alce-route"' in item.value]
+
+
+def test_analysis_page_waits_for_a_click(dashboard_environment):
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
     application.run()
-    assert application.success and "API ready" in application.success[0].value
-    [image_source] = [radio for radio in application.radio if radio.label == "Image"]
-    image_source.set_value("BDD test image").run()
-    [analyse] = [button for button in application.button if button.label == "Analyse"]
-    analyse.click().run()
+    assert not application.exception
+    assert any("Đã kết nối API" in item.value for item in application.markdown)
+    # a sample image is chosen but nothing is analysed before the click
+    assert not analysis_button(application).disabled
+    assert not route_cards(application)
+    assert any("Phân tích ảnh" in item.value for item in application.info)
+
+
+def test_analysis_page_analyses_a_test_image(dashboard_environment):
+    application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
+    application.run()
+    analysis_button(application).click().run()
     assert not application.exception and not application.error
-    route_lines = [item.value for item in application.markdown if item.value.startswith("## ")]
-    assert route_lines and any(
-        route in route_lines[0] for route in ("ACCEPT", "CORRECTION", "MANUAL")
-    )
+    [card] = route_cards(application)
+    assert any(name in card for name in ("Giữ nguyên", "Sửa nhãn", "Gán nhãn từ đầu"))
+    costs = [item.value for item in application.markdown if 'class="alce-costs"' in item.value]
+    assert costs and "giây" in costs[0] and "Gán từ đầu" in costs[0]
     labels = {item.label for item in application.expander}
-    assert "API response (JSON)" in labels
+    assert {"Chi tiết phân tích", "Phản hồi API (JSON)"} <= labels
+    # the result was live, not the stored sample
+    assert not any("KẾT QUẢ MẪU" in item.value for item in application.markdown)
+
+
+def test_analysis_page_without_api_offers_only_the_stored_sample(dashboard_environment):
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("ALCE_API_URL", f"http://127.0.0.1:{free_port()}")
+    try:
+        application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
+        application.run()
+        assert application.warning and "Chưa kết nối được API" in application.warning[0].value
+        analysis_button(application).click().run()
+        assert not application.exception
+        stored = any("KẾT QUẢ MẪU" in item.value for item in application.markdown)
+        missing = any("Không có kết quả tính sẵn" in item.value for item in application.warning)
+        assert stored or missing
+        # uploads need the API: the button stays disabled
+        [source] = [radio for radio in application.radio if radio.label == "Nguồn ảnh"]
+        source.set_value("Tải ảnh lên").run()
+        assert analysis_button(application).disabled
+    finally:
+        monkeypatch.undo()
