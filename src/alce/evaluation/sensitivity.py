@@ -4,7 +4,8 @@ Samples cost profiles between the "fast" and "careful" profiles (independent uni
 plus a share of correlated draws with one speed factor for every weight), and a density
 scenario where scan grows with the pre-label count. For each profile, true costs are recomputed
 from the GT operation counts, predicted costs from the operation-aware expected counts (no
-retraining), the policy re-routes, and savings / regret are measured. A stress test of assumed
+retraining), the policy re-routes, and savings / regret are measured. A separate sweep varies
+the false-acceptance penalty (rework factor) on the default profile. A stress test of assumed
 weights, not a measured distribution of human behaviour.
 """
 
@@ -62,6 +63,7 @@ def evaluate_profile(
     estimates: pd.DataFrame,
     policy: RoutingPolicy,
     density_scan_seconds_per_box: float = 0.0,
+    false_acceptance_penalty: float = 1.0,
 ) -> dict:
     """targets and estimates aligned by row. Returns totals per policy for this profile."""
     n_pred = targets["n_pred"].to_numpy(np.float64)
@@ -88,7 +90,7 @@ def evaluate_profile(
     routed = policy.decide(
         estimates.assign(cost_correction=predicted_corr, cost_manual=predicted_manual)
     )["route"].to_numpy(object)
-    rework = bad * np.minimum(true_corr, true_manual)
+    rework = false_acceptance_penalty * bad * np.minimum(true_corr, true_manual)
 
     def total(routes):
         return float(
@@ -108,6 +110,7 @@ def evaluate_profile(
         "profile": profile.name,
         **profile.weights(),
         "density_scan_seconds_per_box": density_scan_seconds_per_box,
+        "false_acceptance_penalty": false_acceptance_penalty,
         "policy_total": policy_total,
         "manual_total": manual_total,
         "assisted_total": assisted_total,

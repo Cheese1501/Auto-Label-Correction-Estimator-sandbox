@@ -3,6 +3,8 @@
 kind = "operation" (B5-B7, proposed): separate LightGBM models for
     quality Q        cross-entropy objective, Q in [0, 1]
     bad              binary classifier -> p_bad (isotonic-calibrated on out-of-fold rows)
+    critical_miss    binary classifier -> p_critical_miss: a pedestrian / rider that matters is
+                     missed (safety rule of the policy; isotonic-calibrated the same way)
     add / delete / resize / relabel   Poisson objective, real-valued expectations
     delta quantiles  quantile objective on proxy_delta (CQR-calibrated later)
   Costs are computed from the counts for any cost profile (no retraining).
@@ -55,6 +57,7 @@ class ImageEstimator:
     preprocessor: FeaturePreprocessor | None = None
     models: dict = field(default_factory=dict)
     bad_calibration: IsotonicCalibration | None = None
+    critical_miss_calibration: IsotonicCalibration | None = None
     delta_interval: ConformalInterval | None = None
     feature_version: str = ""
 
@@ -70,6 +73,7 @@ class ImageEstimator:
         specification = {
             "quality": ("cross_entropy", targets["quality"].to_numpy(np.float64), {}),
             "bad": ("binary", targets["bad"].to_numpy(np.float64), {}),
+            "critical_miss": ("binary", targets["critical_miss"].to_numpy(np.float64), {}),
             "delta_low": ("quantile", delta, {"alpha": low}),
             "delta_high": ("quantile", delta, {"alpha": high}),
         }
@@ -122,6 +126,9 @@ class ImageEstimator:
     def calibrate_bad_probability(self, raw_p_bad, observed_bad) -> None:
         self.bad_calibration = fit_isotonic_calibration(raw_p_bad, observed_bad)
 
+    def calibrate_critical_miss_probability(self, raw_probability, observed_miss) -> None:
+        self.critical_miss_calibration = fit_isotonic_calibration(raw_probability, observed_miss)
+
     # --- prediction -----------------------------------------------------------------------------
 
     def predict_raw(self, features: pd.DataFrame) -> pd.DataFrame:
@@ -144,6 +151,13 @@ class ImageEstimator:
         raw_bad = raw["raw_bad"].to_numpy()
         output["p_bad_raw"] = raw_bad
         output["p_bad"] = self.bad_calibration(raw_bad) if self.bad_calibration else raw_bad
+        if "raw_critical_miss" in raw:
+            raw_miss = raw["raw_critical_miss"].to_numpy()
+            calibration = getattr(self, "critical_miss_calibration", None)
+            output["p_critical_miss_raw"] = raw_miss
+            output["p_critical_miss"] = calibration(raw_miss) if calibration else raw_miss
+        else:  # estimator saved before the safety head existed
+            output["p_critical_miss_raw"] = output["p_critical_miss"] = np.nan
         n_pred = output["n_pred"].to_numpy()
         if self.kind == "operation":
             counts = enforce_count_consistency(

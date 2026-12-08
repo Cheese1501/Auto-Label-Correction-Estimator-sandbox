@@ -142,8 +142,10 @@ def show_live_demo() -> None:
     with right:
         first, second = st.columns(2)
         first.metric("Predicted quality Q", f"{answer['quality_score']:.3f}")
-        second.metric("P(needs a fix)", f"{answer['p_bad']:.3f}")
+        second.metric("P(severe error)", f"{answer['p_bad']:.3f}")
         first.metric("Pre-label boxes", answer["n_predictions"])
+        if answer.get("p_critical_miss") is not None:
+            second.metric("P(missed pedestrian/rider)", f"{answer['p_critical_miss']:.3f}")
         if answer["estimated_gt_count"] is not None:
             second.metric("Estimated objects", f"{answer['estimated_gt_count']:.1f}")
         st.subheader("Expected operations")
@@ -253,6 +255,7 @@ elif page == "Image inspection":
                 "reason": row["reason"],
                 "quality": float(row["quality"]),
                 "p_bad": float(row["p_bad"]),
+                "p_critical_miss": float(row.get("p_critical_miss", float("nan"))),
                 "expected": {
                     name: float(row[f"expected_{name}"])
                     for name in ("add", "delete", "resize", "relabel")

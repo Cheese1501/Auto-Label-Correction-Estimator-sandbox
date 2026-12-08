@@ -57,6 +57,9 @@ def build_decisions(
             "expected_relabel": estimates["expected_relabel"].to_numpy(np.float32),
             "quality": estimates["quality"].to_numpy(np.float32),
             "p_bad": estimates["p_bad"].to_numpy(np.float32),
+            "p_critical_miss": estimates.get(
+                "p_critical_miss", pd.Series(np.nan, index=estimates.index)
+            ).to_numpy(np.float32),
             "cost_correction": estimates["cost_correction"].to_numpy(np.float32),
             "cost_manual": estimates["cost_manual"].to_numpy(np.float32),
             "delta_low": estimates["delta_low"].to_numpy(np.float32),

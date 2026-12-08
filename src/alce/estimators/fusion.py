@@ -18,6 +18,7 @@ from alce.judges.questions import JUDGMENT_FIELDS
 BASE_OUTPUT_COLUMNS = (
     "quality",
     "p_bad",
+    "p_critical_miss",
     *(f"expected_{name}" for name in OPERATION_NAMES),
     "delta",
     "ood_score",

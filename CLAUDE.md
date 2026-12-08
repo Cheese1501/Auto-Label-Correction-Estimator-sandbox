@@ -64,6 +64,11 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
 - Jev: không gửi GT, target, oracle, tên file chứa nhãn; không tự bịa output; khóa model `jev-1.14.0`.
 - Sau lần `prepare` đầu: dán sha256 chia tập vào `configs/dataset.yaml` (`expected_split_sha256`). Đổi chia tập, ngưỡng matching, bảng chi phí gốc hay ngưỡng pre-label = phải tạo lại target và báo trưởng nhóm.
 
+- Plan v2.1 (mục 13.3), các điểm phải giữ trong code:
+  - `bad` = lỗi nghiêm trọng (object ≥ 32×32 px, hoặc pedestrian/rider ≥ 16×16 px; RESIZE thô khi IoU < 0,5), dùng cho oracle, p_bad và false acceptance. `bad_any` chỉ để báo cáo.
+  - ACCEPT sai tính rework × `false_acceptance_penalty_factor` (λ = 2). Đừng để λ = 1: khi đó always-ACCEPT có chi phí bằng oracle.
+  - Policy luôn chặn ACCEPT khi `p_critical_miss` > 0,10 hoặc khi không có ước lượng này. Ngưỡng này không đưa vào lưới tune.
+
 ## Test
 - Viết test cùng code. Test cần dữ liệu thật/trọng số: `@pytest.mark.slow` và tự `skip` khi thiếu. CI chỉ cài `.[dev]` (không torch).
 - Jev và CVAT test bằng transport/đối tượng giả: không bao giờ gọi API thật trong test.

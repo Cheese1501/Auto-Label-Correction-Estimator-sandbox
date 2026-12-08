@@ -17,6 +17,7 @@ def estimates(**columns):
         "n_pred": [3, 3, 3, 3],
         "quality": [0.99, 0.99, 0.5, 0.5],
         "p_bad": [0.001, 0.5, 0.9, 0.9],
+        "p_critical_miss": [0.01, 0.2, 0.5, 0.5],
         "expected_add": [0.0, 1.0, 2.0, 0.0],
         "expected_delete": [0.0] * 4,
         "expected_resize": [0.0] * 4,
@@ -47,7 +48,21 @@ def test_accept_needs_every_condition():
         "CORRECTION"
     )
     many_operations = estimates(expected_operations=[0.5, 1.0, 2.0, 0.0])
-    assert policy.decide(many_operations)["route"].iloc[0] == "CORRECTION"
+    assert policy.decide(many_operations)["route"].iloc[0] == "ACCEPT"  # no limit by default
+    limited = policy.with_changes(expected_operations_maximum=0.1)
+    assert limited.decide(many_operations)["route"].iloc[0] == "CORRECTION"
+
+
+def test_possible_pedestrian_miss_blocks_accept():
+    policy = RoutingPolicy()
+    risky = estimates(p_critical_miss=[0.3, 0.2, 0.5, 0.5])
+    assert policy.decide(risky)["route"].iloc[0] == "CORRECTION"
+    # no safety estimate at all: never accept
+    unknown = estimates().drop(columns="p_critical_miss")
+    assert policy.decide(unknown)["route"].iloc[0] == "CORRECTION"
+    assert policy.with_changes(critical_miss_probability_maximum=0.5).decide(risky)["route"].iloc[
+        0
+    ] == ("ACCEPT")
 
 
 def test_direct_estimates_without_counts_skip_the_operation_condition():

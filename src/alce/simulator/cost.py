@@ -3,7 +3,9 @@
     C_c = scan + verify * N_P + add * N_add + delete * N_delete + resize * N_resize
           + relabel * N_relabel
     C_m = scan + add * N_G,   N_G = N_P - N_delete + N_add
-    C_a = 0 (ACCEPT has no user action); evaluated with rework: C_a + bad * min(C_c, C_m)
+    C_a = 0 (ACCEPT has no user action); evaluated with rework:
+        C_a + bad * penalty * min(C_c, C_m),   penalty = false_acceptance_penalty_factor >= 1
+    (with penalty 1 a wrong ACCEPT costs what the oracle pays, so always-ACCEPT would tie it)
 
 Functions accept scalars or numpy arrays, and real-valued expected counts: predicted counts
 are never rounded before costing. All values are simulated, never measured human time.
@@ -81,17 +83,38 @@ def oracle_route(bad, cost_correction, cost_manual) -> np.ndarray:
     ).astype(object)
 
 
-def evaluated_route_cost(routes, bad, cost_correction, cost_manual, with_rework: bool = True):
+def load_false_acceptance_penalty() -> float:
+    penalty = float(load_configuration("cost_profiles")["false_acceptance_penalty_factor"])
+    if penalty < 1.0:
+        raise ValueError("false_acceptance_penalty_factor must be >= 1")
+    return penalty
+
+
+def evaluated_route_cost(
+    routes,
+    bad,
+    cost_correction,
+    cost_manual,
+    with_rework: bool = True,
+    false_acceptance_penalty: float | None = None,
+):
     """Cost of the chosen routes from GT targets (never from predicted costs).
 
-    A wrong ACCEPT costs min(C_c, C_m) of rework when `with_rework`, else 0 (raw cost)."""
+    A wrong ACCEPT costs penalty x min(C_c, C_m) of rework when `with_rework`, else 0 (raw
+    cost). penalty None = false_acceptance_penalty_factor of cost_profiles.yaml."""
+    if false_acceptance_penalty is None:
+        false_acceptance_penalty = load_false_acceptance_penalty()
     routes = np.asarray(routes, dtype=object)
     unknown = set(routes.tolist()) - {ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL}
     if unknown:
         raise ValueError(f"unknown routes {sorted(unknown)}")
     cost_correction = np.asarray(cost_correction, dtype=np.float64)
     cost_manual = np.asarray(cost_manual, dtype=np.float64)
-    rework = np.asarray(bad, dtype=bool) * np.minimum(cost_correction, cost_manual)
+    rework = (
+        false_acceptance_penalty
+        * np.asarray(bad, dtype=bool)
+        * np.minimum(cost_correction, cost_manual)
+    )
     accept_cost = rework if with_rework else np.zeros_like(cost_correction)
     return np.where(
         routes == ROUTE_ACCEPT,

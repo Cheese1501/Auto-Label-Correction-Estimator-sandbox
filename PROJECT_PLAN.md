@@ -6,7 +6,7 @@
 **Công cụ gán nhãn:** CVAT self-hosted (giả định triển khai; có thể kết nối CVAT hiện có)  
 **Dữ liệu:** BDD100K — Object Detection  
 **Phương pháp:** GT-based proxy supervision, không tổ chức thí nghiệm với người thật  
-**Phiên bản:** 2.0 | 07/12/2026  
+**Phiên bản:** 2.1 | 08/12/2026 (thay đổi so với 2.0: mục 13.3)  
 **Trạng thái:** Thiết kế đề xuất, chưa chạy thực nghiệm.
 
 ---
@@ -149,9 +149,9 @@ Chi phí ADD giả định đã bao gồm kiểm tra box mới. Có thể bổ s
 
 ### 4.4. Chi phí và oracle ba nhánh
 
-Đặt `bad = (ADD + DELETE + RESIZE + RELABEL > 0)`. ACCEPT giữ nguyên P và có chi phí mô phỏng $C_a=0$ (không có thao tác người dùng; overhead xuất dữ liệu/API báo cáo riêng). ACCEPT chỉ hợp lệ theo oracle khi `bad=False`; ngưỡng KEEP ở mục 4.1 xác định dung sai localization. CORRECTION và MANUAL giả định sửa đủ lỗi tới tiêu chuẩn đó. Trong mô phỏng, có thể thay toàn bộ bằng GT để tạo kết quả lý tưởng; phải ghi rõ đây là oracle, không phải kết quả annotation thật.
+Lưu hai định nghĩa (v2.1). `bad_any = (ADD + DELETE + RESIZE + RELABEL > 0)` (chặt, chỉ để báo cáo). `bad` = có **lỗi nghiêm trọng** (`n_severe > 0`), dùng cho oracle, p_bad, false acceptance và rework. Một object "quan trọng" khi diện tích hộp ≥ 32×32 px (ranh giới "small" của COCO), hoặc ≥ 16×16 px với pedestrian/rider. Lỗi nghiêm trọng: sót object quan trọng (ADD), hộp thừa mà nếu đúng thì quan trọng (DELETE, xét theo hộp và lớp dự đoán), sai lớp trên object quan trọng (RELABEL), hộp quan trọng ghép với IoU < 0,5 (RESIZE thô). RESIZE với IoU 0,5–0,85 và mọi lỗi trên object nhỏ là lỗi nhẹ: vẫn tính vào C_c, vẫn báo cáo tỷ lệ ảnh ACCEPT còn lỗi nhẹ. Lý do: ảnh BDD trung bình ~18 object, một phần ba là đèn/biển báo; với định nghĩa chặt hầu như không ảnh nào hợp lệ để ACCEPT và bài toán ba nhánh suy biến thành hai nhánh. `matching.yaml: bad_definition: any` khôi phục định nghĩa chặt (ablation). Thêm `critical_miss` = sót pedestrian/rider quan trọng. ACCEPT giữ nguyên P và có chi phí mô phỏng $C_a=0$ (không có thao tác người dùng; overhead xuất dữ liệu/API báo cáo riêng). ACCEPT chỉ hợp lệ theo oracle khi `bad=False`; ngưỡng KEEP ở mục 4.1 xác định dung sai localization. CORRECTION và MANUAL giả định sửa đủ lỗi tới tiêu chuẩn đó. Trong mô phỏng, có thể thay toàn bộ bằng GT để tạo kết quả lý tưởng; phải ghi rõ đây là oracle, không phải kết quả annotation thật.
 
-Oracle chọn ACCEPT khi không có lỗi cần sửa; nếu có lỗi, chọn CORRECTION khi $C_c<C_m$, ngược lại MANUAL (tie chọn MANUAL). Khi policy chọn ACCEPT sai, ghi nhận vi phạm chất lượng và báo cáo cả chi phí rework mô phỏng: $C_a^{eval}=C_a+bad\,\min(C_c,C_m)$; không che giấu lỗi bằng rework, báo cáo quality trước rework. Regret so với oracle dùng cùng chi phí đánh giá. So sánh thêm savings chưa rework và chỉ kết luận có lợi khi đạt quality constraint.
+Oracle chọn ACCEPT khi không có lỗi cần sửa; nếu có lỗi, chọn CORRECTION khi $C_c<C_m$, ngược lại MANUAL (tie chọn MANUAL). Khi policy chọn ACCEPT sai, ghi nhận vi phạm chất lượng và báo cáo cả chi phí rework mô phỏng: $C_a^{eval}=C_a+bad\,\lambda\,\min(C_c,C_m)$ với hệ số phạt $\lambda=2$ (`false_acceptance_penalty_factor`, sensitivity 1/1,5/2/3). Với $\lambda=1$ một ACCEPT sai tốn đúng bằng chi phí oracle trả cho ảnh đó, nên always-ACCEPT có regret 0 và chi phí không phân biệt được policy cẩn thận với policy liều; $\lambda>1$ phản ánh việc phát hiện lại ảnh muộn và mở lại. Không che giấu lỗi bằng rework, báo cáo quality trước rework. Regret so với oracle dùng cùng chi phí đánh giá. So sánh thêm savings chưa rework và chỉ kết luận có lợi khi đạt quality constraint.
 
 ### 4.5. Pseudocode tạo target
 
@@ -167,8 +167,10 @@ def build_targets(pred, gt, profile):
         profile.add * n_add + profile.delete * n_delete
         + profile.resize * n_resize + profile.relabel * n_relabel)
     manual = profile.scan + profile.add * len(gt)
-    bad = (n_add + n_delete + n_resize + n_relabel) > 0
-    return dict(bad=int(bad), accept_proxy=0.0, add=n_add, delete=n_delete, resize=n_resize,
+    bad_any = (n_add + n_delete + n_resize + n_relabel) > 0
+    n_severe = count_severe(matches, unmatched_p, unmatched_g)  # object quan trọng, IoU < 0,5
+    bad = n_severe > 0                                           # bad_definition: severe
+    return dict(bad=int(bad), bad_any=int(bad_any), n_severe=n_severe, accept_proxy=0.0, add=n_add, delete=n_delete, resize=n_resize,
                 relabel=n_relabel, quality=quality_score(pred, gt),
                 corr_proxy=corr, manual_proxy=manual,
                 delta_proxy=manual-corr,
@@ -316,7 +318,7 @@ Entropy/top-2 margin chỉ khi có class distribution thích hợp. Không tính
 
 ### 6.4. LightGBM — ước lượng chất lượng và lỗi
 
-MVP thêm classifier LightGBM nhị phân dự đoán `bad` theo GT và calibration probability trên development data; fusion cũng cập nhật p_bad. MVP dùng image-level feature vector: train riêng một regression model cho Q và bốn count models. Poisson objective hoặc regression không âm cho counts; giữ predicted expected count dạng thực, không làm tròn trước khi tính cost. Q clip về [0,1]. Dự đoán DELETE không vượt N_pred; RESIZE/RELABEL không vượt expected matched count. ADD >=0. Manual count suy ra từ identity N_pred-delete+add; không cần thêm count head mâu thuẫn.
+MVP thêm classifier LightGBM nhị phân dự đoán `bad` theo GT và calibration probability trên development data; fusion cũng cập nhật p_bad. Thêm classifier thứ hai dự đoán `critical_miss` → `p_critical_miss` (isotonic trên OOF như p_bad), phục vụ luật an toàn ở mục 6.7. MVP dùng image-level feature vector: train riêng một regression model cho Q và bốn count models. Poisson objective hoặc regression không âm cho counts; giữ predicted expected count dạng thực, không làm tròn trước khi tính cost. Q clip về [0,1]. Dự đoán DELETE không vượt N_pred; RESIZE/RELABEL không vượt expected matched count. ADD >=0. Manual count suy ra từ identity N_pred-delete+add; không cần thêm count head mâu thuẫn.
 
 Nâng cao: object-level classifiers dự đoán P(delete), P(resize), P(relabel) với resize/relabel chỉ trên matched, hoặc unconditional mutually consistent targets; aggregate probabilities và global FN estimator. Tầng image học residual bằng OOF predictions. Không cộng chi phí hai lần. Nghiên cứu MetaDetect [3], IoU-Net [4] là cơ sở cho prediction-quality estimation.
 
@@ -358,7 +360,7 @@ Jev không cần thấy raw high-dimensional DINOv3 embedding. Không coi probab
 
 ### 6.7. Bộ ra quyết định theo chi phí
 
-Chính sách ba nhánh: ACCEPT chỉ khi score chất lượng cao, xác suất có lỗi cần sửa thấp, số thao tác kỳ vọng thấp và ảnh không có tín hiệu OOD. Ngưỡng khởi tạo Q ≥ 0,95; p_bad ≤ 0,01; tổng expected operations ≤ 0,1. Đây là tham số thử nghiệm, không phải mức an toàn đã được chứng minh. Chọn ngưỡng trên validation, khóa trước final test; báo cáo risk-coverage và cận trên một phía của false acceptance rate trên calibration/test độc lập. Nếu không đủ mẫu để chứng minh rủi ro dưới giới hạn, tắt ACCEPT (fallback CORRECTION/MANUAL). Khi không ACCEPT, chọn CORRECTION nếu predicted expected delta > margin, ngược lại MANUAL. Margin không đại diện rủi ro human QA. Không suy ra xác suất có lỗi từ 1-Q.
+Chính sách ba nhánh: ACCEPT chỉ khi score chất lượng cao, xác suất có lỗi nghiêm trọng thấp, ảnh không có tín hiệu OOD và **xác suất sót pedestrian/rider quan trọng ≤ 0,10** (luật an toàn cố định, không tune theo chi phí; thiếu ước lượng này thì không ACCEPT). Ngưỡng khởi tạo Q ≥ 0,8; p_bad ≤ 0,02; giới hạn expected operations tắt (v2.1). Q = 2ΣIoU/(|P|+|G|) nên ảnh mà mọi hộp đều đạt (IoU ~0,85–0,9) chỉ có Q ~0,85; ngưỡng 0,95 của v2.0 tự chặn ACCEPT. Expected operations đếm cả lỗi nhẹ nên chỉ là tham số tùy chọn trong lưới tune (2, 5, tắt). Đây là tham số thử nghiệm, không phải mức an toàn đã được chứng minh. Chọn ngưỡng trên validation, khóa trước final test; báo cáo risk-coverage và cận trên một phía của false acceptance rate trên calibration/test độc lập. Nếu không đủ mẫu để chứng minh rủi ro dưới giới hạn, tắt ACCEPT (fallback CORRECTION/MANUAL). Khi không ACCEPT, chọn CORRECTION nếu predicted expected delta > margin, ngược lại MANUAL. Margin không đại diện rủi ro human QA. Không suy ra xác suất có lỗi từ 1-Q.
 
 ```python
 # Pseudocode inference: không truy cập GT.
@@ -373,7 +375,8 @@ if gate.should_call(base, x) and budget.available():
 counts = enforce_consistency(final.counts, len(p))
 c_corr, c_manual = cost_engine(counts, len(p), profile)
 if (accept_enabled and not is_ood(x) and final.quality >= tau_q
-        and final.p_bad <= tau_bad and sum(counts.values()) <= tau_ops):
+        and final.p_bad <= tau_bad and sum(counts.values()) <= tau_ops
+        and final.p_critical_miss <= pi_max):
     route = 'ACCEPT'
 elif c_manual - c_corr > margin:
     route = 'CORRECTION'
@@ -430,6 +433,7 @@ Tách target store khỏi inference store. Không sử dụng `image_id` làm pr
 | B1a | Always accept | Tham chiếu coverage tối đa, không giả định đạt quality constraint |
 | B1b | Binary correction/manual | Ablation giá trị của nhánh ACCEPT |
 | B2 | Mean confidence threshold | Routing đơn giản; threshold tune trên val |
+| B2b | Per-class calibrated confidence | Isotonic theo lớp: confidence → P(hộp đúng) trên box của estimator_train; risk ảnh = 1 − ∏ P(đúng); ngưỡng tune trên val. Baseline mạnh nhất không cần estimator |
 | B3 | Count + confidence linear regression | Baseline dự đoán effort |
 | B4 | YOLO26s + handcrafted + LightGBM direct | ML baseline |
 | B5 | YOLO26s + operation-aware LightGBM | Giá trị phân rã lỗi |
@@ -450,6 +454,10 @@ $$Saving_{proxy}(\pi,B)=100\cdot\frac{TotalCost(B)-TotalCost(\pi)}{TotalCost(B)}
 $$Regret(\pi)=\frac{1}{N}\sum_i[C_{i,\pi(x_i)}-C_{i,oracle_i}]$$
 
 Dùng $C_{i,a}$ theo mục 4.4 (ACCEPT có rework nếu sai) trong TotalCost và Regret; báo cáo thêm raw cost trước rework. Các policy chỉ được xem là đạt mục tiêu nếu thỏa quality constraint đã khóa. Báo cáo saving tuyệt đối và phần trăm so với cả always-manual và always-assisted. Chi phí route lấy từ target GT của phương thức được chọn, **không lấy predicted cost để tự chấm**. Nếu baseline total bằng 0, saving % không xác định. Báo cáo overhead GPU/API riêng hoặc quy đổi thống nhất theo mục 6.7.
+
+$$GapClosed(\pi)=\frac{TotalCost(B2b)-TotalCost(\pi)}{TotalCost(B2b)-TotalCost(oracle)}$$
+
+chỉ tính cho policy đạt quality constraint (policy ACCEPT liều có thể có chi phí thấp).
 
 | Metric phụ | Mục đích |
 |---|---|
@@ -489,7 +497,7 @@ Final label quality mô phỏng: giữ nguyên P với ACCEPT, giả định COR
 | RESIZE | 2 | 4 | 8 |
 | RELABEL | 1 | 2,5 | 5 |
 
-Chạy 1.000 bộ trọng số lấy mẫu trong các khoảng trên, seed cố định; bổ sung kịch bản trọng số tương quan và scan phụ thuộc mật độ. Đây là stress test giả định, không phải phân bố hành vi con người được đo. Báo cáo median/P5/P95 savings, tỷ lệ thắng baseline, worst-case regret. Thử ngưỡng ACCEPT, giới hạn false acceptance, chi phí overhead ACCEPT và chất lượng theo domain; báo cáo coverage cùng risk. Thử IoU matching 0,1/0,2/0,3/0,5 và KEEP 0,7/0,85/0,9. Khi thay target definition, phân biệt đánh giá zero-shot transfer với retrain. Nếu thay cost weights mà giữ taxonomy cố định, operation-aware counts tái sử dụng được; direct cost baseline phải được huấn luyện tương ứng hoặc nhận cost profile làm input.
+Chạy 1.000 bộ trọng số lấy mẫu trong các khoảng trên, seed cố định; bổ sung kịch bản trọng số tương quan và scan phụ thuộc mật độ. Đây là stress test giả định, không phải phân bố hành vi con người được đo. Báo cáo median/P5/P95 savings, tỷ lệ thắng baseline, worst-case regret. Thử ngưỡng ACCEPT, giới hạn false acceptance, chi phí overhead ACCEPT và chất lượng theo domain; báo cáo coverage cùng risk. Thử IoU matching 0,1/0,2/0,3/0,5 và KEEP 0,7/0,85/0,9; hệ số phạt ACCEPT sai λ = 1/1,5/2/3; định nghĩa `bad` nghiêm trọng vs chặt (`build-targets --bad-definition any`). Khi thay target definition, phân biệt đánh giá zero-shot transfer với retrain. Nếu thay cost weights mà giữ taxonomy cố định, operation-aware counts tái sử dụng được; direct cost baseline phải được huấn luyện tương ứng hoặc nhận cost profile làm input.
 
 ### 8.5. Thống kê và báo cáo
 
@@ -790,6 +798,16 @@ Nguồn [7], [8] (paper/repository/model card), [10] và [1] (schema/repository)
 [18] CVAT, Annotation recipes (SDK). https://docs.cvat.ai/docs/api_sdk/sdk/examples/annotations/
 
 Các nguồn CVAT được đối chiếu khi cập nhật phiên bản 2.0; chưa chạy server hoặc kiểm tra SDK thực tế.
+
+### 13.3. Thay đổi v2.1 (08/12/2026, trưởng nhóm duyệt)
+
+| Thay đổi | Lý do |
+|---|---|
+| `bad` = lỗi nghiêm trọng; giữ `bad_any` để báo cáo | Định nghĩa chặt làm gần như mọi ảnh BDD thành bad, ACCEPT suy biến |
+| Q ≥ 0,8, p_bad ≤ 0,02, tắt giới hạn expected operations; lưới tune mới | Q ≥ 0,95 và ops ≤ 0,1 không đạt được kể cả khi ảnh đúng |
+| Rework ACCEPT sai × λ = 2 | Với λ = 1, always-ACCEPT có chi phí bằng oracle |
+| Luật an toàn p_critical_miss ≤ 0,10 (lấy lại π_max của plan v1) | Plan v2.0 chỉ báo cáo critical FN recall, không chặn |
+| Baseline B2b + chỉ số GapClosed | B2 (confidence trung bình) quá yếu để làm mốc |
 
 ## Chốt kiến trúc và thứ tự bắt đầu
 

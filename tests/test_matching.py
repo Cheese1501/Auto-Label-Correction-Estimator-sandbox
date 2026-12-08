@@ -12,11 +12,14 @@ from alce.matching.taxonomy import (
     OPERATION_RESIZE,
     OPERATION_RESIZE_RELABEL,
     MatchingParameters,
+    SevereErrorParameters,
     classify_operations,
+    classify_severe_errors,
     quality_score,
 )
 
 PARAMETERS = MatchingParameters()
+SEVERE = SevereErrorParameters(critical_class_ids=frozenset({0, 1}))
 CAR, TRUCK, PEDESTRIAN = 2, 3, 0
 
 
@@ -173,3 +176,38 @@ def test_quality_requires_same_class():
 def test_keep_label_for_exact_box():
     result = operations([[0, 0, 50, 50]], [CAR], [[0, 0, 50, 50]], [CAR])
     assert result.prediction_operations == (OPERATION_KEEP,)
+
+
+def severe(predicted, predicted_classes, ground_truth, ground_truth_classes):
+    result = operations(predicted, predicted_classes, ground_truth, ground_truth_classes)
+    return classify_severe_errors(
+        np.array(predicted, float).reshape(-1, 4), predicted_classes,
+        np.array(ground_truth, float).reshape(-1, 4), ground_truth_classes, result, SEVERE,
+    )  # fmt: skip
+
+
+def test_missed_objects_are_severe_only_when_they_matter():
+    big_car, small_car = [0, 0, 40, 40], [100, 0, 120, 20]  # 1600 px and 400 px
+    assert severe([], [], [big_car], [CAR]).n_severe == 1
+    assert severe([], [], [small_car], [CAR]).n_severe == 0
+    # a pedestrian matters from 256 px: 20 x 20 = 400 counts, 10 x 20 = 200 does not
+    seen = severe([], [], [[0, 0, 20, 20]], [PEDESTRIAN])
+    assert seen.n_severe == 1 and seen.critical_miss
+    tiny = severe([], [], [[0, 0, 10, 20]], [PEDESTRIAN])
+    assert tiny.n_severe == 0 and not tiny.critical_miss
+
+
+def test_false_box_wrong_class_and_gross_shift():
+    car = [0, 0, 40, 40]
+    assert severe([car], [CAR], [], []).n_severe == 1  # false box that would matter
+    relabeled = severe([car], [TRUCK], [car], [CAR])
+    assert relabeled.n_severe == 1 and relabeled.prediction_correct == (False,)
+    slightly_off = severe([[4, 0, 44, 40]], [CAR], [car], [CAR])  # IoU 0.82: minor RESIZE
+    assert slightly_off.n_severe == 0 and slightly_off.prediction_correct == (True,)
+    far_off = severe([[16, 0, 56, 40]], [CAR], [car], [CAR])  # IoU 0.43: severe
+    assert far_off.n_severe == 1 and far_off.prediction_correct == (False,)
+
+
+def test_bad_definition_is_checked():
+    with pytest.raises(ValueError, match="bad_definition"):
+        SevereErrorParameters(bad_definition="sometimes")

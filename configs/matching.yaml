@@ -8,4 +8,13 @@ operation_matching:
 quality_matching:
   minimum_iou: 0.5               # M_correct: same class, IoU >= 0.5, one-to-one
 small_box_short_side_pixels: 32  # pixel deviation reported separately for small boxes
-many_missing_threshold: 3        # "many missing objects" = ADD >= 3 (Jev question, §6.6)
+many_missing_threshold: 3
+
+# Which errors make an image "bad" (decision definition; plan decision 2026-12-08).
+#   any    = any ADD / DELETE / RESIZE / RELABEL (strict; always stored as bad_any for reports)
+#   severe = an error on an object that matters (below); minor errors stay reported as residual
+bad_definition: severe
+severe_error:
+  minimum_area_pixels: 1024          # 32 x 32 (COCO "small" boundary): smaller objects are minor
+  critical_minimum_area_pixels: 256  # pedestrian / rider matter from 16 x 16
+  gross_localization_iou: 0.5        # matched below this = severe RESIZE; up to keep_iou = minor        # "many missing objects" = ADD >= 3 (Jev question, §6.6)

@@ -11,7 +11,7 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from alce.data.schema import ROUTE_ACCEPT, ROUTES
-from alce.simulator.cost import evaluated_route_cost
+from alce.simulator.cost import evaluated_route_cost, load_false_acceptance_penalty
 
 
 def regression_metrics(observed, predicted) -> dict[str, float]:
@@ -78,17 +78,26 @@ def _routing_agreement(routes: np.ndarray, oracle_routes: np.ndarray) -> dict:
     }
 
 
-def policy_outcome(routes, targets: pd.DataFrame) -> dict:
+def policy_outcome(
+    routes, targets: pd.DataFrame, false_acceptance_penalty: float | None = None
+) -> dict:
     """Cost, acceptance and residual-error figures of one routing on GT targets."""
     routes = np.asarray(routes, dtype=object)
     bad = targets["bad"].to_numpy(bool)
     cost_correction = targets["proxy_corr"].to_numpy(np.float64)
     cost_manual = targets["proxy_manual"].to_numpy(np.float64)
-    costs = evaluated_route_cost(routes, bad, cost_correction, cost_manual, with_rework=True)
-    raw_costs = evaluated_route_cost(routes, bad, cost_correction, cost_manual, with_rework=False)
-    oracle_costs = evaluated_route_cost(
-        targets["oracle_route"].to_numpy(object), bad, cost_correction, cost_manual
+    if false_acceptance_penalty is None:
+        false_acceptance_penalty = load_false_acceptance_penalty()
+    costs = evaluated_route_cost(
+        routes, bad, cost_correction, cost_manual, True, false_acceptance_penalty
     )
+    raw_costs = evaluated_route_cost(
+        routes, bad, cost_correction, cost_manual, False, false_acceptance_penalty
+    )
+    oracle_costs = evaluated_route_cost(
+        targets["oracle_route"].to_numpy(object), bad, cost_correction, cost_manual,
+        True, false_acceptance_penalty,
+    )  # fmt: skip
     accepted = routes == ROUTE_ACCEPT
     accepted_count = int(accepted.sum())
     accepted_bad = int((accepted & bad).sum())
@@ -107,6 +116,17 @@ def policy_outcome(routes, targets: pd.DataFrame) -> dict:
         "false_acceptance_rate": accepted_bad / accepted_count if accepted_count else None,
         "false_acceptance_incidence": accepted_bad / len(routes) if len(routes) else None,
         "residual_operations_before_rework": int(operations[accepted].sum()),
+        # minor errors the severe definition lets through (0 under bad_definition "any")
+        "accepted_with_minor_errors_fraction": (
+            float(targets["bad_any"].to_numpy(bool)[accepted & ~bad].mean())
+            if "bad_any" in targets and (accepted & ~bad).any()
+            else None
+        ),
+        "critical_miss_accepted_count": (
+            int(targets["critical_miss"].to_numpy(bool)[accepted].sum())
+            if "critical_miss" in targets
+            else None
+        ),
         "critical_objects_missed_by_accept_fraction": (
             float(targets["n_add_critical"].to_numpy()[accepted].sum() / critical_total)
             if critical_total
@@ -126,12 +146,16 @@ def saving_percent(policy_total: float, baseline_total: float) -> float | None:
     return 100.0 * (baseline_total - policy_total) / baseline_total
 
 
-def per_image_route_costs(routes, targets: pd.DataFrame) -> np.ndarray:
+def per_image_route_costs(
+    routes, targets: pd.DataFrame, false_acceptance_penalty: float | None = None
+) -> np.ndarray:
     return evaluated_route_cost(
         routes,
         targets["bad"].to_numpy(bool),
         targets["proxy_corr"].to_numpy(np.float64),
         targets["proxy_manual"].to_numpy(np.float64),
+        True,
+        false_acceptance_penalty,
     )
 
 

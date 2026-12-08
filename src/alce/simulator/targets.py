@@ -12,7 +12,13 @@ import pandas as pd
 import pyarrow as pa
 
 from alce.data.schema import CLASS_ID_BY_NAME, CRITICAL_CLASSES, TARGETS_SCHEMA
-from alce.matching.taxonomy import MatchingParameters, classify_operations, quality_score
+from alce.matching.taxonomy import (
+    MatchingParameters,
+    SevereErrorParameters,
+    classify_operations,
+    classify_severe_errors,
+    quality_score,
+)
 from alce.simulator.cost import (
     CostProfile,
     correction_cost,
@@ -31,9 +37,19 @@ def build_image_targets(
     ground_truth_classes: Sequence[int],
     parameters: MatchingParameters,
     profile: CostProfile,
+    severe_parameters: SevereErrorParameters | None = None,
 ) -> dict:
+    severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
     operations = classify_operations(
         predicted_boxes, predicted_classes, ground_truth_boxes, ground_truth_classes, parameters
+    )
+    severe = classify_severe_errors(
+        predicted_boxes,
+        predicted_classes,
+        ground_truth_boxes,
+        ground_truth_classes,
+        operations,
+        severe_parameters,
     )
     quality = quality_score(
         predicted_boxes, predicted_classes, ground_truth_boxes, ground_truth_classes, parameters
@@ -50,7 +66,7 @@ def build_image_targets(
         )
     )
     cost_manual = float(manual_cost(profile, ground_truth_count))
-    bad = operations.bad
+    bad = operations.bad if severe_parameters.bad_definition == "any" else severe.n_severe > 0
     return {
         "n_pred": prediction_count,
         "n_gt": ground_truth_count,
@@ -77,6 +93,9 @@ def build_image_targets(
         "proxy_delta": cost_manual - cost_correction,
         "proxy_accept": 0.0,
         "bad": int(bad),
+        "bad_any": int(operations.bad),
+        "n_severe": severe.n_severe,
+        "critical_miss": int(severe.critical_miss),
         "oracle_route": oracle_route(bad, cost_correction, cost_manual).item(),
         "cost_profile": profile.name,
     }
@@ -88,6 +107,7 @@ def build_targets_table(
     ground_truth: pd.DataFrame,
     parameters: MatchingParameters,
     profile: CostProfile,
+    severe_parameters: SevereErrorParameters | None = None,
 ) -> pa.Table:
     """One row per image id. `predictions` must already hold only pre-label boxes."""
     empty_predictions = predictions.iloc[0:0]
@@ -105,7 +125,37 @@ def build_targets_table(
             image_ground_truth["class_id"].to_numpy(int).tolist(),
             parameters,
             profile,
+            severe_parameters,
         )
         rows.append({"image_id": image_id, **row})
     frame = pd.DataFrame(rows, columns=TARGETS_SCHEMA.names)
     return pa.Table.from_pandas(frame, schema=TARGETS_SCHEMA, preserve_index=False)
+
+
+def prediction_correctness(
+    predictions: pd.DataFrame,
+    ground_truth: pd.DataFrame,
+    parameters: MatchingParameters,
+    severe_parameters: SevereErrorParameters,
+) -> pd.DataFrame:
+    """Pre-label boxes with a `correct` flag (matched, same class, IoU >= the gross
+    localization IoU), for baselines that calibrate box confidences on training images."""
+    ground_truth_by_image = dict(tuple(ground_truth.groupby("image_id", sort=False)))
+    empty_ground_truth = ground_truth.iloc[0:0]
+    parts = []
+    for image_id, image_predictions in predictions.groupby("image_id", sort=False):
+        image_ground_truth = ground_truth_by_image.get(image_id, empty_ground_truth)
+        boxes = image_predictions[BOX_COLUMNS].to_numpy(np.float64)
+        classes = image_predictions["class_id"].to_numpy(int).tolist()
+        ground_truth_boxes = image_ground_truth[BOX_COLUMNS].to_numpy(np.float64)
+        ground_truth_classes = image_ground_truth["class_id"].to_numpy(int).tolist()
+        operations = classify_operations(
+            boxes, classes, ground_truth_boxes, ground_truth_classes, parameters
+        )
+        severe = classify_severe_errors(
+            boxes, classes, ground_truth_boxes, ground_truth_classes, operations, severe_parameters
+        )
+        parts.append(image_predictions.assign(correct=list(severe.prediction_correct)))
+    if not parts:
+        return predictions.assign(correct=pd.Series(dtype=bool))
+    return pd.concat(parts, ignore_index=True)

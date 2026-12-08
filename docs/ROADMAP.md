@@ -1,4 +1,4 @@
-# ROADMAP — ALCE theo plan v2.0
+# ROADMAP — ALCE theo plan v2.1
 
 Lịch 10 tuần theo `PROJECT_PLAN.md` mục 11.1. Cập nhật cột "Trạng thái" khi xong việc.
 
@@ -9,6 +9,16 @@ Lịch 10 tuần theo `PROJECT_PLAN.md` mục 11.1. Cập nhật cột "Trạng 
 fine-tune YOLO26s, rồi mới có pre-label, target và đặc trưng thật.
 
 Code cũ (Student, VLM teacher, pilot đo thời gian) đã xóa; xem lại bằng tag git `plan-v1-final`.
+
+Plan v2.1 (08/12/2026, `PROJECT_PLAN.md` mục 13.3) đã có trong code:
+- `bad` tính theo lỗi nghiêm trọng, giữ thêm `bad_any` để báo cáo.
+- Ngưỡng ACCEPT được hiệu chỉnh lại.
+- ACCEPT sai bị tính rework × 2.
+- Có luật chặn ACCEPT khi `p_critical_miss` > 0,10.
+- Có baseline B2b và chỉ số `gap_closed`.
+
+Khi chạy `build-targets` lần đầu, xem tỷ lệ bad nghiêm trọng / bad chặt / sót người đi bộ mà lệnh
+in ra. Nếu ACCEPT vẫn gần 0% thì xem lại ngưỡng diện tích trong `configs/matching.yaml`.
 
 | Tuần | Nhiệm vụ | Code | Chạy thật |
 |---|---|---|---|

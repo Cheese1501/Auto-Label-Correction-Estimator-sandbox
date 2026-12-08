@@ -3,6 +3,11 @@
 default_profile: base_v1
 seconds_per_cost_unit: 10
 
+# A wrong ACCEPT is found later and fixed then: rework = factor x min(C_c, C_m). With factor 1
+# a wrong ACCEPT would cost exactly what the oracle pays, so always-ACCEPT would tie the oracle;
+# > 1 covers finding the image again and the delay (assumption, varied in sensitivity).
+false_acceptance_penalty_factor: 2.0
+
 profiles:
   base_v1:   {scan: 5, verify: 2, add: 10, delete: 1.5, resize: 4, relabel: 2.5}
   fast:      {scan: 3, verify: 1, add: 7,  delete: 1,   resize: 2, relabel: 1}
@@ -17,3 +22,4 @@ sensitivity:
   density_scan_seconds_per_box: 0.2   # extra scenario: scan grows with the predicted box count
   matching_minimum_iou_grid: [0.1, 0.2, 0.3, 0.5]
   keep_iou_grid: [0.7, 0.85, 0.9]
+  false_acceptance_penalty_grid: [1.0, 1.5, 2.0, 3.0]

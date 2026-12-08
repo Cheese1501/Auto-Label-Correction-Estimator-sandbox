@@ -216,6 +216,7 @@ def response_body(
         "proxy_delta_seconds": _number(estimate["delta"]),
         "proxy_delta_interval_90": [low, high],
         "p_bad": _number(decision["p_bad"]),
+        "p_critical_miss": _number(decision["p_critical_miss"]),
         "proxy_accept_seconds": 0.0,
         "ood_score": _number(decision["ood_score"]),
         "route": decision["route"],

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from alce.configuration import load_configuration
+from alce.data.schema import CLASS_ID_BY_NAME, CRITICAL_CLASSES
 from alce.matching.hungarian import assign_with_dummies
 from alce.matching.iou import as_boxes, pairwise_iou
 
@@ -145,6 +146,98 @@ def classify_operations(
     if len(ground_truth) != len(predicted) - result.n_delete + result.n_add:
         raise AssertionError("N_GT = N_pred - N_delete + N_add violated")
     return result
+
+
+BAD_DEFINITIONS = ("any", "severe")
+
+
+@dataclass(frozen=True)
+class SevereErrorParameters:
+    """Which errors are severe (plan decision 2026-12-08).
+
+    An object matters when its box area is at least `minimum_area_pixels`, or, for a critical
+    class (pedestrian, rider), at least `critical_minimum_area_pixels`. Severe errors:
+    a missed object that matters (ADD), a false box that would matter (DELETE, judged on the
+    predicted box and class), a wrong class on an object that matters (RELABEL), and a box that
+    matters matched below `gross_localization_iou` (RESIZE). Everything else is minor.
+    """
+
+    minimum_area_pixels: float = 1024.0
+    critical_minimum_area_pixels: float = 256.0
+    gross_localization_iou: float = 0.5
+    critical_class_ids: frozenset[int] = frozenset()
+    bad_definition: str = "severe"
+
+    def __post_init__(self):
+        if self.bad_definition not in BAD_DEFINITIONS:
+            raise ValueError(f"bad_definition must be one of {BAD_DEFINITIONS}")
+
+    @classmethod
+    def from_configuration(cls) -> SevereErrorParameters:
+        values = load_configuration("matching")
+        severe = values["severe_error"]
+        return cls(
+            minimum_area_pixels=float(severe["minimum_area_pixels"]),
+            critical_minimum_area_pixels=float(severe["critical_minimum_area_pixels"]),
+            gross_localization_iou=float(severe["gross_localization_iou"]),
+            critical_class_ids=frozenset(CLASS_ID_BY_NAME[name] for name in CRITICAL_CLASSES),
+            bad_definition=str(values["bad_definition"]),
+        )
+
+    def matters(self, boxes: np.ndarray, class_ids: Sequence[int]) -> np.ndarray:
+        boxes = as_boxes(boxes)
+        area = (boxes[:, 2] - boxes[:, 0]).clip(0) * (boxes[:, 3] - boxes[:, 1]).clip(0)
+        critical = np.array([int(class_id) in self.critical_class_ids for class_id in class_ids])
+        minimum = np.where(
+            critical, self.critical_minimum_area_pixels, self.minimum_area_pixels
+        ).astype(np.float64)
+        return area >= minimum if len(area) else np.zeros(0, dtype=bool)
+
+
+@dataclass(frozen=True)
+class SevereErrorResult:
+    n_severe: int
+    critical_miss: bool  # a pedestrian / rider that matters was missed
+    prediction_correct: tuple[bool, ...]  # matched, same class, IoU >= gross_localization_iou
+
+
+def classify_severe_errors(
+    predicted_boxes,
+    predicted_classes: Sequence[int],
+    ground_truth_boxes,
+    ground_truth_classes: Sequence[int],
+    operations: OperationResult,
+    parameters: SevereErrorParameters,
+) -> SevereErrorResult:
+    """Severe errors among the operations of `classify_operations` (same matching)."""
+    predicted, ground_truth = as_boxes(predicted_boxes), as_boxes(ground_truth_boxes)
+    ground_truth_matters = parameters.matters(ground_truth, ground_truth_classes)
+    predicted_matters = parameters.matters(predicted, predicted_classes)
+    severe_count = 0
+    critical_miss = False
+    for ground_truth_index in operations.added_ground_truth:
+        if ground_truth_matters[ground_truth_index]:
+            severe_count += 1
+            if int(ground_truth_classes[ground_truth_index]) in parameters.critical_class_ids:
+                critical_miss = True
+    correct = []
+    for prediction_index, ground_truth_index in enumerate(operations.matched_ground_truth):
+        if ground_truth_index is None:
+            severe_count += int(predicted_matters[prediction_index])
+            correct.append(False)
+            continue
+        iou = float(
+            pairwise_iou(
+                predicted[prediction_index : prediction_index + 1],
+                ground_truth[ground_truth_index : ground_truth_index + 1],
+            )[0, 0]
+        )
+        same_class = predicted_classes[prediction_index] == ground_truth_classes[ground_truth_index]
+        gross = iou < parameters.gross_localization_iou
+        if ground_truth_matters[ground_truth_index]:
+            severe_count += int(not same_class) + int(gross)
+        correct.append(bool(same_class and not gross))
+    return SevereErrorResult(severe_count, critical_miss, tuple(correct))
 
 
 def quality_score(

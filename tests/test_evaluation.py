@@ -17,10 +17,13 @@ from alce.evaluation.metrics import (
     saving_percent,
 )
 from alce.evaluation.policy_replay import (
+    ClassCalibratedConfidenceBaseline,
     CountConfidenceRegression,
+    add_gap_closed,
     add_savings,
     constant_routes,
     evaluate_routes,
+    tune_class_calibrated_baseline,
     tune_confidence_baseline,
 )
 from alce.evaluation.sensitivity import evaluate_profile, sample_profiles, summarize_sensitivity
@@ -119,6 +122,7 @@ def test_sensitivity_with_perfect_estimates_matches_oracle(dataset):
             "n_pred": targets["n_pred"].astype(float),
             "quality": np.where(targets["bad"] == 1, 0.0, 1.0),
             "p_bad": targets["bad"].astype(float),
+            "p_critical_miss": targets["critical_miss"].astype(float),
             "expected_add": targets["n_add"],
             "expected_delete": targets["n_delete"],
             "expected_resize": targets["n_resize"],
@@ -136,3 +140,70 @@ def test_sensitivity_with_perfect_estimates_matches_oracle(dataset):
     assert np.allclose(results["regret_per_image"], 0.0)
     summary = summarize_sensitivity(results)
     assert summary["win_rate_vs_manual"] > 0
+
+
+def test_class_calibrated_baseline_learns_per_class_reliability():
+    random = np.random.default_rng(0)
+    count = 4000
+    class_ids = random.integers(0, 2, count)
+    confidence = random.uniform(0.3, 1.0, count)
+    # class 0 boxes are reliable at any confidence, class 1 only at high confidence
+    probability = np.where(class_ids == 0, 0.97, np.clip((confidence - 0.3) / 0.7, 0, 1))
+    boxes = pd.DataFrame(
+        {
+            "class_id": class_ids,
+            "confidence": confidence,
+            "correct": random.uniform(0, 1, count) < probability,
+        }
+    )
+    baseline = ClassCalibratedConfidenceBaseline.fit(boxes)
+    probe = pd.DataFrame({"class_id": [0, 1], "confidence": [0.4, 0.4]})
+    reliable, unreliable = baseline.box_correctness(probe)
+    assert reliable > 0.9 and unreliable < 0.3
+    prelabels = pd.DataFrame(
+        {"image_id": ["a", "a", "b"], "class_id": [0, 0, 1], "confidence": [0.9, 0.9, 0.4]}
+    )
+    scores = baseline.image_scores(prelabels, ["a", "b", "empty"])
+    assert scores["risk"].iloc[0] < scores["risk"].iloc[1]
+    assert np.isnan(scores["risk"].iloc[2])
+    tuned = ClassCalibratedConfidenceBaseline(
+        baseline.calibrations, baseline.pooled_calibration, 0.2, 0.5
+    )
+    assert tuned.routes(scores).tolist() == [ROUTE_ACCEPT, ROUTE_MANUAL, ROUTE_MANUAL]
+
+
+def test_class_calibrated_tuning_respects_the_quality_constraint(dataset):
+    features, targets, _ = dataset
+    boxes = pd.DataFrame({"class_id": [2] * 100, "confidence": np.linspace(0, 1, 100),
+                          "correct": np.linspace(0, 1, 100) > 0.5})  # fmt: skip
+    baseline = ClassCalibratedConfidenceBaseline.fit(boxes, minimum_boxes_per_class=10)
+    scores = pd.DataFrame(
+        {
+            "image_id": targets["image_id"],
+            "risk": 1 - features["yolo_confidence__confidence_mean"].fillna(0).to_numpy(),
+            "mean_correct": features["yolo_confidence__confidence_mean"].to_numpy(),
+        }
+    )
+    tuned = tune_class_calibrated_baseline(baseline, scores, targets, 0.05, 0.95)
+    routes = tuned.routes(scores)
+    row = evaluate_routes("B2b", routes, targets, 0.05, 0.95)
+    assert row["meets_quality_constraint"]
+    assert (
+        row["total_cost"]
+        <= evaluate_routes("B0", constant_routes(ROUTE_MANUAL, len(targets)), targets, 0.05, 0.95)[
+            "total_cost"
+        ]
+    )
+
+
+def test_gap_closed_only_for_methods_within_the_constraint():
+    results = pd.DataFrame(
+        {
+            "method": ["B2b_class_calibrated_confidence", "B5", "reckless", "B11_oracle"],
+            "total_cost": [100.0, 80.0, 60.0, 60.0],
+            "meets_quality_constraint": [True, True, False, False],
+        }
+    )
+    gap = add_gap_closed(results).set_index("method")["gap_closed"]
+    assert gap["B5"] == pytest.approx(0.5) and gap["B11_oracle"] == pytest.approx(1.0)
+    assert np.isnan(gap["reckless"])

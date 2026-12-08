@@ -1,8 +1,10 @@
 """Three-branch cost-sensitive policy (PROJECT_PLAN §6.7).
 
-ACCEPT only if enabled, not OOD, Q >= quality_minimum, p_bad <= bad_probability_maximum and
+ACCEPT only if enabled, not OOD, Q >= quality_minimum, p_bad <= bad_probability_maximum,
 expected operations <= expected_operations_maximum (skipped when the estimator has no counts,
-i.e. the direct baseline). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL
+i.e. the direct baseline) and p_critical_miss <= critical_miss_probability_maximum (safety rule:
+an image that may miss a pedestrian / rider is never accepted; a missing p_critical_miss blocks
+ACCEPT). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL
 (a tie goes to MANUAL). p_bad is never derived from 1 - Q. ACCEPT stays on only when the
 one-sided upper bound of the false acceptance rate on an independent set is below the limit.
 """
@@ -23,12 +25,18 @@ REASON_POSITIVE_SAVING = "POSITIVE_EXPECTED_SAVING"
 REASON_MANUAL_CHEAPER = "MANUAL_NOT_MORE_EXPENSIVE"
 
 
+def optional_limit(value) -> float:
+    """A YAML limit where null means no limit."""
+    return float("inf") if value is None else float(value)
+
+
 @dataclass(frozen=True)
 class RoutingPolicy:
     accept_enabled: bool = True
     quality_minimum: float = 0.95
     bad_probability_maximum: float = 0.01
-    expected_operations_maximum: float = 0.1
+    expected_operations_maximum: float = float("inf")
+    critical_miss_probability_maximum: float = 0.1
     ood_threshold: float = float("inf")
     correction_margin: float = 0.0
 
@@ -40,7 +48,8 @@ class RoutingPolicy:
             accept_enabled=bool(accept["enabled"]),
             quality_minimum=float(accept["quality_minimum"]),
             bad_probability_maximum=float(accept["bad_probability_maximum"]),
-            expected_operations_maximum=float(accept["expected_operations_maximum"]),
+            expected_operations_maximum=optional_limit(accept["expected_operations_maximum"]),
+            critical_miss_probability_maximum=float(accept["critical_miss_probability_maximum"]),
             ood_threshold=ood_threshold,
             correction_margin=float(values["correction_margin"]),
         )
@@ -56,8 +65,13 @@ class RoutingPolicy:
             return np.zeros(len(estimates), dtype=bool)
         operations = estimates["expected_operations"].to_numpy(np.float64)
         operations_ok = np.isnan(operations) | (operations <= self.expected_operations_maximum)
+        if "p_critical_miss" in estimates:
+            critical_miss = estimates["p_critical_miss"].to_numpy(np.float64)
+        else:
+            critical_miss = np.full(len(estimates), np.nan)
         return (
-            (estimates["ood_score"].to_numpy() <= self.ood_threshold)
+            (critical_miss <= self.critical_miss_probability_maximum)
+            & (estimates["ood_score"].to_numpy() <= self.ood_threshold)
             & (estimates["quality"].to_numpy() >= self.quality_minimum)
             & (estimates["p_bad"].to_numpy() <= self.bad_probability_maximum)
             & operations_ok

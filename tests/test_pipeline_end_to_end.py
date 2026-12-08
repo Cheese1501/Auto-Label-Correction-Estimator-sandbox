@@ -114,6 +114,10 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     assert "oracle routes" in output
     targets = parquet.read_table(root / "data" / "targets" / "targets.parquet").to_pandas()
     assert len(targets) == 60
+    assert "bad (severe)" in output
+    # severe errors are a subset of all errors
+    assert (targets["bad"] <= targets["bad_any"]).all()
+    assert (targets["critical_miss"] <= targets["bad"]).all()
     np.testing.assert_array_equal(
         targets["n_gt"], targets["n_pred"] - targets["n_delete"] + targets["n_add"]
     )
@@ -141,19 +145,27 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     results = pd.read_csv(root / "experiments" / "final_test" / "policy_results.csv")
     methods = set(results["method"])
     assert {"B0_always_manual", "B1_always_correction", "B11_oracle", "B5_operation"} <= methods
+    assert "B2b_class_calibrated_confidence" in methods and "gap_closed" in results
+    # with the rework penalty, accepting everything no longer ties the oracle
+    by_method = results.set_index("method")
+    assert by_method.loc["B1a_always_accept", "regret"] > 0
     oracle = results.set_index("method").loc["B11_oracle"]
     assert oracle["regret"] == pytest.approx(0.0)
     assert (results["cost_per_image"] >= oracle["cost_per_image"] - 1e-9).all()
     experiment_directory = root / "experiments" / "final_test"
     curves = pd.read_csv(experiment_directory / "risk_coverage_curves.csv")
-    assert {"B2_confidence_threshold", "B5_operation", "B11_oracle_ranking"} <= set(
-        curves["method"]
-    )
+    assert {
+        "B2_confidence_threshold",
+        "B2b_class_calibrated_confidence",
+        "B5_operation",
+        "B11_oracle_ranking",
+    } <= set(curves["method"])
     assert curves["coverage"].between(0, 1).all() and curves["risk"].between(0, 1).all()
     levels = pd.read_csv(experiment_directory / "risk_coverage_levels.csv")
     assert "B11_oracle_ranking" not in set(levels["method"])  # needs GT: no threshold
     report = json.loads((experiment_directory / "report.json").read_text("utf-8"))
     risk_coverage = report["risk_coverage"]
+    assert "critical_miss" in report["estimator_metrics"]["B5_operation"]
     assert risk_coverage["B11_oracle_ranking"]["aurc"] <= risk_coverage["B5_operation"]["aurc"]
 
     run(["sensitivity"], root, monkeypatch)

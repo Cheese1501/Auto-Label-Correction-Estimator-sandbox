@@ -70,6 +70,9 @@ def synthetic_dataset(image_count: int = 600, seed: int = 0):
             "proxy_manual": manual,
             "proxy_delta": manual - corr,
             "bad": bad.astype(int),
+            "bad_any": bad.astype(int),
+            "n_severe": add + delete + resize + relabel,
+            "critical_miss": (add > 2).astype(int),
             "oracle_route": oracle_route(bad, corr, manual),
         }
     )

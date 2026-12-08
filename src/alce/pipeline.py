@@ -389,6 +389,9 @@ def build_targets_command(
     minimum_iou: Annotated[float | None, typer.Option(help="sensitivity override")] = None,
     keep_iou: Annotated[float | None, typer.Option(help="sensitivity override")] = None,
     profile: Annotated[str | None, typer.Option(help="cost profile name")] = None,
+    bad_definition: Annotated[
+        str | None, typer.Option(help="any | severe; default from matching.yaml")
+    ] = None,
     output_name: str = "targets.parquet",
 ) -> None:
     """Hungarian matching + taxonomy + quality + simulated costs for each image."""
@@ -396,7 +399,7 @@ def build_targets_command(
 
     from alce.data.schema import TARGETS_SCHEMA
     from alce.detectors.infer import prelabels_only
-    from alce.matching.taxonomy import MatchingParameters
+    from alce.matching.taxonomy import MatchingParameters, SevereErrorParameters
     from alce.simulator.cost import load_cost_profile
     from alce.simulator.targets import build_targets_table
 
@@ -405,6 +408,9 @@ def build_targets_command(
         parameters = replace(parameters, minimum_iou=minimum_iou)
     if keep_iou is not None:
         parameters = replace(parameters, keep_iou=keep_iou)
+    severe_parameters = SevereErrorParameters.from_configuration()
+    if bad_definition is not None:
+        severe_parameters = replace(severe_parameters, bad_definition=bad_definition)
     cost_profile = load_cost_profile(profile)
     manifest = load_manifest()
     ground_truth = read_table(data_path("targets", "ground_truth.parquet"))
@@ -415,16 +421,23 @@ def build_targets_command(
         missing = set(image_ids) - set(predictions["image_id"])
         # images without any stored box simply have no rows: P is empty there
         tables.append(
-            build_targets_table(image_ids, predictions, ground_truth, parameters, cost_profile)
+            build_targets_table(
+                image_ids, predictions, ground_truth, parameters, cost_profile, severe_parameters
+            )
         )
         typer.echo(f"{split_name}: {len(image_ids)} images ({len(missing)} with no pre-label)")
     table = pa.concat_tables(tables)
     write_table(table.to_pandas(), data_path("targets", output_name), TARGETS_SCHEMA)
     frame = table.to_pandas()
     typer.echo(
-        frame[["n_add", "n_delete", "n_resize", "n_relabel", "quality", "bad"]]
+        frame[["n_add", "n_delete", "n_resize", "n_relabel", "n_severe", "quality"]]
         .describe()
         .T.to_string()
+    )
+    typer.echo(
+        f"bad ({severe_parameters.bad_definition}): {frame['bad'].mean():.1%} of images; "
+        f"any error: {frame['bad_any'].mean():.1%}; "
+        f"missed pedestrian / rider that matters: {frame['critical_miss'].mean():.1%}"
     )
     typer.echo("oracle routes: " + frame["oracle_route"].value_counts().to_json())
 
@@ -547,6 +560,9 @@ def train_estimator_command(
         )
         out_of_fold_targets = aligned(out_of_fold, train_targets)
         estimator.calibrate_bad_probability(out_of_fold["p_bad_raw"], out_of_fold_targets["bad"])
+        estimator.calibrate_critical_miss_probability(
+            out_of_fold["p_critical_miss_raw"], out_of_fold_targets["critical_miss"]
+        )
         estimator.feature_version = str(train_features["feature_version"].iloc[0])
         directory = model_path("estimator", variant)
         estimator.save(directory / "estimator.pkl")
@@ -567,6 +583,9 @@ def train_estimator_command(
             ),
             "quality": regression_metrics(validation["quality"], predicted["quality"]),
             "bad": classification_metrics(validation["bad"], predicted["p_bad"]),
+            "critical_miss": classification_metrics(
+                validation["critical_miss"], predicted["p_critical_miss"]
+            ),
         }
         if kind == "operation":
             for name in ("add", "delete", "resize", "relabel"):
@@ -822,7 +841,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     from alce.evaluation.metrics import policy_outcome
     from alce.evaluation.policy_replay import meets_quality_constraint
     from alce.routing.gate import RuleGate
-    from alce.routing.policy import RoutingPolicy
+    from alce.routing.policy import RoutingPolicy, optional_limit
 
     if split != "estimator_val":
         raise typer.BadParameter("the gate and thresholds are tuned on estimator_val only")
@@ -844,14 +863,16 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
         estimates = combined_estimates(variant, split, gate if has_fusion else None)
         split_targets = aligned(estimates, targets)
         call_cost = float(tuning["call_cost_seconds"]) * estimates["called_jev"].sum()
-        for quality_minimum, bad_maximum, margin in product(
+        for quality_minimum, bad_maximum, operations_maximum, margin in product(
             tuning["quality_minimum_grid"],
             tuning["bad_probability_maximum_grid"],
+            tuning["expected_operations_maximum_grid"],
             tuning["correction_margin_grid"],
         ):
             policy = base_policy.with_changes(
                 quality_minimum=float(quality_minimum),
                 bad_probability_maximum=float(bad_maximum),
+                expected_operations_maximum=optional_limit(operations_maximum),
                 correction_margin=float(margin),
             )
             routes = policy.decide(estimates)["route"].to_numpy(object)
@@ -944,9 +965,11 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     )
     from alce.evaluation.policy_replay import (
         CountConfidenceRegression,
+        add_gap_closed,
         add_savings,
         constant_routes,
         evaluate_routes,
+        tune_class_calibrated_baseline,
         tune_confidence_baseline,
     )
     from alce.routing.gate import RuleGate
@@ -976,6 +999,17 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level
     )
     record("B2_confidence_threshold", b2.routes(features))
+    class_baseline = fit_class_calibrated_baseline()
+    class_scores = {
+        split_name: class_baseline.image_scores(
+            prelabels_of(split_name), load_split_features(split_name)["image_id"]
+        )
+        for split_name in dict.fromkeys(("estimator_val", "calibration", split))
+    }
+    class_baseline = tune_class_calibrated_baseline(
+        class_baseline, class_scores["estimator_val"], val_targets, limit, level
+    )
+    record("B2b_class_calibrated_confidence", class_baseline.routes(class_scores[split]))
     train_features = load_split_features("estimator_train")
     b3 = CountConfidenceRegression().fit(train_features, aligned(train_features, targets))
     record("B3_count_confidence_regression", b3.routes(features))
@@ -995,6 +1029,9 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "proxy_delta": regression_metrics(split_targets["proxy_delta"], estimates["delta"]),
             "quality": regression_metrics(split_targets["quality"], estimates["quality"]),
             "bad": classification_metrics(split_targets["bad"], estimates["p_bad"]),
+            "critical_miss": classification_metrics(
+                split_targets["critical_miss"], estimates["p_critical_miss"]
+            ),
             "delta_interval": interval_coverage_and_width(
                 estimates["delta_low"], estimates["delta_high"], split_targets["proxy_delta"]
             ),
@@ -1041,13 +1078,17 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             )
     record("B11_oracle", split_targets["oracle_route"].to_numpy(object))
 
-    results = add_savings(pd.DataFrame(rows))
+    results = add_gap_closed(add_savings(pd.DataFrame(rows)))
     output = experiment_path(split)
     output.mkdir(parents=True, exist_ok=True)
     results.to_csv(output / "policy_results.csv", index=False)
     risk_coverage = write_risk_coverage(
-        locked, split, features, split_targets, targets, accept, output
-    )
+        locked, split, features, split_targets, targets, accept, output,
+        extra_scores={
+            split_name: {"B2b_class_calibrated_confidence": scores["risk"].to_numpy(np.float64)}
+            for split_name, scores in class_scores.items()
+        },
+    )  # fmt: skip
 
     # primary comparison declared up front: B10 vs B7 (or the best available pair)
     comparisons = {}
@@ -1092,10 +1133,31 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     )
     columns = [
         "method", "cost_per_image", "saving_vs_manual_percent", "saving_vs_assisted_percent",
-        "regret", "acceptance_coverage", "false_acceptance_rate", "meets_quality_constraint",
-        "call_rate",
+        "regret", "gap_closed", "acceptance_coverage", "false_acceptance_rate",
+        "meets_quality_constraint", "call_rate",
     ]  # fmt: skip
     typer.echo(results[[name for name in columns if name in results]].to_string(index=False))
+
+
+def prelabels_of(split_name: str) -> pd.DataFrame:
+    from alce.detectors.infer import prelabels_only
+
+    return prelabels_only(load_predictions(split_name))
+
+
+def fit_class_calibrated_baseline():
+    """B2b fitted on estimator_train pre-label boxes against GT (offline, like the estimator)."""
+    from alce.evaluation.policy_replay import ClassCalibratedConfidenceBaseline
+    from alce.matching.taxonomy import MatchingParameters, SevereErrorParameters
+    from alce.simulator.targets import prediction_correctness
+
+    boxes = prediction_correctness(
+        prelabels_of("estimator_train"),
+        read_table(data_path("targets", "ground_truth.parquet")),
+        MatchingParameters.from_configuration(),
+        SevereErrorParameters.from_configuration(),
+    )
+    return ClassCalibratedConfidenceBaseline.fit(boxes)
 
 
 def acceptance_risk_scores(
@@ -1124,10 +1186,12 @@ def write_risk_coverage(
     targets: pd.DataFrame,
     accept: dict,
     output: Path,
+    extra_scores: dict[str, dict[str, np.ndarray]] | None = None,
 ) -> dict:
     """Risk-coverage curves on the test split and, per tolerated risk level, the coverage of a
     threshold chosen on calibration (SGR). Writes risk_coverage_curves.csv and
-    risk_coverage_levels.csv; returns AURC and levels per method for report.json."""
+    risk_coverage_levels.csv; returns AURC and levels per method for report.json.
+    extra_scores: per split, scores of methods fitted inside `evaluate` (row order = features)."""
     from alce.evaluation.risk_coverage import (
         area_under_risk_coverage,
         coverage_at_risk_levels,
@@ -1137,8 +1201,10 @@ def write_risk_coverage(
     calibration_features = load_split_features("calibration")
     calibration_bad = aligned(calibration_features, targets)["bad"].to_numpy(bool)
     calibration_scores = acceptance_risk_scores(locked, "calibration", calibration_features)
+    calibration_scores.update((extra_scores or {}).get("calibration", {}))
     test_bad = split_targets["bad"].to_numpy(bool)
     test_scores = acceptance_risk_scores(locked, split, features)
+    test_scores.update((extra_scores or {}).get(split, {}))
     # reference: a perfect ranking that knows the GT (not deployable)
     test_scores["B11_oracle_ranking"] = test_bad.astype(np.float64)
     curves, levels, summary = [], [], {}
@@ -1207,11 +1273,12 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
     """Monte Carlo cost weights + density scenario for the locked operation-aware policy."""
     from alce.evaluation.sensitivity import evaluate_profile, sample_profiles, summarize_sensitivity
     from alce.routing.policy import RoutingPolicy
-    from alce.simulator.cost import load_cost_profile
+    from alce.simulator.cost import load_cost_profile, load_false_acceptance_penalty
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     variant = variant or locked["variant"]
     kind, _ = variant_settings(variant)
+    penalty = load_false_acceptance_penalty()
     if kind != "operation":
         raise typer.BadParameter("sensitivity re-costs expected counts: operation variants only")
     configuration = load_configuration("cost_profiles")["sensitivity"]
@@ -1225,11 +1292,19 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
         float(configuration["correlated_fraction"]),
         int(configuration["seed"]),
     )
-    rows = [evaluate_profile(profile, targets, estimates, policy) for profile in profiles]
+    rows = [
+        evaluate_profile(profile, targets, estimates, policy, false_acceptance_penalty=penalty)
+        for profile in profiles
+    ]
     density = float(configuration["density_scan_seconds_per_box"])
     rows += [
-        evaluate_profile(load_cost_profile(name), targets, estimates, policy, density)
+        evaluate_profile(load_cost_profile(name), targets, estimates, policy, density, penalty)
         for name in load_configuration("cost_profiles")["profiles"]
+    ]
+    # rework-penalty sweep on the default profile (Monte Carlo rows come first for the summary)
+    rows += [
+        evaluate_profile(load_cost_profile(), targets, estimates, policy, 0.0, float(factor))
+        for factor in configuration["false_acceptance_penalty_grid"]
     ]
     results = pd.DataFrame(rows)
     output = experiment_path(split, "sensitivity")
