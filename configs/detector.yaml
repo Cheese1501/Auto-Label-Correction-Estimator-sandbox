@@ -19,7 +19,10 @@ predict:
   batch_size: 32
   maximum_detections: 300
   store_confidence_threshold: 0.05     # boxes below the pre-label threshold are kept as features
-  prelabel_confidence_threshold: 0.25  # locked after comparing the thresholds below
+  # locked 2026-12-08 from detector_validation.csv (best.pt sha256 44a4b2e0..., mAP50 0.532):
+  # keeping a box pays verify + (1 - p) * delete, dropping it pays p * add, so with base_v1
+  # a box is worth keeping above p ~ 0.30; 0.25 is the closest candidate (P 0.68, R 0.46)
+  prelabel_confidence_threshold: 0.25
   rows_per_part: 2000                  # parquet part size = resume unit
 
 confidence_thresholds_to_compare: [0.15, 0.25, 0.4, 0.5]
