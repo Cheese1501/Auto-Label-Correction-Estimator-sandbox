@@ -232,3 +232,34 @@ def test_noisy_prelabel_profiles_raise_only_verify_and_delete(dataset):
         for profile in profiles
     ]  # fmt: skip
     assert shares[1] > shares[0]
+
+
+def test_regret_splits_into_accept_and_correction_manual_parts(dataset):
+    _, targets, _ = dataset
+    from alce.evaluation.metrics import policy_outcome
+
+    for routes in (
+        constant_routes(ROUTE_ACCEPT, len(targets)),
+        constant_routes(ROUTE_MANUAL, len(targets)),
+        targets["oracle_route"].to_numpy(object),
+    ):
+        outcome = policy_outcome(routes, targets)
+        parts = outcome["regret_accept_decisions"] + outcome["regret_correction_manual_choice"]
+        assert parts == pytest.approx(outcome["regret"])
+    # always MANUAL never accepts: its accept part is only the ACCEPTs it missed
+    manual = policy_outcome(constant_routes(ROUTE_MANUAL, len(targets)), targets)
+    assert manual["regret_accept_decisions"] > 0
+
+
+def test_near_tie_table_counts_only_non_accept_images(dataset):
+    from alce.evaluation.metrics import correction_manual_regret_by_predicted_gap
+
+    _, targets, _ = dataset
+    routes = np.where(targets["proxy_delta"] > 0, ROUTE_CORRECTION, ROUTE_MANUAL).astype(object)
+    table = correction_manual_regret_by_predicted_gap(
+        routes, targets, targets["proxy_delta"], [0, 10, 50]
+    )
+    non_accept = (targets["oracle_route"] != ROUTE_ACCEPT).sum()
+    assert table["image_count"].sum() == non_accept
+    # with the true gap as prediction the CORRECTION / MANUAL choice is never wrong
+    assert np.allclose(table["regret_mean"].dropna(), 0.0)

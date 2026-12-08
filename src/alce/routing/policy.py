@@ -4,9 +4,15 @@ ACCEPT only if enabled, not OOD, Q >= quality_minimum, p_bad <= bad_probability_
 expected operations <= expected_operations_maximum (skipped when the estimator has no counts,
 i.e. the direct baseline) and p_critical_miss <= critical_miss_probability_maximum (safety rule:
 an image that may miss a pedestrian / rider is never accepted; a missing p_critical_miss blocks
-ACCEPT). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL
-(a tie goes to MANUAL). p_bad is never derived from 1 - Q. ACCEPT stays on only when the
-one-sided upper bound of the false acceptance rate on an independent set is below the limit.
+ACCEPT). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL (a tie goes to
+MANUAL). p_bad is never derived from 1 - Q.
+
+ACCEPT is also tied to the source of each estimate: base model or fused with Jev (column
+`fused`). `calibrate` checks the one-sided upper bound of the false acceptance rate for each
+source separately on the calibration split, and `locked_routing_policy` keeps ACCEPT on only
+for the sources that passed. A failed Jev call (base fallback) or the API (base model only)
+therefore never relies on a bound measured on fused estimates, and nothing is accepted before
+calibration.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ class RoutingPolicy:
     expected_operations_maximum: float = float("inf")
     critical_miss_probability_maximum: float = 0.1
     ood_threshold: float = float("inf")
+    accept_base_estimates: bool = True
+    accept_fused_estimates: bool = True
     correction_margin: float = 0.0
 
     @classmethod
@@ -63,6 +71,11 @@ class RoutingPolicy:
     def accept_mask(self, estimates: pd.DataFrame) -> np.ndarray:
         if not self.accept_enabled:
             return np.zeros(len(estimates), dtype=bool)
+        if "fused" in estimates:
+            fused = estimates["fused"].to_numpy(bool)
+        else:
+            fused = np.zeros(len(estimates), dtype=bool)
+        source_allowed = np.where(fused, self.accept_fused_estimates, self.accept_base_estimates)
         operations = estimates["expected_operations"].to_numpy(np.float64)
         operations_ok = np.isnan(operations) | (operations <= self.expected_operations_maximum)
         if "p_critical_miss" in estimates:
@@ -70,7 +83,8 @@ class RoutingPolicy:
         else:
             critical_miss = np.full(len(estimates), np.nan)
         return (
-            (critical_miss <= self.critical_miss_probability_maximum)
+            source_allowed
+            & (critical_miss <= self.critical_miss_probability_maximum)
             & (estimates["ood_score"].to_numpy() <= self.ood_threshold)
             & (estimates["quality"].to_numpy() >= self.quality_minimum)
             & (estimates["p_bad"].to_numpy() <= self.bad_probability_maximum)
@@ -94,6 +108,24 @@ class RoutingPolicy:
         return pd.DataFrame(
             {"image_id": estimates["image_id"].to_numpy(), "route": routes, "reason": reasons}
         )
+
+
+ESTIMATE_SOURCES = ("base", "fused")
+
+
+def locked_routing_policy(locked: dict) -> RoutingPolicy:
+    """The policy of locked_policy.json with ACCEPT limited to the estimate sources whose
+    false acceptance bound `calibrate` accepted. No check (not calibrated yet) = no ACCEPT."""
+    checks = locked.get("accept_checks") or {}
+
+    def kept(source: str) -> bool:
+        return bool((checks.get(source) or {}).get("accept_kept", False))
+
+    policy = RoutingPolicy(**locked["policy"])
+    return policy.with_changes(
+        accept_base_estimates=policy.accept_base_estimates and kept("base"),
+        accept_fused_estimates=policy.accept_fused_estimates and kept("fused"),
+    )
 
 
 def false_acceptance_upper_bound(

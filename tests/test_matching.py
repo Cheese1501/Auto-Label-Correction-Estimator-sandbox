@@ -211,3 +211,15 @@ def test_false_box_wrong_class_and_gross_shift():
 def test_bad_definition_is_checked():
     with pytest.raises(ValueError, match="bad_definition"):
         SevereErrorParameters(bad_definition="sometimes")
+
+
+def test_pedestrian_boxed_as_another_class_or_far_off_is_a_critical_miss():
+    person = [0, 0, 20, 40]  # 800 px: matters
+    as_car = severe([person], [CAR], [person], [PEDESTRIAN])
+    assert as_car.critical_miss and as_car.n_severe == 1  # RELABEL, not ADD, yet a miss
+    far_off = severe([[12, 0, 32, 40]], [PEDESTRIAN], [person], [PEDESTRIAN])  # IoU 0.25
+    assert far_off.critical_miss
+    as_rider = severe([person], [1], [person], [PEDESTRIAN])  # rider: still boxed as a person
+    assert not as_rider.critical_miss and as_rider.n_severe == 1
+    slightly_off = severe([[2, 0, 22, 40]], [PEDESTRIAN], [person], [PEDESTRIAN])  # IoU 0.82
+    assert not slightly_off.critical_miss and slightly_off.n_severe == 0

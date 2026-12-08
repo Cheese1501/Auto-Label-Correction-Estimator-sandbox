@@ -19,6 +19,8 @@ accept:
   # chosen on calibration (SGR) and its coverage / risk reported on the test split.
   risk_coverage_levels: [0.01, 0.02, 0.05, 0.10]
 correction_margin: 0.0             # CORRECTION when predicted C_m - C_c > margin (tie -> MANUAL)
+# evaluate: CORRECTION / MANUAL regret binned by |predicted C_m - C_c| (simulated seconds)
+near_tie_bin_edges: [0, 5, 10, 25, 50]
 
 gate:
   call_when_interval_contains_zero: true

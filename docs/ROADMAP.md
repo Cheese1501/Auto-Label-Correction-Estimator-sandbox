@@ -16,6 +16,9 @@ Plan v2.1 (08/12/2026, `PROJECT_PLAN.md` mục 13.3) đã có trong code:
 - ACCEPT sai bị tính rework × 2.
 - Có luật chặn ACCEPT khi `p_critical_miss` > 0,10.
 - Có baseline B2b và chỉ số `gap_closed`.
+- ACCEPT chỉ bật cho nguồn ước lượng đã qua `calibrate` (`accept_checks.base` / `.fused` trong `locked_policy.json`).
+- `critical_miss` tính cả người đi bộ bị gán lớp khác hoặc lệch nặng.
+- `evaluate` tách regret theo ACCEPT và CORRECTION/MANUAL, và ghi thêm `correction_manual_near_tie.csv`.
 - MANUAL hiếm với bảng chi phí gốc (plan mục 4.3). `sensitivity` chạy thêm kịch bản pre-label nhiễu (`noisy_prelabel_<variant>.csv`) để tìm điểm MANUAL bắt đầu có lợi.
 
 Khi chạy `build-targets` lần đầu, xem tỷ lệ bad nghiêm trọng / bad chặt / sót người đi bộ mà lệnh

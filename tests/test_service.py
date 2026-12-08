@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from alce.detectors.infer import read_parts
 from alce.estimators.estimator import ImageEstimator
-from alce.routing.policy import RoutingPolicy
+from alce.routing.policy import locked_routing_policy
 from alce.service.api import create_app, safe_image_id
 from alce.service.inference import InferenceEngine, yolo_device_of
 from test_pipeline_end_to_end import run, workspace  # noqa: F401  (module fixture)
@@ -66,7 +66,7 @@ def test_served_answer_matches_the_pipeline(served, monkeypatch):
 
     stored = load_split_features("final_test")
     expected = estimator.predict(stored).set_index("image_id")
-    routes = RoutingPolicy(**locked["policy"]).decide(expected.reset_index())
+    routes = locked_routing_policy(locked).decide(expected.reset_index())
     expected_routes = routes.set_index("image_id")["route"]
     for row in final_test_images(root).itertuples():
         answer = engine.predict(row.path, row.image_id)

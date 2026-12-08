@@ -924,25 +924,40 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
             estimator.predict(load_split_features(split_name)),
             model_path("estimator", variant, f"predictions_{split_name}.parquet"),
         )
-    gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
-    estimates = combined_estimates(variant, split, gate)
-    routes = RoutingPolicy(**locked["policy"]).decide(estimates)["route"]
     accept = load_configuration("routing")["accept"]
-    check = accept_risk_check(
-        routes,
-        aligned(estimates, targets)["bad"],
-        float(accept["false_acceptance_rate_limit"]),
-        float(accept["confidence_level"]),
-        int(accept["minimum_accepted_for_bound"]),
-    )
-    locked["accept_check"] = check
-    locked["policy"]["accept_enabled"] = bool(locked["policy"]["accept_enabled"]) and bool(
-        check["accept_kept"]
-    )
+    policy = RoutingPolicy(**locked["policy"])  # tuned thresholds, ACCEPT not yet restricted
+
+    def check_rows(estimates: pd.DataFrame, rows: np.ndarray) -> dict:
+        routes = policy.decide(estimates[rows].reset_index(drop=True))["route"]
+        return accept_risk_check(
+            routes,
+            aligned(estimates[rows], targets)["bad"],
+            float(accept["false_acceptance_rate_limit"]),
+            float(accept["confidence_level"]),
+            int(accept["minimum_accepted_for_bound"]),
+        ) | {"image_count": int(rows.sum())}
+
+    # base model on every image: what the API and every failed / skipped Jev call use
+    base_estimates = combined_estimates(variant, split, None)
+    checks = {"base": check_rows(base_estimates, np.ones(len(base_estimates), dtype=bool))}
+    if locked.get("fusion_enabled"):
+        # fused estimates only where the gate called Jev and the call succeeded
+        estimates = combined_estimates(variant, split, RuleGate(**locked["gate"]))
+        fused = estimates["fused"].to_numpy(bool)
+        checks["fused"] = check_rows(estimates, fused) | {
+            "called_count": int(estimates["called_jev"].sum()),
+            "jev_status_counts": estimates.loc[estimates["called_jev"], "jev_status"]
+            .value_counts()
+            .to_dict(),
+        }
+    else:
+        checks["fused"] = {"accept_kept": False, "reason": "fusion not enabled"}
+    locked["accept_checks"] = checks
+    locked.pop("accept_check", None)
     locked["delta_interval"] = estimator.delta_interval.to_dict()
     locked["calibrated_at"] = now()
     write_json(locked, locked_path)
-    typer.echo(json.dumps({"delta_interval": locked["delta_interval"], **check}, indent=1))
+    typer.echo(json.dumps({"delta_interval": locked["delta_interval"], **checks}, indent=1))
 
 
 # --- 8. evaluation -------------------------------------------------------------------------------
@@ -959,6 +974,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     )
     from alce.evaluation.metrics import (
         classification_metrics,
+        correction_manual_regret_by_predicted_gap,
         per_image_route_costs,
         regression_metrics,
         subgroup_table,
@@ -973,7 +989,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         tune_confidence_baseline,
     )
     from alce.routing.gate import RuleGate
-    from alce.routing.policy import RoutingPolicy
+    from alce.routing.policy import locked_routing_policy
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     accept = load_configuration("routing")["accept"]
@@ -1014,7 +1030,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     b3 = CountConfidenceRegression().fit(train_features, aligned(train_features, targets))
     record("B3_count_confidence_regression", b3.routes(features))
 
-    policy = RoutingPolicy(**locked["policy"])
+    policy = locked_routing_policy(locked)
     estimate_metrics = {}
     for variant in load_configuration("estimator")["variants"]:
         path = model_path("estimator", variant, f"predictions_{split}.parquet")
@@ -1079,9 +1095,27 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     record("B11_oracle", split_targets["oracle_route"].to_numpy(object))
 
     results = add_gap_closed(add_savings(pd.DataFrame(rows)))
+    # CORRECTION vs MANUAL near a tie, on validation (where a margin may be chosen) and on test
+    bin_edges = load_configuration("routing")["near_tie_bin_edges"]
+    near_tie_tables = []
+    for table_split in dict.fromkeys(("estimator_val", split)):
+        table_features = features if table_split == split else load_split_features(table_split)
+        table_targets = aligned(table_features, targets)
+        gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
+        table_estimates = aligned(table_features, combined_estimates(variant, table_split, gate))
+        near_tie_tables.append(
+            correction_manual_regret_by_predicted_gap(
+                policy.decide(table_estimates)["route"],
+                table_targets,
+                table_estimates["delta"],
+                bin_edges,
+            ).assign(split=table_split, method=variant if gate is None else "B10_adaptive_fusion")
+        )
     output = experiment_path(split)
     output.mkdir(parents=True, exist_ok=True)
     results.to_csv(output / "policy_results.csv", index=False)
+    near_tie = pd.concat(near_tie_tables, ignore_index=True)
+    near_tie.to_csv(output / "correction_manual_near_tie.csv", index=False)
     risk_coverage = write_risk_coverage(
         locked, split, features, split_targets, targets, accept, output,
         extra_scores={
@@ -1127,14 +1161,15 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "paired_comparisons": comparisons,
             "compute": compute_summary(locked["variant"], split, features),
             "risk_coverage": risk_coverage,
+            "correction_manual_near_tie": json.loads(near_tie.to_json(orient="records")),
             "disclaimer": "Simulated costs from GT-derived operations, not human annotation time",
         },
         output / "report.json",
     )
     columns = [
         "method", "cost_per_image", "saving_vs_manual_percent", "saving_vs_assisted_percent",
-        "regret", "gap_closed", "acceptance_coverage", "false_acceptance_rate",
-        "meets_quality_constraint", "call_rate",
+        "regret", "regret_accept_decisions", "regret_correction_manual_choice", "gap_closed",
+        "acceptance_coverage", "false_acceptance_rate", "meets_quality_constraint", "call_rate",
     ]  # fmt: skip
     typer.echo(results[[name for name in columns if name in results]].to_string(index=False))
 
@@ -1277,7 +1312,7 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
         sample_profiles,
         summarize_sensitivity,
     )
-    from alce.routing.policy import RoutingPolicy
+    from alce.routing.policy import locked_routing_policy
     from alce.simulator.cost import load_cost_profile, load_false_acceptance_penalty
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
@@ -1289,7 +1324,7 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
     configuration = load_configuration("cost_profiles")["sensitivity"]
     estimates = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
     targets = aligned(estimates, read_table(data_path("targets", "targets.parquet")))
-    policy = RoutingPolicy(**locked["policy"])
+    policy = locked_routing_policy(locked)
     profiles = sample_profiles(
         load_cost_profile(configuration["lower_profile"]),
         load_cost_profile(configuration["upper_profile"]),
@@ -1346,7 +1381,7 @@ def decide(split: str = "final_test", limit: int | None = None) -> None:
     """decisions.parquet with the locked pipeline (no GT is read)."""
     from alce.routing.decide import build_decisions, decisions_table
     from alce.routing.gate import RuleGate
-    from alce.routing.policy import RoutingPolicy
+    from alce.routing.policy import locked_routing_policy
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
@@ -1355,7 +1390,7 @@ def decide(split: str = "final_test", limit: int | None = None) -> None:
         estimates = estimates.sort_values("image_id").head(limit)
     frame = build_decisions(
         estimates,
-        RoutingPolicy(**locked["policy"]),
+        locked_routing_policy(locked),
         model_version=f"{locked['variant']}@{locked['locked_at']}",
         cost_profile=load_configuration("cost_profiles")["default_profile"],
     )

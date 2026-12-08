@@ -68,6 +68,8 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - `bad` = lỗi nghiêm trọng (object ≥ 32×32 px, hoặc pedestrian/rider ≥ 16×16 px; RESIZE thô khi IoU < 0,5), dùng cho oracle, p_bad và false acceptance. `bad_any` chỉ để báo cáo.
   - ACCEPT sai tính rework × `false_acceptance_penalty_factor` (λ = 2). Đừng để λ = 1: khi đó always-ACCEPT có chi phí bằng oracle.
   - Policy luôn chặn ACCEPT khi `p_critical_miss` > 0,10 hoặc khi không có ước lượng này. Ngưỡng này không đưa vào lưới tune.
+  - `critical_miss`: pedestrian/rider quan trọng không được đóng khung là người (sót, bị gán lớp khác, hoặc IoU < 0,5).
+  - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 
 ## Test
 - Viết test cùng code. Test cần dữ liệu thật/trọng số: `@pytest.mark.slow` và tự `skip` khi thiếu. CI chỉ cài `.[dev]` (không torch).

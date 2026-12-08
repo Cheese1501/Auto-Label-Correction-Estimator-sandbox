@@ -137,8 +137,10 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
 
     output = run(["calibrate"], root, monkeypatch)
     locked = json.loads(locked_path.read_text(encoding="utf-8"))
-    # 8 calibration images cannot support ACCEPT (minimum 30 accepted): it is switched off
-    assert locked["policy"]["accept_enabled"] is False
+    # 8 calibration images cannot support ACCEPT (minimum 30 accepted): it stays off
+    assert locked["accept_checks"]["base"]["accept_kept"] is False
+    assert locked["accept_checks"]["base"]["image_count"] == 8
+    assert locked["accept_checks"]["fused"]["accept_kept"] is False
     assert locked["delta_interval"]["calibration_count"] == 8
 
     output = run(["evaluate", "--resamples", "50"], root, monkeypatch)
@@ -148,6 +150,12 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     assert "B2b_class_calibrated_confidence" in methods and "gap_closed" in results
     # with the rework penalty, accepting everything no longer ties the oracle
     by_method = results.set_index("method")
+    assert np.allclose(
+        by_method["regret_accept_decisions"] + by_method["regret_correction_manual_choice"],
+        by_method["regret"],
+    )
+    near_tie = pd.read_csv(root / "experiments" / "final_test" / "correction_manual_near_tie.csv")
+    assert set(near_tie["split"]) == {"estimator_val", "final_test"}
     assert by_method.loc["B1a_always_accept", "regret"] > 0
     oracle = results.set_index("method").loc["B11_oracle"]
     assert oracle["regret"] == pytest.approx(0.0)
@@ -246,6 +254,10 @@ def test_pipeline_with_jev_fusion_and_text_only_ablation(workspace, monkeypatch,
     locked_path = root / "models" / "policy" / "locked_policy.json"
     assert json.loads(locked_path.read_text(encoding="utf-8"))["fusion_enabled"] is True
     run(["calibrate"], root, monkeypatch)
+    checks = json.loads(locked_path.read_text(encoding="utf-8"))["accept_checks"]
+    # fused estimates are checked apart, on the images the gate sent to Jev
+    assert checks["base"]["image_count"] == 8
+    assert checks["fused"]["image_count"] <= checks["fused"]["called_count"] <= 8
     run(["evaluate", "--resamples", "20"], root, monkeypatch)
 
     results = pd.read_csv(root / "experiments" / "final_test" / "policy_results.csv")

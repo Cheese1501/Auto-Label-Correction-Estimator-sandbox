@@ -197,7 +197,10 @@ class SevereErrorParameters:
 @dataclass(frozen=True)
 class SevereErrorResult:
     n_severe: int
-    critical_miss: bool  # a pedestrian / rider that matters was missed
+    # a pedestrian / rider that matters is not boxed as a person: missed (ADD), matched to a
+    # box of a non-critical class, or matched below gross_localization_iou. pedestrian <-> rider
+    # confusion is a severe RELABEL but not a critical miss (the person is still boxed).
+    critical_miss: bool
     prediction_correct: tuple[bool, ...]  # matched, same class, IoU >= gross_localization_iou
 
 
@@ -236,6 +239,14 @@ def classify_severe_errors(
         gross = iou < parameters.gross_localization_iou
         if ground_truth_matters[ground_truth_index]:
             severe_count += int(not same_class) + int(gross)
+            critical_ground_truth = (
+                int(ground_truth_classes[ground_truth_index]) in parameters.critical_class_ids
+            )
+            boxed_as_person = (
+                int(predicted_classes[prediction_index]) in parameters.critical_class_ids
+            )
+            if critical_ground_truth and (gross or not boxed_as_person):
+                critical_miss = True
         correct.append(bool(same_class and not gross))
     return SevereErrorResult(severe_count, critical_miss, tuple(correct))
 

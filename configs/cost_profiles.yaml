@@ -1,5 +1,5 @@
 # Cost simulator (PROJECT_PLAN §4.3, §8.4). All weights are assumptions, not measured human
-# times. Cost units are the primary measure; simulated seconds = cost units x 10 here.
+# times. Profile weights are simulated seconds (PROJECT_PLAN 4.3); 1 cost unit = 10 seconds.
 default_profile: base_v1
 seconds_per_cost_unit: 10
 

@@ -26,7 +26,7 @@ from alce.data.schema import BDD_CLASSES
 from alce.estimators.estimator import ImageEstimator
 from alce.features.extract import build_feature_frame
 from alce.routing.decide import build_decisions, final_estimates
-from alce.routing.policy import RoutingPolicy
+from alce.routing.policy import RoutingPolicy, locked_routing_policy
 from alce.simulator.cost import CostProfile, load_cost_profile
 
 DISCLAIMER = "Simulated costs, not measured human annotation time"
@@ -124,7 +124,7 @@ class InferenceEngine:
         return cls(
             detector,
             estimator,
-            RoutingPolicy(**locked["policy"]),
+            locked_routing_policy(locked),  # base model only: needs the base check
             model_version=f"{variant}@{locked['locked_at']}",
             detector_version=detector_version,
             settings=ServingSettings.from_configuration(),

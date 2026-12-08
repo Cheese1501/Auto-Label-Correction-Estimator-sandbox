@@ -123,7 +123,8 @@ TARGETS_SCHEMA = _schema(
         pa.field("bad", pa.int8(), nullable=False),  # decision definition (bad_definition)
         pa.field("bad_any", pa.int8(), nullable=False),  # any operation > 0 (strict, reports)
         pa.field("n_severe", pa.int32(), nullable=False),  # errors on objects that matter
-        pa.field("critical_miss", pa.int8(), nullable=False),  # missed pedestrian / rider
+        # pedestrian / rider that matters not boxed as a person (missed, other class, IoU < 0.5)
+        pa.field("critical_miss", pa.int8(), nullable=False),
         pa.field("oracle_route", pa.string(), nullable=False),
         pa.field("cost_profile", pa.string(), nullable=False),
     ],

@@ -320,6 +320,14 @@ elif page == "Experiments":
                     {"method": list(summary), "aurc": [item["aurc"] for item in summary.values()]}
                 ).sort_values("aurc")
             )
+    near_tie_path = existing(experiments / split / "correction_manual_near_tie.csv")
+    if near_tie_path is not None:
+        st.subheader("CORRECTION vs MANUAL near a tie")
+        st.caption(
+            "Images neither the policy nor the oracle accepts, binned by the predicted gap "
+            "|C_m - C_c|: wrong choices and their regret."
+        )
+        st.dataframe(pd.read_csv(near_tie_path))
     levels_path = existing(experiments / split / "risk_coverage_levels.csv")
     if levels_path is not None:
         st.subheader("Coverage at each tolerated risk (threshold chosen on calibration)")

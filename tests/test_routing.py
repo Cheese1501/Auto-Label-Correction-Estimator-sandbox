@@ -8,7 +8,12 @@ from alce.data.schema import DECISIONS_SCHEMA
 from alce.routing.budget import CallBudget
 from alce.routing.decide import build_decisions, decisions_table, final_estimates
 from alce.routing.gate import RuleGate, random_gate
-from alce.routing.policy import RoutingPolicy, accept_risk_check, false_acceptance_upper_bound
+from alce.routing.policy import (
+    RoutingPolicy,
+    accept_risk_check,
+    false_acceptance_upper_bound,
+    locked_routing_policy,
+)
 
 
 def estimates(**columns):
@@ -126,3 +131,29 @@ def test_decisions_match_the_schema():
     frame = build_decisions(final, RoutingPolicy(), "B7@test", "base_v1")
     table = decisions_table(frame)
     assert table.schema.names == DECISIONS_SCHEMA.names
+
+
+def locked_with_checks(**checks):
+    locked = {"policy": RoutingPolicy().to_dict()}
+    if checks:
+        locked["accept_checks"] = {source: {"accept_kept": kept} for source, kept in checks.items()}
+    return locked
+
+
+def test_nothing_is_accepted_before_calibration():
+    routes = locked_routing_policy(locked_with_checks()).decide(estimates())["route"]
+    assert "ACCEPT" not in set(routes)
+
+
+def test_accept_follows_the_checked_estimate_source():
+    base_only = locked_routing_policy(locked_with_checks(base=True, fused=False))
+    fused_only = locked_routing_policy(locked_with_checks(base=False, fused=True))
+    plain = estimates()  # no "fused" column: base model estimates (the API)
+    assert base_only.decide(plain)["route"].iloc[0] == "ACCEPT"
+    assert fused_only.decide(plain)["route"].iloc[0] == "CORRECTION"
+    fused_rows = estimates().assign(fused=[True, False, False, False])
+    assert fused_only.decide(fused_rows)["route"].iloc[0] == "ACCEPT"
+    assert base_only.decide(fused_rows)["route"].iloc[0] == "CORRECTION"
+    # a failed Jev call falls back to the base estimate, which needs the base check
+    fallback = estimates().assign(fused=[False] * 4, called_jev=[True] * 4)
+    assert fused_only.decide(fallback)["route"].iloc[0] == "CORRECTION"

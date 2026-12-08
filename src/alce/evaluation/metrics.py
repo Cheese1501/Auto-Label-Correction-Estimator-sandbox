@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
-from alce.data.schema import ROUTE_ACCEPT, ROUTES
+from alce.data.schema import ROUTE_ACCEPT, ROUTE_MANUAL, ROUTES
 from alce.simulator.cost import evaluated_route_cost, load_false_acceptance_penalty
 
 
@@ -99,6 +99,7 @@ def policy_outcome(
         True, false_acceptance_penalty,
     )  # fmt: skip
     accepted = routes == ROUTE_ACCEPT
+    accept_related = accepted | (targets["oracle_route"].to_numpy(object) == ROUTE_ACCEPT)
     accepted_count = int(accepted.sum())
     accepted_bad = int((accepted & bad).sum())
     critical_total = int(targets["n_gt_critical"].sum())
@@ -111,6 +112,10 @@ def policy_outcome(
         "cost_per_image": float(costs.mean()),
         "total_cost_before_rework": float(raw_costs.sum()),
         "regret": float((costs - oracle_costs).mean()),
+        # regret = part from ACCEPT decisions (wrong or missed ACCEPT) + part from choosing
+        # CORRECTION vs MANUAL where neither the policy nor the oracle accepts
+        "regret_accept_decisions": float(((costs - oracle_costs) * accept_related).mean()),
+        "regret_correction_manual_choice": float(((costs - oracle_costs) * ~accept_related).mean()),
         "route_shares": {route: float((routes == route).mean()) for route in ROUTES},
         "acceptance_coverage": float(accepted.mean()),
         "false_acceptance_rate": accepted_bad / accepted_count if accepted_count else None,
@@ -175,3 +180,43 @@ def subgroup_table(
                 }
             )
     return pd.DataFrame(rows)
+
+
+def correction_manual_regret_by_predicted_gap(
+    routes,
+    targets: pd.DataFrame,
+    predicted_delta,
+    bin_edges: Sequence[float],
+    false_acceptance_penalty: float | None = None,
+) -> pd.DataFrame:
+    """CORRECTION vs MANUAL choices binned by |predicted C_m - C_c| (images neither the policy
+    nor the oracle accepts): how often the choice is wrong and what it costs near a tie."""
+    routes = np.asarray(routes, dtype=object)
+    oracle = targets["oracle_route"].to_numpy(object)
+    rows = (routes != ROUTE_ACCEPT) & (oracle != ROUTE_ACCEPT)
+    costs = per_image_route_costs(routes, targets, false_acceptance_penalty)
+    oracle_costs = per_image_route_costs(oracle, targets, false_acceptance_penalty)
+    gap = np.abs(np.asarray(predicted_delta, dtype=np.float64))
+    edges = [*map(float, bin_edges), np.inf]
+    table = []
+    for low, high in zip(edges[:-1], edges[1:], strict=True):
+        members = rows & (gap >= low) & (gap < high)
+        count = int(members.sum())
+        table.append(
+            {
+                "predicted_gap_from": low,
+                "predicted_gap_to": high,
+                "image_count": count,
+                "policy_manual_share": float((routes[members] == ROUTE_MANUAL).mean())
+                if count
+                else None,
+                "oracle_manual_share": float((oracle[members] == ROUTE_MANUAL).mean())
+                if count
+                else None,
+                "wrong_choice_share": float((routes[members] != oracle[members]).mean())
+                if count
+                else None,
+                "regret_mean": float((costs - oracle_costs)[members].mean()) if count else None,
+            }
+        )
+    return pd.DataFrame(table)

@@ -366,7 +366,7 @@ Jev không cần thấy raw high-dimensional DINOv3 embedding. Không coi probab
 
 ### 6.7. Bộ ra quyết định theo chi phí
 
-Chính sách ba nhánh: ACCEPT chỉ khi score chất lượng cao, xác suất có lỗi nghiêm trọng thấp, ảnh không có tín hiệu OOD và **xác suất sót pedestrian/rider quan trọng ≤ 0,10** (luật an toàn cố định, không tune theo chi phí; thiếu ước lượng này thì không ACCEPT). Ngưỡng khởi tạo Q ≥ 0,8; p_bad ≤ 0,02; giới hạn expected operations tắt (v2.1). Q = 2ΣIoU/(|P|+|G|) nên ảnh mà mọi hộp đều đạt (IoU ~0,85–0,9) chỉ có Q ~0,85; ngưỡng 0,95 của v2.0 tự chặn ACCEPT. Expected operations đếm cả lỗi nhẹ nên chỉ là tham số tùy chọn trong lưới tune (2, 5, tắt). Đây là tham số thử nghiệm, không phải mức an toàn đã được chứng minh. Chọn ngưỡng trên validation, khóa trước final test; báo cáo risk-coverage và cận trên một phía của false acceptance rate trên calibration/test độc lập. Nếu không đủ mẫu để chứng minh rủi ro dưới giới hạn, tắt ACCEPT (fallback CORRECTION/MANUAL). Khi không ACCEPT, chọn CORRECTION nếu predicted expected delta > margin, ngược lại MANUAL. Margin không đại diện rủi ro human QA. Không suy ra xác suất có lỗi từ 1-Q.
+Chính sách ba nhánh: ACCEPT chỉ khi score chất lượng cao, xác suất có lỗi nghiêm trọng thấp, ảnh không có tín hiệu OOD và **xác suất sót pedestrian/rider quan trọng ≤ 0,10** (luật an toàn cố định, không tune theo chi phí; thiếu ước lượng này thì không ACCEPT). "Sót" nghĩa là pedestrian/rider quan trọng không được đóng khung là người: bị sót (ADD), bị ghép với box lớp khác, hoặc ghép với IoU < 0,5; nhầm pedestrian ↔ rider chỉ là lỗi nghiêm trọng, không phải sót. **ACCEPT theo nguồn ước lượng:** `calibrate` kiểm cận false acceptance riêng cho ước lượng của mô hình gốc (mọi ảnh calibration) và riêng cho ước lượng đã fusion với Jev (chỉ những ảnh gate gọi và Jev trả lời thành công). Một ảnh chỉ được ACCEPT khi nguồn ước lượng của nó đã qua kiểm. Chưa calibrate thì không ACCEPT. API (chỉ mô hình gốc) và ảnh Jev lỗi (quay về mô hình gốc) dùng kết quả kiểm của mô hình gốc. Ngưỡng khởi tạo Q ≥ 0,8; p_bad ≤ 0,02; giới hạn expected operations tắt (v2.1). Q = 2ΣIoU/(|P|+|G|) nên ảnh mà mọi hộp đều đạt (IoU ~0,85–0,9) chỉ có Q ~0,85; ngưỡng 0,95 của v2.0 tự chặn ACCEPT. Expected operations đếm cả lỗi nhẹ nên chỉ là tham số tùy chọn trong lưới tune (2, 5, tắt). Đây là tham số thử nghiệm, không phải mức an toàn đã được chứng minh. Chọn ngưỡng trên validation, khóa trước final test; báo cáo risk-coverage và cận trên một phía của false acceptance rate trên calibration/test độc lập. Nếu không đủ mẫu để chứng minh rủi ro dưới giới hạn, tắt ACCEPT (fallback CORRECTION/MANUAL). Khi không ACCEPT, chọn CORRECTION nếu predicted expected delta > margin, ngược lại MANUAL. Margin không đại diện rủi ro human QA. Không suy ra xác suất có lỗi từ 1-Q.
 
 ```python
 # Pseudocode inference: không truy cập GT.
@@ -464,6 +464,8 @@ Dùng $C_{i,a}$ theo mục 4.4 (ACCEPT có rework nếu sai) trong TotalCost và
 $$GapClosed(\pi)=\frac{TotalCost(B2b)-TotalCost(\pi)}{TotalCost(B2b)-TotalCost(oracle)}$$
 
 chỉ tính cho policy đạt quality constraint (policy ACCEPT liều có thể có chi phí thấp).
+
+Tách regret thành hai phần cộng lại bằng Regret: phần do quyết định ACCEPT (ACCEPT sai hoặc bỏ lỡ ACCEPT, ảnh mà policy hoặc oracle chọn ACCEPT) và phần do chọn CORRECTION/MANUAL (ảnh cả hai đều không ACCEPT). Bảng `correction_manual_near_tie.csv` chia ảnh không-ACCEPT theo |C_m − C_c dự đoán| (0/5/10/25/50 giây) và báo tỷ lệ chọn sai cùng regret trên estimator_val và final_test. Chọn theo Δ kỳ vọng là tối ưu cho tổng chi phí vì chi phí tuyến tính theo số thao tác; chỉ đổi margin nếu bảng trên estimator_val cho thấy regret đáng kể gần hòa, rồi khóa trước final_test.
 
 | Metric phụ | Mục đích |
 |---|---|
@@ -814,6 +816,9 @@ Các nguồn CVAT được đối chiếu khi cập nhật phiên bản 2.0; ch�
 | Rework ACCEPT sai × λ = 2 | Với λ = 1, always-ACCEPT có chi phí bằng oracle |
 | Luật an toàn p_critical_miss ≤ 0,10 (lấy lại π_max của plan v1) | Plan v2.0 chỉ báo cáo critical FN recall, không chặn |
 | Baseline B2b + chỉ số GapClosed | B2 (confidence trung bình) quá yếu để làm mốc |
+| ACCEPT chỉ cho nguồn ước lượng (gốc / fusion) đã qua calibrate; chưa calibrate thì không ACCEPT | Trước đây `calibrate` không khóa gì: `decide`/API vẫn ACCEPT khi chưa hiệu chỉnh, và API dùng mô hình gốc với cận đo trên fusion |
+| `critical_miss` gồm pedestrian/rider bị ghép với lớp khác hoặc lệch IoU < 0,5 | Ghép hộp không phân biệt lớp nên người bị gán là "car" thành RELABEL, không phải ADD |
+| Tách regret ACCEPT vs CORRECTION/MANUAL; bảng gần hòa | Biết lợi ích và sai đến từ đâu |
 | Ghi rõ MANUAL hiếm (N_add triệt tiêu trong C_m − C_c) + kịch bản pre-label nhiễu | Với bảng chi phí gốc, CORRECTION gần như luôn rẻ hơn; cần biết MANUAL có lợi từ đâu |
 
 ## Chốt kiến trúc và thứ tự bắt đầu
