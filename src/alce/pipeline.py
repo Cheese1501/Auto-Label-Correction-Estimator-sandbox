@@ -1545,6 +1545,12 @@ def serve(
     host: str = "127.0.0.1",
     port: int = 8000,
     device: Annotated[str, typer.Option(help="cpu, cuda or cuda:N")] = "cpu",
+    web: Annotated[
+        bool, typer.Option(help="Serve local frontend dataset and upload endpoints.")
+    ] = False,
+    web_cvat: Annotated[
+        bool, typer.Option(help="Enable authenticated CVAT handoff via the local frontend.")
+    ] = False,
 ) -> None:
     """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""
     import uvicorn
@@ -1552,8 +1558,16 @@ def serve(
     from alce.service.api import create_app
     from alce.service.inference import InferenceEngine
 
+    if (web or web_cvat) and host not in ("127.0.0.1", "localhost", "::1"):
+        raise typer.BadParameter("The web extensions require a loopback host.")
     uvicorn.run(
-        create_app(lambda: InferenceEngine.from_artifacts(device=device)), host=host, port=port
+        create_app(
+            lambda: InferenceEngine.from_artifacts(device=device),
+            web_directory=resolve_path("data") if web or web_cvat else None,
+            cvat_enabled=web_cvat,
+        ),
+        host=host,
+        port=port,
     )
 
 

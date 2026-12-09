@@ -6,6 +6,7 @@ building, the locked estimator and the locked policy without YOLO or DINOv3 (CPU
 
 import json
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as parquet
 import pytest
@@ -16,6 +17,7 @@ from alce.estimators.estimator import ImageEstimator
 from alce.routing.policy import locked_routing_policy
 from alce.service.api import create_app, safe_image_id
 from alce.service.inference import InferenceEngine, yolo_device_of
+from alce.service.web import difficulty_fields
 from test_pipeline_end_to_end import run, workspace  # noqa: F401  (module fixture)
 
 
@@ -130,6 +132,18 @@ def test_api_predict_health_and_metrics(served):
         assert {"B0_always_manual", "B11_oracle"} <= methods
         assert "compute" in metrics and metrics["locked_variant"] == "B5_operation"
         assert client.get("/metrics", params={"split": "calibration"}).status_code == 404
+
+
+def test_web_difficulty_accounts_for_missing_and_extra_boxes():
+    assert difficulty_fields(10, 25, 2) == {
+        "estimated_object_count": 33,
+        "difficulty": 1,
+        "level": "HARD",
+    }
+    result = difficulty_fields([10, 25, 4, 10], [25, 0, 0, None], [2, 8, 9, 2])
+    np.testing.assert_allclose(result["estimated_object_count"], [33, 17, 0, np.nan])
+    np.testing.assert_allclose(result["difficulty"], [1, 17 / 30, 0, np.nan])
+    assert result["level"].tolist() == ["HARD", "MEDIUM", "EASY", None]
 
 
 def test_helpers():

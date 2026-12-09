@@ -19,6 +19,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import uuid4
 
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -63,7 +64,10 @@ def read_metrics(experiments_directory: Path, split: str) -> dict:
 
 
 def create_app(
-    engine_loader: Callable[[], InferenceEngine], experiments_directory: Path | None = None
+    engine_loader: Callable[[], InferenceEngine],
+    experiments_directory: Path | None = None,
+    web_directory: Path | None = None,
+    cvat_enabled: bool = False,
 ) -> FastAPI:
     """`engine_loader` runs once at start-up (tests pass an engine with fake models)."""
     state: dict = {}
@@ -87,6 +91,12 @@ def create_app(
 
         return resolve_path("experiments")
 
+    if web_directory is not None:
+        from alce.service.web import ResearchData, create_web_router, cvat_availability
+
+        web_data = ResearchData(Path(web_directory), experiments())
+        app.include_router(create_web_router(web_data, cvat_enabled))
+
     @app.get("/health")
     def health() -> dict:
         engine: InferenceEngine = state["engine"]
@@ -95,6 +105,11 @@ def create_app(
             "model_version": engine.model_version,
             "detector_version": engine.detector_version,
             "uses_dinov3": engine.dinov3_runner is not None,
+            **(
+                {"web_extensions": True, "cvat": cvat_availability(cvat_enabled)}
+                if web_directory is not None
+                else {}
+            ),
         }
 
     @app.post("/predict")
@@ -103,28 +118,56 @@ def create_app(
         image_id: Annotated[str | None, Form()] = None,
         cost_profile: Annotated[str | None, Form()] = None,
     ) -> dict:
+        return predict_upload(image, image_id, cost_profile)
+
+    def predict_upload(
+        image: UploadFile, image_id: str | None, cost_profile: str | None, web_id: str | None = None
+    ) -> dict:
         content = image.file.read(MAXIMUM_UPLOAD_BYTES + 1)
         if len(content) > MAXIMUM_UPLOAD_BYTES:
             raise HTTPException(413, "image larger than 25 MB")
         try:
             with Image.open(io.BytesIO(content)) as opened:
                 image_format = opened.format
+                size = opened.size
                 opened.verify()
         except (UnidentifiedImageError, OSError) as error:
             raise HTTPException(400, "not a readable image") from error
         if image_format not in IMAGE_FORMATS:
             raise HTTPException(415, f"only JPEG or PNG, got {image_format}")
         engine: InferenceEngine = state["engine"]
+        if image_id and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", image_id):
+            raise HTTPException(400, "invalid image_id")
         identifier = image_id or safe_image_id(image.filename, "uploaded_image")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / f"{identifier}{IMAGE_FORMATS[image_format]}"
             path.write_bytes(content)
             try:
-                return engine.predict(path, identifier, cost_profile)
+                answer = engine.predict(path, identifier, cost_profile)
             except (KeyError, FileNotFoundError) as error:
                 raise HTTPException(400, f"unknown cost profile {cost_profile}") from error
             except ValueError as error:  # e.g. a direct estimator asked for another profile
                 raise HTTPException(400, str(error)) from error
+            if web_id is not None:
+                from alce.service.web import persist_prediction, prediction_difficulty
+
+                answer = {
+                    **answer,
+                    "web_id": web_id,
+                    "uses_dinov3": engine.dinov3_runner is not None,
+                    **prediction_difficulty(answer),
+                }
+                persist_prediction(web_data.uploads, web_id, path, answer, size)
+            return answer
+
+    if web_directory is not None:
+
+        @app.post("/web/predict")
+        def web_predict(
+            image: Annotated[UploadFile, File(description="JPEG or PNG image")],
+            cost_profile: Annotated[str | None, Form()] = None,
+        ) -> dict:
+            return predict_upload(image, None, cost_profile, "upload-" + uuid4().hex)
 
     @app.get("/metrics")
     def metrics(split: SplitWithReport = "final_test") -> dict:
