@@ -12,6 +12,7 @@ import pyarrow.parquet as parquet
 import pytest
 from fastapi.testclient import TestClient
 
+from alce.annotation.uploaded_batch import read_batch, save_batch
 from alce.detectors.infer import read_parts
 from alce.estimators.estimator import ImageEstimator
 from alce.routing.policy import locked_routing_policy
@@ -47,7 +48,9 @@ def served(workspace, tmp_path_factory):  # noqa: F811
     run(["calibrate"], root, monkeypatch)
     run(["evaluate", "--resamples", "10"], root, monkeypatch)
     predictions = read_parts(root / "data" / "predictions" / "final_test")
-    engine = InferenceEngine.from_artifacts(detector=StoredPredictionsDetector(predictions))
+    engine = InferenceEngine.from_artifacts(
+        detector=StoredPredictionsDetector(predictions), legacy=True
+    )
     yield root, engine
     monkeypatch.undo()
 
@@ -55,6 +58,51 @@ def served(workspace, tmp_path_factory):  # noqa: F811
 def final_test_images(root):
     manifest = parquet.read_table(root / "data" / "manifests" / "manifest.parquet").to_pandas()
     return manifest[manifest["split"] == "final_test"].sort_values("image_id")
+
+
+def test_binary_api_upload_filter_and_jev_fallback(served, tmp_path, monkeypatch):
+    from alce.routing.binary import BinaryRoutingPolicy
+
+    root, legacy = served
+    row = next(final_test_images(root).itertuples())
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+
+    def unavailable(*args):
+        return 429, {}, b"{}"
+
+    monkeypatch.setattr("alce.judges.jev_adapter.urllib_transport", unavailable)
+    engine = InferenceEngine(
+        legacy.detector,
+        legacy.estimator,
+        BinaryRoutingPolicy(),
+        "test@v3",
+        legacy.detector_version,
+        legacy.settings,
+        density_scale=15.0,
+    )
+    app = create_app(lambda: engine, web_directory=tmp_path, jev_enabled=True, binary=True)
+    with TestClient(app) as client:
+        assert client.get("/health").json()["experiment_version"] == "v3"
+        with open(row.path, "rb") as file:
+            response = client.post(
+                "/web/predict", files={"image": ("road.jpg", file, "image/jpeg")}
+            )
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        image = answer["web_id"]
+        assert answer["route"] in ("AI_ASSISTED", "MANUAL")
+        assert answer["cost_difference_seconds"] == pytest.approx(
+            answer["manual_cost_seconds"] - answer["assisted_cost_seconds"], abs=2e-4
+        )
+        assert 0 <= answer["difficulty"] < 1
+        assert answer["jev_called"] is False and answer["fusion_enabled"] is False
+        assert "proxy_accept_seconds" not in answer
+        assert client.get("/web/images", params={"route": answer["route"]}).json()["total"] == 1
+        assert client.get("/web/images", params={"route": "ACCEPT"}).status_code == 422
+        review = f"/web/jev/{image}"
+        assert client.post(review, json={"confirmed": True}).status_code == 429
+        assert client.post(f"{review}/route", json={"review_id": None}).status_code == 409
+        assert client.get(f"/web/images/{image}").json()["estimate"]["route"] == answer["route"]
 
 
 def test_served_answer_matches_the_pipeline(served, monkeypatch):
@@ -83,6 +131,40 @@ def test_served_answer_matches_the_pipeline(served, monkeypatch):
         assert answer["n_predictions"] == int(reference["n_pred"])
         assert answer["jev_called"] is False and answer["proxy_accept_seconds"] == 0.0
         assert len(answer["prelabels"]) == answer["n_predictions"]
+
+
+def test_live_inference_is_independent_of_ground_truth_file(served, tmp_path, monkeypatch):
+    from alce.routing.binary import BinaryRoutingPolicy
+
+    root, legacy = served
+    row = next(final_test_images(root).itertuples())
+    targets = tmp_path / "targets"
+    targets.mkdir()
+    ground_truth = targets / "ground_truth.parquet"
+    ground_truth.write_bytes((root / "data" / "targets" / "ground_truth.parquet").read_bytes())
+    monkeypatch.setenv("ALCE_PATH_DATA", str(tmp_path))
+    engine = InferenceEngine(
+        legacy.detector,
+        legacy.estimator,
+        BinaryRoutingPolicy(),
+        "test@v3",
+        legacy.detector_version,
+        legacy.settings,
+        density_scale=15.0,
+    )
+    with_gt = engine.predict(row.path, row.image_id)
+    ground_truth.unlink()
+    original = pd.read_parquet
+
+    def reject_truth(path, *args, **kwargs):
+        assert "target" not in str(path) and "ground_truth" not in str(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_parquet", reject_truth)
+    no_gt = engine.predict(row.path, row.image_id)
+    assert {k: v for k, v in with_gt.items() if k != "timings_ms"} == {
+        k: v for k, v in no_gt.items() if k != "timings_ms"
+    }
 
 
 def test_cost_profile_changes_costs_but_not_counts(served):
@@ -132,6 +214,95 @@ def test_api_predict_health_and_metrics(served):
         assert {"B0_always_manual", "B11_oracle"} <= methods
         assert "compute" in metrics and metrics["locked_variant"] == "B5_operation"
         assert client.get("/metrics", params={"split": "calibration"}).status_code == 404
+
+
+def test_manual_jev_review_applies_route_only_when_selected(served, tmp_path, monkeypatch):
+    root, engine = served
+    row = next(final_test_images(root).itertuples())
+    requests = []
+    desired = None
+
+    def fake_jev(_url, headers, body, _timeout):
+        assert headers["Authorization"] == "Bearer test-key"
+        payload = json.loads(body)
+        assert payload["assets"]["prelabel_overlay"]["type"] == "image"
+        assert set(payload["state"]) <= {
+            "boxes",
+            "image_size_pixels",
+            "statistical_estimate",
+            "prelabel_overlay",
+        }
+        requests.append(payload)
+        if len(requests) == 1:
+            return 429, {}, b"{}"
+        answer = {
+            "model": "test-jev",
+            "answers": {
+                "missing": {"noul": 0.8},
+                "route": {
+                    "probabilities": {
+                        route: 0.8 if route.upper() == desired else 0.1
+                        for route in ("accept", "correction", "manual")
+                    }
+                },
+            },
+        }
+        return 200, {}, json.dumps(answer).encode()
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setattr("alce.judges.jev_adapter.urllib_transport", fake_jev)
+    app = create_app(lambda: engine, web_directory=tmp_path, jev_enabled=True)
+    with TestClient(app) as client:
+        assert client.get("/health").json()["jev"] == "Configured"
+        with open(row.path, "rb") as file:
+            upload = client.post("/web/predict", files={"image": ("road.jpg", file, "image/jpeg")})
+        assert upload.status_code == 200, upload.text
+        image_id = upload.json()["web_id"]
+        original = upload.json()["route"]
+        desired = "MANUAL" if original != "MANUAL" else "ACCEPT"
+        detail = f"/web/images/{image_id}"
+        review = f"/web/jev/{image_id}"
+        assert client.post(review, json={"confirmed": False}).status_code == 422
+        assert client.post(review, json={"confirmed": True}).status_code == 429
+        first = client.post(review, json={"confirmed": True})
+        assert first.status_code == 200, first.text
+        assert first.json()["scores"]["p_missing"] == 0.8
+        assert first.json()["scores"]["p_delete"] is None
+        assert first.json()["fromCache"] is False
+        assert first.json()["proposedRoute"] == desired
+        assert client.post(review, json={"confirmed": True}).json()["fromCache"] is True
+        assert client.get(detail).json()["estimate"]["route"] == original
+        assert client.post(f"{review}/route", json={"review_id": "0" * 64}).status_code == 409
+        selected = client.post(f"{review}/route", json={"review_id": first.json()["reviewId"]})
+        assert selected.json() == {"route": desired, "routingSource": "jev"}
+        applied_image = client.get(detail).json()
+        assert applied_image["baseRoute"] == original
+        assert applied_image["estimate"]["route"] == desired
+        assert client.get("/web/images", params={"route": desired}).json()["total"] == 1
+        assert client.get("/web/images", params={"route": original}).json()["total"] == 0
+        assert client.post(f"{review}/route", json={"review_id": None}).json()["route"] == original
+        assert client.get(detail).json()["routingSource"] == "base"
+        assert (
+            client.post(f"{review}/route", json={"review_id": first.json()["reviewId"]}).status_code
+            == 200
+        )
+
+        def fake_cvat(directory):
+            batch = read_batch(directory)
+            assert batch["images"][0]["answer"]["route"] == desired
+            batch["cvat"] = {
+                "url": "http://cvat.test",
+                "images": [{"image_id": image_id, "task_id": 10, "job_id": 11}],
+            }
+            save_batch(directory, batch)
+
+        monkeypatch.setattr("alce.service.web.cvat_availability", lambda _enabled: "Configured")
+        monkeypatch.setattr("alce.service.web.send_batch_to_cvat", fake_cvat)
+        assert client.post("/web/cvat/send", json={"ids": [image_id]}).status_code == 200
+        assert client.post(f"{review}/route", json={"review_id": None}).status_code == 409
+        assert len(requests) == 2
+    assert (tmp_path / "jev" / "web_judgments.jsonl").is_file()
+    assert not (tmp_path / "jev" / "jev_cache.jsonl").exists()
 
 
 def test_web_difficulty_accounts_for_missing_and_extra_boxes():

@@ -134,6 +134,12 @@ class ImageEstimator:
     def predict_raw(self, features: pd.DataFrame) -> pd.DataFrame:
         if self.preprocessor is None:
             raise RuntimeError("estimator is not fitted")
+        if (
+            self.feature_version
+            and "feature_version" in features
+            and not features["feature_version"].eq(self.feature_version).fillna(False).all()
+        ):
+            raise ValueError(f"expected feature cache version {self.feature_version}")
         matrix = self.preprocessor.transform(features)
         output = pd.DataFrame({"image_id": features["image_id"].to_numpy()})
         output["n_pred"] = features[PREDICTION_COUNT_COLUMN].to_numpy(np.float64)

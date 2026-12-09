@@ -81,6 +81,9 @@ def clean_boxes(image: BDDImage, width: int, height: int, report: PreparationRep
     rows = []
     for box_index, box in enumerate(image.boxes):
         original = np.array([box.x1, box.y1, box.x2, box.y2], dtype=np.float64)
+        if not np.isfinite(original).all():
+            report.dropped_degenerate_boxes += 1
+            continue
         clipped = original.copy()
         clipped[[0, 2]] = clipped[[0, 2]].clip(0, width)
         clipped[[1, 3]] = clipped[[1, 3]].clip(0, height)

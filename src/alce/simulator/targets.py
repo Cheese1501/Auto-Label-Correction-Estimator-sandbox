@@ -40,6 +40,7 @@ def build_image_targets(
     severe_parameters: SevereErrorParameters | None = None,
 ) -> dict:
     severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
+    predicted_classes, ground_truth_classes = tuple(predicted_classes), tuple(ground_truth_classes)
     operations = classify_operations(
         predicted_boxes, predicted_classes, ground_truth_boxes, ground_truth_classes, parameters
     )

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "alce"
 version = "0.1.0"
-description = "Auto-Label Correction Estimator: route YOLO26s pre-labels on BDD100K to accept, correction or manual by simulated cost"
+description = "Auto-Label Correction Estimator: compare AI-assisted and manual labeling by simulated cost"
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
@@ -29,6 +29,7 @@ cvat = ["cvat-sdk==2.74.1"]           # must match the CVAT server version
 api = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
 dashboard = ["streamlit>=1.35", "requests>=2.31"]
 tracking = ["mlflow"]
+research = ["matplotlib>=3.8"]
 # the API is tested in CI with fake models: FastAPI + its test client, no torch
 dev = ["pytest>=8", "ruff>=0.6", "fastapi>=0.110", "httpx>=0.27", "python-multipart>=0.0.9"]
 

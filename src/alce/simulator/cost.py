@@ -34,6 +34,11 @@ class CostProfile:
     resize: float
     relabel: float
 
+    def __post_init__(self) -> None:
+        values = np.asarray(list(self.weights().values()), dtype=np.float64)
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError("cost weights must be finite and nonnegative")
+
     def weights(self) -> dict[str, float]:
         values = asdict(self)
         values.pop("name")
@@ -55,14 +60,24 @@ def load_cost_profile(name: str | None = None) -> CostProfile:
     return CostProfile.from_mapping(name, configuration["profiles"][name])
 
 
+def nonnegative_counts(*counts):
+    values = [np.asarray(count, dtype=np.float64) for count in counts]
+    if any(not np.isfinite(value).all() or (value < 0).any() for value in values):
+        raise ValueError("operation and object counts must be finite and nonnegative")
+    return values
+
+
 def correction_cost(profile: CostProfile, n_pred, n_add, n_delete, n_resize, n_relabel):
+    n_pred, n_add, n_delete, n_resize, n_relabel = nonnegative_counts(
+        n_pred, n_add, n_delete, n_resize, n_relabel
+    )
     return (
         profile.scan
-        + profile.verify * np.asarray(n_pred, dtype=np.float64)
-        + profile.add * np.asarray(n_add, dtype=np.float64)
-        + profile.delete * np.asarray(n_delete, dtype=np.float64)
-        + profile.resize * np.asarray(n_resize, dtype=np.float64)
-        + profile.relabel * np.asarray(n_relabel, dtype=np.float64)
+        + profile.verify * n_pred
+        + profile.add * n_add
+        + profile.delete * n_delete
+        + profile.resize * n_resize
+        + profile.relabel * n_relabel
     )
 
 
@@ -71,7 +86,8 @@ def ground_truth_count_from_operations(n_pred, n_add, n_delete):
 
 
 def manual_cost(profile: CostProfile, n_gt):
-    return profile.scan + profile.add * np.asarray(n_gt, dtype=np.float64)
+    (count,) = nonnegative_counts(n_gt)
+    return profile.scan + profile.add * count
 
 
 def oracle_route(bad, cost_correction, cost_manual) -> np.ndarray:

@@ -1551,6 +1551,12 @@ def serve(
     web_cvat: Annotated[
         bool, typer.Option(help="Enable authenticated CVAT handoff via the local frontend.")
     ] = False,
+    web_jev: Annotated[
+        bool, typer.Option(help="Enable manual TypeSafe Jev reviews via the local frontend.")
+    ] = False,
+    legacy: Annotated[
+        bool, typer.Option(help="Serve the historical three-route experiment.")
+    ] = False,
 ) -> None:
     """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""
     import uvicorn
@@ -1558,13 +1564,15 @@ def serve(
     from alce.service.api import create_app
     from alce.service.inference import InferenceEngine
 
-    if (web or web_cvat) and host not in ("127.0.0.1", "localhost", "::1"):
+    if (web or web_cvat or web_jev) and host not in ("127.0.0.1", "localhost", "::1"):
         raise typer.BadParameter("The web extensions require a loopback host.")
     uvicorn.run(
         create_app(
-            lambda: InferenceEngine.from_artifacts(device=device),
-            web_directory=resolve_path("data") if web or web_cvat else None,
+            lambda: InferenceEngine.from_artifacts(device=device, legacy=legacy),
+            web_directory=resolve_path("data") if web or web_cvat or web_jev else None,
             cvat_enabled=web_cvat,
+            jev_enabled=web_jev,
+            binary=not legacy,
         ),
         host=host,
         port=port,

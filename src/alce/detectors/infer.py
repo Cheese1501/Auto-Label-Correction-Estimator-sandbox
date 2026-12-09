@@ -54,12 +54,23 @@ def prediction_rows(
 ) -> pd.DataFrame:
     """Rows for one image, sorted by descending confidence, boxes clipped to the image."""
     boxes = np.asarray(boxes_xyxy, dtype=np.float64).reshape(-1, 4).copy()
+    confidences = np.asarray(confidences, dtype=np.float64)
+    class_ids = np.asarray(class_ids, dtype=np.float64)
+    if confidences.shape != (len(boxes),) or class_ids.shape != (len(boxes),):
+        raise ValueError("box, confidence and class vectors must align")
+    if image_width <= 0 or image_height <= 0:
+        raise ValueError("image dimensions must be positive")
+    if not (np.isfinite(confidences).all() and np.all((confidences >= 0) & (confidences <= 1))):
+        raise ValueError("invalid detector confidence")
+    if not np.all(
+        (class_ids >= 0) & (class_ids < len(BDD_CLASSES)) & (class_ids == np.floor(class_ids))
+    ):
+        raise ValueError(f"class id out of range or noninteger for {len(BDD_CLASSES)} BDD classes")
+    finite = np.isfinite(boxes).all(axis=1)
     boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, image_width)
     boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, image_height)
-    confidences = np.asarray(confidences, dtype=np.float64)
-    class_ids = np.asarray(class_ids, dtype=int)
-    if len(class_ids) and (class_ids.min() < 0 or class_ids.max() >= len(BDD_CLASSES)):
-        raise ValueError(f"class id out of range for {len(BDD_CLASSES)} BDD classes")
+    valid = finite & (boxes[:, 0] < boxes[:, 2]) & (boxes[:, 1] < boxes[:, 3])
+    boxes, confidences, class_ids = boxes[valid], confidences[valid], class_ids[valid]
     order = np.argsort(-confidences, kind="stable")
     return pd.DataFrame(
         {
@@ -136,7 +147,7 @@ class YoloDetector:
                     image_id,
                     result.boxes.xyxy.cpu().numpy(),
                     result.boxes.conf.cpu().numpy(),
-                    result.boxes.cls.cpu().numpy().astype(int),
+                    result.boxes.cls.cpu().numpy(),
                     settings.prelabel_confidence_threshold,
                     self.detector_version,
                     width,

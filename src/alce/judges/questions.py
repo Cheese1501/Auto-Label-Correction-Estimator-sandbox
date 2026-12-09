@@ -138,12 +138,26 @@ def template_hash(many_missing_threshold: int, with_image: bool = True) -> str:
 def normalize_answers(answers: dict) -> dict[str, float | None]:
     """Jev `answers` -> internal judgment fields (None when a question has no answer)."""
 
-    def noul(question_id: str) -> float | None:
-        answer = answers.get(question_id) or {}
-        value = answer.get("noul")
-        return None if value is None else float(value)
+    def fields(value) -> dict:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("Jev answer must be an object")
+        return value
 
-    route = (answers.get("route") or {}).get("probabilities") or {}
+    def probability(value) -> float | None:
+        if value is None:
+            return None
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError("Jev probability must be numeric and within [0, 1]")
+        return float(value)
+
+    answers = fields(answers)
+
+    def noul(question_id: str) -> float | None:
+        return probability(fields(answers.get(question_id)).get("noul"))
+
+    route = fields(fields(answers.get("route")).get("probabilities"))
     return {
         "p_missing": noul("missing"),
         "p_many_missing": noul("many_missing"),
@@ -151,7 +165,7 @@ def normalize_answers(answers: dict) -> dict[str, float | None]:
         "p_resize": noul("localization"),
         "p_relabel": noul("wrong_class"),
         "p_bad": noul("needs_fix"),
-        "p_route_accept": route.get("accept"),
-        "p_route_correction": route.get("correction"),
-        "p_route_manual": route.get("manual"),
+        "p_route_accept": probability(route.get("accept")),
+        "p_route_correction": probability(route.get("correction")),
+        "p_route_manual": probability(route.get("manual")),
     }

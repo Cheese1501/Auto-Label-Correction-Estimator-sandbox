@@ -23,9 +23,10 @@ from uuid import uuid4
 
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from alce.service.inference import InferenceEngine
+from alce.service.schema import BinaryPrediction
 
 MAXIMUM_UPLOAD_BYTES = 25 * 1024 * 1024
 IMAGE_FORMATS = {"JPEG": ".jpg", "PNG": ".png"}
@@ -68,6 +69,8 @@ def create_app(
     experiments_directory: Path | None = None,
     web_directory: Path | None = None,
     cvat_enabled: bool = False,
+    jev_enabled: bool = False,
+    binary: bool = False,
 ) -> FastAPI:
     """`engine_loader` runs once at start-up (tests pass an engine with fake models)."""
     state: dict = {}
@@ -92,10 +95,12 @@ def create_app(
         return resolve_path("experiments")
 
     if web_directory is not None:
+        from alce.service.jev import WebJevReview
         from alce.service.web import ResearchData, create_web_router, cvat_availability
 
-        web_data = ResearchData(Path(web_directory), experiments())
-        app.include_router(create_web_router(web_data, cvat_enabled))
+        web_data = ResearchData(Path(web_directory), experiments(), binary=binary)
+        jev = WebJevReview(web_data) if jev_enabled else None
+        app.include_router(create_web_router(web_data, cvat_enabled, jev))
 
     @app.get("/health")
     def health() -> dict:
@@ -105,14 +110,24 @@ def create_app(
             "model_version": engine.model_version,
             "detector_version": engine.detector_version,
             "uses_dinov3": engine.dinov3_runner is not None,
+            "experiment_version": "v3" if binary else "legacy",
             **(
-                {"web_extensions": True, "cvat": cvat_availability(cvat_enabled)}
+                {
+                    "web_extensions": True,
+                    "cvat": cvat_availability(cvat_enabled),
+                    "jev": "Disabled"
+                    if jev is None
+                    else "Configured"
+                    if jev.configured()
+                    else "Unavailable",
+                    "jev_sends_image": jev.settings.send_image if jev is not None else False,
+                }
                 if web_directory is not None
                 else {}
             ),
         }
 
-    @app.post("/predict")
+    @app.post("/predict", response_model=BinaryPrediction if binary else None)
     def predict(
         image: Annotated[UploadFile, File(description="JPEG or PNG image")],
         image_id: Annotated[str | None, Form()] = None,
@@ -140,8 +155,17 @@ def create_app(
             raise HTTPException(400, "invalid image_id")
         identifier = image_id or safe_image_id(image.filename, "uploaded_image")
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / f"{identifier}{IMAGE_FORMATS[image_format]}"
-            path.write_bytes(content)
+            # PIL statistics, detector, browser and CVAT must share the same pixel axes.
+            # Leave ordinary files byte-for-byte intact. Normalize only oriented inputs.
+            with Image.open(io.BytesIO(content)) as decoded:
+                if decoded.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8):
+                    normalized = ImageOps.exif_transpose(decoded).convert("RGB")
+                    size = normalized.size
+                    path = Path(directory) / "image.png"
+                    normalized.save(path)
+                else:
+                    path = Path(directory) / ("image" + IMAGE_FORMATS[image_format])
+                    path.write_bytes(content)
             try:
                 answer = engine.predict(path, identifier, cost_profile)
             except (KeyError, FileNotFoundError) as error:
@@ -155,14 +179,18 @@ def create_app(
                     **answer,
                     "web_id": web_id,
                     "uses_dinov3": engine.dinov3_runner is not None,
-                    **prediction_difficulty(answer),
+                    **(
+                        {"estimated_object_count": answer["estimated_gt_count"]}
+                        if binary
+                        else prediction_difficulty(answer)
+                    ),
                 }
                 persist_prediction(web_data.uploads, web_id, path, answer, size)
             return answer
 
     if web_directory is not None:
 
-        @app.post("/web/predict")
+        @app.post("/web/predict", response_model=BinaryPrediction if binary else None)
         def web_predict(
             image: Annotated[UploadFile, File(description="JPEG or PNG image")],
             cost_profile: Annotated[str | None, Form()] = None,
@@ -172,6 +200,13 @@ def create_app(
     @app.get("/metrics")
     def metrics(split: SplitWithReport = "final_test") -> dict:
         try:
+            if binary:
+                report = experiments() / "v3" / split / "report.json"
+                if not report.is_file():
+                    raise FileNotFoundError(
+                        f"no evaluation for {split}: run python -m alce.evaluation.binary_v3"
+                    )
+                return json.loads(report.read_text(encoding="utf-8"))
             return read_metrics(experiments(), split)
         except FileNotFoundError as error:
             raise HTTPException(404, str(error)) from error

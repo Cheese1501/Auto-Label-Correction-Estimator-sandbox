@@ -1,9 +1,18 @@
 import type { ErrorKind, ImageResult, Level, Route } from '../types/domain'
 
 export const routeLabel: Record<Route, string> = {
+  AI_ASSISTED: 'AI hỗ trợ',
   ACCEPT: 'Giữ nguyên',
   CORRECTION: 'Sửa nhãn',
-  MANUAL: 'Gán lại',
+  MANUAL: 'Gán từ đầu',
+}
+
+// Full recommendation titles shown on the analysis card. Short forms stay in routeLabel.
+export const routeTitle: Record<Route, string> = {
+  AI_ASSISTED: 'Dùng nhãn AI và kiểm tra',
+  ACCEPT: 'Giữ nguyên nhãn AI',
+  CORRECTION: 'Sửa nhãn AI',
+  MANUAL: 'Gán nhãn từ đầu',
 }
 
 export const levelLabel: Record<Level, string> = {
@@ -13,8 +22,8 @@ export const levelLabel: Record<Level, string> = {
 }
 
 export const operationLabel = {
-  add: 'Thêm',
-  delete: 'Xóa',
+  add: 'Thêm khung',
+  delete: 'Xóa khung',
   resize: 'Chỉnh khung',
   relabel: 'Đổi nhãn',
 }
@@ -58,6 +67,10 @@ const traceSteps: Record<string, string> = {
 }
 
 const reasonLabels: Record<string, string> = {
+  ASSISTED_LOWER_COST: 'AI hỗ trợ ít tốn công hơn',
+  MANUAL_LOWER_COST: 'Gán từ đầu ít tốn công hơn',
+  EQUAL_COST_MANUAL: 'Chi phí dự kiến bằng nhau',
+  JEV_MANUAL_SELECTION: 'Đề xuất Jev đã được áp dụng',
   LOW_PREDICTED_RISK: 'Rủi ro lỗi dự đoán thấp',
   POSITIVE_EXPECTED_SAVING: 'Có lợi khi sửa nhãn',
   MANUAL_NOT_MORE_EXPENSIVE: 'Sửa nhãn không đủ lợi',

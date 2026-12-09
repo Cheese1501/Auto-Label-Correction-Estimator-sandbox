@@ -13,6 +13,19 @@ const apiErrors: Record<string, string> = {
   'CVAT did not confirm handoff. Check connectivity and retry the same selection.': 'CVAT chưa xác nhận đã nhận ảnh. Hãy kiểm tra kết nối và thử lại với cùng nhóm ảnh.',
   'Retry the original CVAT selection before merging batches.': 'Hãy gửi lại đúng nhóm ảnh ban đầu trước khi gộp lô.',
   'Retry the complete original CVAT selection.': 'Hãy thử lại với toàn bộ ảnh đã chọn ban đầu.',
+  'Jev review is disabled.': 'Máy chủ chưa bật đánh giá bằng Jev.',
+  'TypeSafe API key is missing.': 'Máy chủ chưa có khóa API TypeSafe.',
+  'Image or YOLO predictions are unavailable.': 'Không tìm thấy ảnh hoặc nhãn YOLO để gửi Jev.',
+  'Another Jev review is in progress.': 'Jev đang đánh giá một ảnh khác. Hãy đợi rồi thử lại.',
+  'Jev authentication failed.': 'TypeSafe không xác thực được khóa API.',
+  'Jev access was denied.': 'TypeSafe từ chối quyền truy cập. Hãy kiểm tra quyền dùng Jev và gửi ảnh.',
+  'The configured Jev model or endpoint is unavailable.': 'Không tìm thấy mô hình hoặc địa chỉ API Jev đã cấu hình.',
+  'Jev rate limit reached.': 'TypeSafe đang giới hạn số lượt gọi. Hãy thử lại sau.',
+  'Jev review timed out.': 'Jev phản hồi quá chậm. Hãy thử lại sau.',
+  'Jev did not return a usable review.': 'Chưa nhận được kết quả đánh giá từ Jev. Hãy thử lại.',
+  'Review this image with Jev again before applying its route.': 'Hãy đánh giá lại ảnh bằng Jev trước khi áp dụng đề xuất.',
+  'Jev did not select a definitive route.': 'Jev chưa chọn được một quyết định rõ ràng.',
+  'CVAT handoff has already started for this image.': 'Ảnh này đã bắt đầu được gửi sang CVAT nên không thể đổi cách phân luồng tại đây.',
 }
 
 function apiError(status: number, detail?: unknown) {
@@ -50,9 +63,17 @@ type Prediction = {
   timings_ms: Record<string, number>; uses_dinov3?: boolean; web_id?: string
   difficulty?: number | null; level?: Level | null
   n_predictions: number; estimated_object_count?: number | null; estimated_gt_count?: number | null
+  experiment_version?: string; cost_profile?: string; effort_ratio?: number | null
 }
-export type Health = { status: string; model_version: string; uses_dinov3: boolean; web_extensions?: boolean; cvat?: string }
+export type Health = {
+  status: string; model_version: string; uses_dinov3: boolean; web_extensions?: boolean; cvat?: string
+  jev?: 'Disabled' | 'Configured' | 'Unavailable'; jev_sends_image?: boolean
+  experiment_version?: string
+}
 const reasons: Record<string, string> = {
+  ASSISTED_LOWER_COST: 'Kiểm tra toàn ảnh với nhãn AI có chi phí dự kiến thấp hơn.',
+  MANUAL_LOWER_COST: 'Gán từ đầu có chi phí dự kiến thấp hơn.',
+  EQUAL_COST_MANUAL: 'Hai cách có chi phí dự kiến như nhau. Hệ thống chọn gán từ đầu.',
   LOW_PREDICTED_RISK: 'Nhãn AI đạt ngưỡng chất lượng và rủi ro của hệ thống.',
   POSITIVE_EXPECTED_SAVING: 'Giữ và sửa nhãn AI có chi phí ước tính thấp hơn gán lại từ đầu.',
   MANUAL_NOT_MORE_EXPENSIVE: 'Khoản tiết kiệm khi sửa nhãn thấp hơn ngưỡng phân luồng. Hệ thống chọn gán nhãn lại từ đầu.',
@@ -68,6 +89,7 @@ const jevStatusLabels: Record<string, string> = {
   called: 'Đã gọi Jev.',
   failed: 'Jev xử lý thất bại.',
   skipped: 'Bỏ qua Jev.',
+  'research only': 'Có thể dùng Jev để tham khảo trong nghiên cứu.',
 }
 const jevStatusLabel = (value: string) => jevStatusLabels[value.replaceAll('_', ' ')] ?? value
 
@@ -91,6 +113,7 @@ async function predict(file: File, health?: Health): Promise<ImageResult> {
     id: p.web_id ?? p.image_id, url: URL.createObjectURL(file), width, height, model: p.model_version,
     weather: 'Unknown', scene: 'Unknown', time: 'Unknown', latency: Object.values(p.timings_ms).reduce((a, b) => a + b, 0),
     predictedBoxCount: p.n_predictions, estimatedObjectCount: p.estimated_object_count ?? p.estimated_gt_count ?? null,
+    source: 'upload', experimentVersion: p.experiment_version, costProfile: p.cost_profile, effortRatio: p.effort_ratio,
     difficulty: p.difficulty ?? null, level: p.level ?? null, effort: manual && correction != null ? Math.min(1, correction / manual) : null,
     estimate: { quality: p.quality_score, correction, manual, risk: p.p_bad, route: p.route },
     operations: p.expected_errors, interval: low == null || high == null ? undefined : [low, high], intervalKind: 'delta',
@@ -169,7 +192,9 @@ export const liveApi = {
 function resolveImage(image: ImageResult) {
   return {
     ...image, url: base + image.url, thumbnail: image.thumbnail ? base + image.thumbnail : undefined,
-    explanation: explain(image.reasonCodes[0], image.estimate.route),
+    explanation: image.routingSource === 'jev'
+      ? 'Bạn đã chọn đề xuất phân luồng của Jev cho ảnh này.'
+      : explain(image.reasonCodes[0], image.estimate.route),
     uncertainty: uncertaintyLabels[image.uncertainty] ?? image.uncertainty,
     jev: { ...image.jev, reason: jevStatusLabel(image.jev.reason) },
     trace: image.trace.map(stage => stage.step === 'Jev' && stage.detail ? { ...stage, detail: jevStatusLabel(stage.detail) } : stage),

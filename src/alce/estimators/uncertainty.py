@@ -42,7 +42,8 @@ class ConformalInterval:
     def __call__(self, lower, upper) -> tuple[np.ndarray, np.ndarray]:
         lower = np.asarray(lower, dtype=np.float64)
         upper = np.asarray(upper, dtype=np.float64)
-        return lower - self.offset, upper + self.offset
+        offset = max(0.0, self.offset)
+        return np.minimum(lower, upper) - offset, np.maximum(lower, upper) + offset
 
     def to_dict(self) -> dict:
         return {
@@ -66,7 +67,8 @@ def fit_conformal_interval(lower, upper, observed, coverage: float) -> Conformal
         raise ValueError("lower, upper and observed need the same shape")
     # quantile crossing: order each pair before scoring
     lower, upper = np.minimum(lower, upper), np.maximum(lower, upper)
-    scores = np.maximum(lower - observed, observed - upper)
+    # Expansion-only CQR: an offset learned on broad intervals cannot invert narrow ones.
+    scores = np.maximum(0.0, np.maximum(lower - observed, observed - upper))
     return ConformalInterval(coverage, conformal_quantile(scores, coverage), len(scores))
 
 

@@ -11,10 +11,11 @@ import re
 from functools import cached_property, lru_cache
 from pathlib import Path
 from threading import Lock
+from typing import Annotated, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -24,7 +25,10 @@ from alce.configuration import load_configuration, read_environment_file, resolv
 from alce.data.prepare import relocate_image_paths
 from alce.data.schema import BDD_CLASSES
 from alce.matching.taxonomy import MatchingParameters, classify_operations
+from alce.routing.binary import ROUTES as BINARY_ROUTES
 from alce.routing.policy import REASON_ACCEPT, REASON_MANUAL_CHEAPER, REASON_POSITIVE_SAVING
+from alce.service.jev import WebJevReview
+from alce.service.schema import density_fields
 from alce.simulator.cost import ground_truth_count_from_operations
 
 LOG = logging.getLogger(__name__)
@@ -33,6 +37,9 @@ ROUTES = ("ACCEPT", "CORRECTION", "MANUAL")
 LEVELS = ("EASY", "MEDIUM", "HARD")
 SPLIT = "final_test"
 REASONS = {
+    "ASSISTED_LOWER_COST": "Reviewing the image with pre-labels has the lower estimated cost.",
+    "MANUAL_LOWER_COST": "Labeling from scratch has the lower estimated cost.",
+    "EQUAL_COST_MANUAL": "The estimated costs are equal. Label from scratch.",
     REASON_ACCEPT: "The pre-label meets the configured quality and risk policy.",
     REASON_POSITIVE_SAVING: (
         "Estimated correction savings exceed the routing margin. "
@@ -147,18 +154,23 @@ def _boxes(rows: pd.DataFrame, prediction: bool = False) -> list[dict]:
 
 
 class ResearchData:
-    def __init__(self, directory: Path, experiments: Path):
+    def __init__(self, directory: Path, experiments: Path, binary: bool = False):
         self.directory = directory
-        self.experiments = experiments / SPLIT
+        self.binary = binary
+        self.experiments = (experiments / "v3" if binary else experiments) / SPLIT
         self.uploads = directory / "web_uploads"
         self.batches = directory / "uploaded_batches"
         self.cvat_lock = Lock()
         self.assignments_file = self.batches / "web_assignments.json"
+        self.jev_routes_file = directory / "jev" / "web_routes.json"
 
     @cached_property
     def catalog(self) -> pd.DataFrame:
-        decisions = pd.read_parquet(self.directory / "decisions" / f"decisions_{SPLIT}.parquet")
-        manifest = pd.read_parquet(self.directory / "manifests" / "manifest.parquet")
+        decision_root = self.experiments.parent if self.binary else self.directory / "decisions"
+        decision_path = decision_root / f"decisions_{SPLIT}.parquet"
+        manifest_path = self.directory / "manifests" / "manifest.parquet"
+        decisions = pd.read_parquet(decision_path)
+        manifest = pd.read_parquet(manifest_path)
         manifest = manifest[manifest["split"] == SPLIT]
         folders = {
             split: resolve_path(f"bdd_images_{split}")
@@ -171,6 +183,29 @@ class ResearchData:
         frame = frame.assign(
             **difficulty_fields(frame["n_pred"], frame["expected_add"], frame["expected_delete"])
         )
+        if self.binary:
+            from alce.data.prepare import file_sha256
+
+            report = json.loads((self.experiments / "report.json").read_text(encoding="utf-8"))
+            if (
+                set(frame.index) != set(manifest.image_id)
+                or len(frame) != len(decisions)
+                or not decisions["model_version"].eq(report["model_version"]).all()
+                or not decisions["cost_profile"].eq(report["cost_profile"]).all()
+                or (
+                    report.get("decision_sha256")
+                    and file_sha256(decision_path) != report["decision_sha256"]
+                )
+                or (
+                    report.get("provenance")
+                    and file_sha256(manifest_path) != report["provenance"]["manifest_sha256"]
+                )
+            ):
+                raise ValueError("V3 catalog and evaluation artifacts disagree")
+            frame = frame.assign(
+                **density_fields(frame["estimated_object_count"], report["density"]["scale"])
+            )
+            frame["uses_dinov3"] = "dinov3" in report["variant"]
         ratio = frame["cost_correction"] / frame["cost_manual"].where(frame["cost_manual"] > 0)
         frame["effort"] = ratio.clip(0, 1)
         frame["savings"] = 1 - ratio
@@ -178,11 +213,16 @@ class ResearchData:
 
     @cached_property
     def evidence(self) -> pd.DataFrame:
-        targets = pd.read_parquet(self.directory / "targets" / "targets.parquet").set_index(
-            "image_id"
+        path = (
+            self.experiments.parent / f"oracle_{SPLIT}.parquet"
+            if self.binary
+            else self.directory / "targets" / "targets.parquet"
         )
+        targets = pd.read_parquet(path).set_index("image_id")
         return self.catalog.join(
-            targets.drop(columns=["quality", "n_pred", "cost_profile"], errors="ignore"),
+            targets.drop(
+                columns=["quality", "n_pred", "cost_profile", "oracle_route_v3"], errors="ignore"
+            ),
             how="inner",
         )
 
@@ -204,6 +244,27 @@ class ResearchData:
             return {}
         return json.loads(self.assignments_file.read_text(encoding="utf-8"))
 
+    def jev_routes(self) -> dict:
+        if self.binary:
+            return {}
+        try:
+            return json.loads(self.jev_routes_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    def save_jev_route(self, image_id: str, model: str, route: str | None) -> None:
+        routes = self.jev_routes()
+        if route is None:
+            if image_id not in routes:
+                return
+            del routes[image_id]
+        else:
+            routes[image_id] = {"model": model, "route": route}
+        self.jev_routes_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.jev_routes_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(routes), encoding="utf-8")
+        temporary.replace(self.jev_routes_file)
+
     def cvat_status(self, image_id: str, assignments: dict) -> dict:
         group = assignments.get(image_id)
         if not group:
@@ -217,15 +278,25 @@ class ResearchData:
         task, job = mapping["task_id"], mapping["job_id"]
         return {
             "status": "SYNCED",
+            **(
+                {"workflowStatus": mapping["business_status"]}
+                if self.binary and "business_status" in mapping
+                else {}
+            ),
             "taskId": task,
             "jobId": job,
             "url": f"{cvat['url']}/tasks/{task}/jobs/{job}",
         }
 
     def uploaded_keys(self) -> list[str]:
-        return [
+        keys = [
             path.parent.name for path in sorted(self.uploads.glob("*/batch.json"), reverse=True)
         ]
+        if self.binary:
+            keys = [
+                key for key in keys if self.upload(key)["answer"].get("experiment_version") == "v3"
+            ]
+        return keys
 
     def upload(self, image_id: str) -> dict:
         if not re.fullmatch(r"upload-[a-f0-9]{32}", image_id):
@@ -250,8 +321,11 @@ class ResearchData:
             )
         return path
 
-    def item(self, row: pd.Series, cvat: dict, details: bool = False) -> dict:
+    def item(
+        self, row: pd.Series, cvat: dict, details: bool = False, jev_route: dict | None = None
+    ) -> dict:
         key = row["image_id"]
+        applied = jev_route is not None and jev_route["model"] == row["model_version"]
         low, high = scalar(row["delta_low"]), scalar(row["delta_high"])
         reason = str(row["reason"])
         triggered = bool(row["called_jev"])
@@ -261,7 +335,7 @@ class ResearchData:
             "correction": scalar(row["cost_correction"]),
             "manual": scalar(row["cost_manual"]),
             "risk": scalar(row["p_bad"]),
-            "route": row["route"],
+            "route": jev_route["route"] if applied else row["route"],
         }
         url = f"/web/assets/{key}"
         item = {
@@ -271,6 +345,12 @@ class ResearchData:
             "width": int(row["width"]),
             "height": int(row["height"]),
             "model": row["model_version"],
+            "source": "upload" if key.startswith("upload-") else "bdd100k",
+            "experimentVersion": scalar(row.get("experiment_version")),
+            "costProfile": scalar(row.get("cost_profile")),
+            "effortRatio": cost["correction"] / cost["manual"]
+            if cost["correction"] is not None and cost["manual"]
+            else None,
             "weather": scalar(row["weather"]) or "Unknown",
             "time": scalar(row["time_of_day"]) or "Unknown",
             "scene": scalar(row["scene"]) or "Unknown",
@@ -281,12 +361,14 @@ class ResearchData:
             "level": scalar(row["level"]),
             "effort": scalar(row["effort"]),
             "estimate": cost,
+            "baseRoute": row["route"],
+            "routingSource": "jev" if applied else "base",
             "operations": {op: scalar(row[f"expected_{op}"]) for op in OPS},
             "intervalKind": "delta",
-            "reasonCodes": [reason],
-            "explanation": REASONS.get(
-                reason, f"The stored routing policy selected {row['route']}."
-            ),
+            "reasonCodes": ["JEV_MANUAL_SELECTION" if applied else reason],
+            "explanation": "The reviewer selected the route proposed by Jev."
+            if applied
+            else REASONS.get(reason, f"The stored routing policy selected {row['route']}."),
             "uncertainty": "Unavailable"
             if low is None or high is None
             else "Cost comparison crosses zero"
@@ -304,7 +386,7 @@ class ResearchData:
                 for step in (
                     "Image",
                     "YOLO26s"
-                    if key.startswith("upload-") and not row.get("uses_dinov3")
+                    if (self.binary or key.startswith("upload-")) and not row.get("uses_dinov3")
                     else "YOLO26s + DINOv3",
                     "LightGBM",
                     "Uncertainty Gate",
@@ -312,7 +394,7 @@ class ResearchData:
                     "Fusion Model",
                     "Decision Engine",
                 )
-                if step != "Uncertainty Gate" or not key.startswith("upload-")
+                if step != "Uncertainty Gate" or self.binary or not key.startswith("upload-")
             ],
             "predictions": [],
             "cvat": cvat,
@@ -323,13 +405,18 @@ class ResearchData:
             self.overlays(key, item)
         return item
 
-    def overlays(self, image_id: str, item: dict) -> None:
+    def prelabels(self, image_id: str) -> list[dict]:
         if image_id.startswith("upload-"):
             answer = self.upload(image_id)["answer"]
-            item["predictions"] = [
-                {"label": b["class_name"], "xyxy": b["box_xyxy"], "confidence": b["confidence"]}
+            return [
+                {"label": b["class_name"], "xyxy": b["box_xyxy"], "confidence": b.get("confidence")}
                 for b in answer["prelabels"]
             ]
+        return _boxes(self.predictions.loc[image_id:image_id], prediction=True)
+
+    def overlays(self, image_id: str, item: dict) -> None:
+        if image_id.startswith("upload-"):
+            item["predictions"] = self.prelabels(image_id)
             return
         predictions = self.predictions.loc[image_id:image_id]
         item["predictions"] = _boxes(predictions, prediction=True)
@@ -358,12 +445,14 @@ class ResearchData:
             "operations": {op: int(proxy[f"n_{op}"]) for op in OPS},
             "correction": float(proxy["proxy_corr"]),
             "manual": float(proxy["proxy_manual"]),
-            "route": proxy["oracle_route"],
+            "route": proxy["oracle_route_v3" if self.binary else "oracle_route"],
         }
 
     def uploaded_row(self, key: str) -> pd.Series:
         upload = self.upload(key)
         p = upload["answer"]
+        if self.binary and p.get("experiment_version") != "v3":
+            raise HTTPException(404, "Image not found.")
         corr, manual = p["proxy_correction_seconds"], p["proxy_manual_seconds"]
         ratio = corr / manual if manual and corr is not None else None
         low, high = p["proxy_delta_interval_90"]
@@ -378,6 +467,8 @@ class ResearchData:
                 "n_pred": p["n_predictions"],
                 **prediction_difficulty(p),
                 "model_version": p["model_version"],
+                "experiment_version": p.get("experiment_version"),
+                "cost_profile": p.get("cost_profile"),
                 "latency": sum(p["timings_ms"].values()),
                 "uses_dinov3": p.get("uses_dinov3"),
                 "quality": p["quality_score"],
@@ -426,19 +517,14 @@ class ResearchData:
                 remaining = ids
 
             sources = []
+            jev_routes = self.jev_routes()
             for key in remaining:
                 path = self.asset(key)
                 row = self.uploaded_row(key) if key.startswith("upload-") else self.catalog.loc[key]
-                item = self.item(row, UNSYNCED)
-                if key.startswith("upload-"):
-                    item["predictions"] = [
-                        {"label": b["class_name"], "xyxy": b["box_xyxy"]}
-                        for b in self.upload(key)["answer"]["prelabels"]
-                    ]
-                else:
-                    frame = self.predictions
-                    rows = frame.loc[key:key]
-                    item["predictions"] = _boxes(rows, prediction=True)
+                item = self.item(row, UNSYNCED, jev_route=jev_routes.get(key))
+                item["predictions"] = (
+                    [] if item["estimate"]["route"] == "MANUAL" else self.prelabels(key)
+                )
                 sources.append((path, item))
 
             batch_id = "web-" + hashlib.sha256("\n".join(remaining).encode()).hexdigest()[:19]
@@ -490,7 +576,17 @@ def thumbnail_bytes(path: Path, modified: int) -> bytes:
     return buffer.getvalue()
 
 
-def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
+class JevReviewRequest(BaseModel):
+    confirmed: Literal[True]
+
+
+class JevRouteRequest(BaseModel):
+    review_id: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None
+
+
+def create_web_router(
+    data: ResearchData, cvat_enabled: bool, jev: WebJevReview | None = None
+) -> APIRouter:
     router = APIRouter(prefix="/web")
 
     def catalog() -> pd.DataFrame:
@@ -501,6 +597,18 @@ def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
                 404,
                 "Offline manifest or decisions missing. Upload an image or build the artifacts.",
             ) from error
+        except ValueError as error:
+            raise HTTPException(
+                409, "Offline evaluation artifacts disagree. Rebuild the report."
+            ) from error
+
+    def image_row(image_id: str) -> pd.Series:
+        if image_id.startswith("upload-"):
+            return data.uploaded_row(image_id)
+        frame = catalog()
+        if image_id not in frame.index:
+            raise HTTPException(404, "Image not found.")
+        return frame.loc[image_id]
 
     @router.get("/images")
     def browse(
@@ -541,10 +649,24 @@ def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
                 "scene": "scene",
             }.items()
         }
+        jev_routes = data.jev_routes()
+        active_routes = {
+            key: selection["route"]
+            for key, selection in jev_routes.items()
+            if key in frame.index and frame.at[key, "model_version"] == selection["model"]
+        }
+        effective_route = frame["route"]
+        if active_routes:
+            effective_route = (
+                frame["image_id"].map(active_routes).astype("string").fillna(frame["route"])
+            )
         mask = frame["image_id"].str.contains(search.strip(), case=False, regex=False)
+        if route:
+            if route not in (BINARY_ROUTES if data.binary else ROUTES):
+                raise HTTPException(422, "Unsupported route filter.")
+            mask &= effective_route.eq(route)
         for column, value in {
             "level": level,
-            "route": route,
             "weather": weather,
             "time_of_day": time,
             "scene": scene,
@@ -568,11 +690,14 @@ def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
                 if data.cvat_status(key, assignments)["status"] == "SYNCED"
             }
             result = result[result.index.isin(synced) == (cvat == "SYNCED")]
-        if sort in SORT_COLUMNS:
+        if sort == "route":
+            order = effective_route.loc[result.index].sort_values(ascending=not desc, kind="stable")
+            result = result.loc[order.index]
+        elif sort in SORT_COLUMNS:
             result = result.sort_values(SORT_COLUMNS[sort], ascending=not desc, kind="stable")
         return {
             "items": [
-                data.item(row, data.cvat_status(key, assignments))
+                data.item(row, data.cvat_status(key, assignments), jev_route=jev_routes.get(key))
                 for key, row in result.iloc[page * size : (page + 1) * size].iterrows()
             ],
             "total": len(result),
@@ -581,14 +706,12 @@ def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
 
     @router.get("/images/{image_id}")
     def image(image_id: str) -> dict:
-        if image_id.startswith("upload-"):
-            row = data.uploaded_row(image_id)
-        else:
-            frame = catalog()
-            if image_id not in frame.index:
-                raise HTTPException(404, "Image not found.")
-            row = frame.loc[image_id]
-        return data.item(row, data.cvat_status(image_id, data.assignments()), details=True)
+        return data.item(
+            image_row(image_id),
+            data.cvat_status(image_id, data.assignments()),
+            details=True,
+            jev_route=data.jev_routes().get(image_id),
+        )
 
     @router.get("/assets/{image_id}")
     def asset(image_id: str, thumbnail: bool = False):
@@ -631,7 +754,39 @@ def create_web_router(data: ResearchData, cvat_enabled: bool) -> APIRouter:
 
     @router.get("/evaluation")
     def evaluation() -> dict:
+        if data.binary:
+            try:
+                return json.loads((data.experiments / "report.json").read_text(encoding="utf-8"))
+            except FileNotFoundError as error:
+                raise HTTPException(404, "no evaluation for final_test") from error
         return research_report(data)
+
+    @router.post("/jev/{image_id}")
+    def review_with_jev(image_id: str, body: JevReviewRequest, request: Request) -> dict:
+        # Require a JSON request so a cross-site form cannot trigger a paid call on localhost.
+        if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
+            raise HTTPException(415, "Jev review requires JSON.")
+        if jev is None:
+            raise HTTPException(503, "Jev review is disabled.")
+        return jev.review(image_id)
+
+    @router.post("/jev/{image_id}/route")
+    def set_jev_route(image_id: str, body: JevRouteRequest, request: Request) -> dict:
+        if data.binary:
+            raise HTTPException(409, "Jev routing is available only in the historical workflow.")
+        if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
+            raise HTTPException(415, "Jev review requires JSON.")
+        if body.review_id is not None and jev is None:
+            raise HTTPException(503, "Jev review is disabled.")
+        with data.cvat_lock:
+            if image_id in data.assignments():
+                raise HTTPException(409, "CVAT handoff has already started for this image.")
+            row = image_row(image_id)
+            route = (
+                jev.reviewed_route(image_id, body.review_id) if body.review_id is not None else None
+            )
+            data.save_jev_route(image_id, row["model_version"], route)
+            return {"route": route or row["route"], "routingSource": "jev" if route else "base"}
 
     return router
 

@@ -19,7 +19,14 @@ def enforce_count_consistency(counts: dict[str, np.ndarray], n_pred) -> dict[str
     if missing:
         raise ValueError(f"missing counts {sorted(missing)}")
     n_pred = np.asarray(n_pred, dtype=np.float64)
-    delete = np.clip(np.asarray(counts["delete"], np.float64), 0.0, n_pred)
+    counts = {name: np.asarray(value, np.float64) for name, value in counts.items()}
+    if not np.isfinite(n_pred).all() or (n_pred < 0).any():
+        raise ValueError("prelabel count must be finite and nonnegative")
+    if any(
+        value.shape != n_pred.shape or not np.isfinite(value).all() for value in counts.values()
+    ):
+        raise ValueError("count heads must be finite and aligned with the prelabel count")
+    delete = np.clip(counts["delete"], 0.0, n_pred)
     expected_matched = n_pred - delete
     return {
         "add": np.clip(np.asarray(counts["add"], np.float64), 0.0, None),

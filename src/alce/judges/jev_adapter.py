@@ -118,7 +118,13 @@ class JevClient:
             else:
                 if code == 200:
                     latency = (time.perf_counter() - start) * 1000
-                    return "ok", json.loads(content), latency
+                    try:
+                        response = json.loads(content)
+                    except (ValueError, UnicodeError):
+                        return "error:invalid_json", None, latency
+                    if not isinstance(response, dict):
+                        return "error:invalid_answers", None, latency
+                    return "ok", response, latency
                 status = f"error:{code}"
                 if code not in RETRYABLE_STATUS:
                     break
@@ -131,6 +137,18 @@ class JevClient:
                     delay = self.settings.backoff_seconds * 2**attempt
                 self.sleep(delay)
         return status, None, (time.perf_counter() - start) * 1000
+
+    def judgment_key(self, image_sha256: str, boxes: list[dict], base_scores: dict | None) -> str:
+        settings = self.settings
+        return request_hash(
+            image_sha256,
+            boxes,
+            template_hash(settings.many_missing_threshold, settings.send_image),
+            settings.model,
+            settings.send_image,
+            settings.include_base_scores,
+            base_scores,
+        )
 
     def evaluate(
         self,
@@ -145,18 +163,13 @@ class JevClient:
         settings = self.settings
         boxes = box_summary(boxes_xyxy, class_ids, confidences)
         sent_scores = base_scores if settings.include_base_scores else None
-        key = request_hash(
-            image_sha256,
-            boxes,
-            template_hash(settings.many_missing_threshold, settings.send_image),
-            settings.model,
-            settings.send_image,
-            settings.include_base_scores,
-            sent_scores,
-        )
+        key = self.judgment_key(image_sha256, boxes, sent_scores)
         cached = self.cache.get(key)
         if cached is not None:
-            return {**cached, "from_cache": True}
+            result = {**cached, "image_id": image_id, "from_cache": True}
+            if cached["image_id"] != image_id:
+                self.cache.append(result)
+            return result
         image_base64, image_size = None, None
         if settings.send_image:
             with Image.open(image_path) as image:
@@ -183,8 +196,12 @@ class JevClient:
             "send_image": settings.send_image,
             "include_base_scores": settings.include_base_scores,
         }
-        judgments = normalize_answers((response or {}).get("answers") or {})
-        if status == "ok" and all(value is None for value in judgments.values()):
+        try:
+            judgments = normalize_answers((response or {}).get("answers"))
+        except ValueError:
+            record["status"] = "error:invalid_answers"
+            judgments = dict.fromkeys(JUDGMENT_FIELDS)
+        if record["status"] == "ok" and all(value is None for value in judgments.values()):
             record["status"] = "error:empty_answers"
         record["normalized_judgments"] = (
             judgments if record["status"] == "ok" else dict.fromkeys(JUDGMENT_FIELDS)

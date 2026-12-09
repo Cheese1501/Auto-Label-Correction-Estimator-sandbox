@@ -90,6 +90,10 @@ def classify_operations(
     parameters: MatchingParameters,
 ) -> OperationResult:
     predicted, ground_truth = as_boxes(predicted_boxes), as_boxes(ground_truth_boxes)
+    predicted_classes, ground_truth_classes = (
+        np.asarray(predicted_classes),
+        np.asarray(ground_truth_classes),
+    )
     if len(predicted) != len(predicted_classes) or len(ground_truth) != len(ground_truth_classes):
         raise ValueError("box and class lengths differ")
     iou = pairwise_iou(predicted, ground_truth)
@@ -214,6 +218,10 @@ def classify_severe_errors(
 ) -> SevereErrorResult:
     """Severe errors among the operations of `classify_operations` (same matching)."""
     predicted, ground_truth = as_boxes(predicted_boxes), as_boxes(ground_truth_boxes)
+    predicted_classes, ground_truth_classes = (
+        np.asarray(predicted_classes),
+        np.asarray(ground_truth_classes),
+    )
     ground_truth_matters = parameters.matters(ground_truth, ground_truth_classes)
     predicted_matters = parameters.matters(predicted, predicted_classes)
     severe_count = 0

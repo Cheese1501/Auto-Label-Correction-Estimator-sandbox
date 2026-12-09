@@ -15,16 +15,18 @@ import json
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from PIL import Image
 
-from alce.data.schema import BDD_CLASSES
+from alce.data.schema import bdd_class_name
 from alce.estimators.estimator import ImageEstimator
+from alce.estimators.uncertainty import ConformalInterval
 from alce.features.extract import build_feature_frame
+from alce.routing.binary import EXPERIMENT_VERSION, BinaryRoutingPolicy, uncertainty_status
 from alce.routing.decide import build_decisions, final_estimates
 from alce.routing.policy import RoutingPolicy, locked_routing_policy
 from alce.simulator.cost import CostProfile, load_cost_profile
@@ -68,12 +70,13 @@ class InferenceEngine:
         self,
         detector: Detector,
         estimator: ImageEstimator,
-        policy: RoutingPolicy,
+        policy: RoutingPolicy | BinaryRoutingPolicy,
         model_version: str,
         detector_version: str,
         settings: ServingSettings,
         dinov3_runner: Callable | None = None,
         cost_profile_loader: Callable[[str], CostProfile] = load_cost_profile,
+        density_scale: float | None = None,
     ):
         if any(group in estimator.feature_groups for group in DINOV3_GROUPS) and not dinov3_runner:
             raise ValueError("the locked estimator uses DINOv3 features: a runner is required")
@@ -85,6 +88,7 @@ class InferenceEngine:
         self.settings = settings
         self.dinov3_runner = dinov3_runner
         self.cost_profile_loader = cost_profile_loader
+        self.density_scale = density_scale
         self._lock = threading.Lock()  # one image at a time on the shared GPU models
 
     @classmethod
@@ -93,18 +97,34 @@ class InferenceEngine:
         device: str = "cpu",
         detector: Detector | None = None,
         dinov3_runner: Callable | None = None,
+        legacy: bool = False,
     ) -> InferenceEngine:
         """Load the locked artifacts from configs/paths.yaml locations."""
         from alce.configuration import resolve_path
 
-        locked_path = resolve_path("models") / "policy" / "locked_policy.json"
+        locked_path = (
+            resolve_path("models")
+            / "policy"
+            / ("locked_policy.json" if legacy else "binary_v3.json")
+        )
         if not locked_path.is_file():
-            raise FileNotFoundError(f"{locked_path} missing: run tune-gate and calibrate first")
+            command = "tune-gate and calibrate" if legacy else "python -m alce.evaluation.binary_v3"
+            raise FileNotFoundError(f"{locked_path} missing: run {command} first")
         locked = json.loads(locked_path.read_text(encoding="utf-8"))
         variant = locked["variant"]
-        estimator = ImageEstimator.load(
-            resolve_path("models") / "estimator" / variant / "estimator.pkl"
-        )
+        estimator_path = resolve_path("models") / "estimator" / variant / "estimator.pkl"
+        provenance = locked.get("provenance", {})
+        if provenance:
+            from alce.detectors.infer import verify_weight_checksum
+
+            verify_weight_checksum(estimator_path, provenance["estimator_sha256"])
+            if detector is None:
+                verify_weight_checksum(
+                    resolve_path("detector_weights"), provenance["detector_sha256"]
+                )
+        estimator = ImageEstimator.load(estimator_path)
+        if not legacy:
+            estimator.delta_interval = ConformalInterval.from_dict(locked["delta_interval"])
         detector_version = getattr(detector, "detector_version", "injected")
         if detector is None:
             from alce.detectors.infer import PredictionSettings, YoloDetector
@@ -124,11 +144,15 @@ class InferenceEngine:
         return cls(
             detector,
             estimator,
-            locked_routing_policy(locked),  # base model only: needs the base check
-            model_version=f"{variant}@{locked['locked_at']}",
+            locked_routing_policy(locked) if legacy else BinaryRoutingPolicy(),
+            model_version=f"{variant}@{locked['locked_at'] if legacy else EXPERIMENT_VERSION}",
             detector_version=detector_version,
-            settings=ServingSettings.from_configuration(),
+            settings=replace(
+                ServingSettings.from_configuration(),
+                with_dense="dinov3_dense" in estimator.feature_groups,
+            ),
             dinov3_runner=dinov3_runner,
+            density_scale=None if legacy else locked["density"]["scale"],
         )
 
     def predict(
@@ -177,7 +201,55 @@ class InferenceEngine:
             ).iloc[0]
             timings["estimator_and_policy_ms"] = (time.perf_counter() - start) * 1000
         prelabels = predictions[predictions["is_prelabel"]]
-        return response_body(decision, estimates.iloc[0], prelabels, self.detector_version, timings)
+        answer = response_body(
+            decision, estimates.iloc[0], prelabels, self.detector_version, timings
+        )
+        if isinstance(self.policy, BinaryRoutingPolicy):
+            from alce.service.schema import BinaryPrediction, density_fields
+
+            assisted = estimates["cost_correction"].iat[0]
+            manual = estimates["cost_manual"].iat[0]
+            ratio = assisted / manual if manual > 0 else None
+            interval = [
+                float(value) if np.isfinite(value) else None
+                for value in (decision["delta_low"], decision["delta_high"])
+            ]
+            operations = {
+                name: float(decision[f"expected_{name}"])
+                for name in ("add", "delete", "resize", "relabel")
+            }
+            object_count = float(estimates["estimated_gt_count"].iat[0])
+            del answer["proxy_accept_seconds"]
+            answer.update(
+                {
+                    "experiment_version": EXPERIMENT_VERSION,
+                    "assisted_cost_seconds": float(assisted),
+                    "manual_cost_seconds": float(manual),
+                    "cost_difference_seconds": float(manual - assisted),
+                    "cost_difference_interval_90": interval,
+                    "proxy_correction_seconds": float(assisted),
+                    "proxy_manual_seconds": float(manual),
+                    "proxy_delta_seconds": float(manual - assisted),
+                    "proxy_delta_interval_90": interval,
+                    "expected_errors": operations,
+                    "estimated_gt_count": object_count,
+                    "effort_ratio": float(ratio) if ratio is not None else None,
+                    "effort_score": float(min(1, ratio)) if ratio is not None else None,
+                    "uncertainty": uncertainty_status(*interval).item(),
+                    "reason_codes": [answer["reason"]],
+                    "decision_explanation": {
+                        "ASSISTED_LOWER_COST": "Reviewing the image with AI labels costs less.",
+                        "MANUAL_LOWER_COST": "Labeling from scratch costs less.",
+                        "EQUAL_COST_MANUAL": "The estimated costs are equal. Label from scratch.",
+                    }[answer["reason"]],
+                    "operations_source": "estimated",
+                    "fusion_enabled": False,
+                    "jev_status": "research_only",
+                    **density_fields(object_count, self.density_scale),
+                }
+            )
+            answer = BinaryPrediction.model_validate(answer).model_dump(mode="json")
+        return answer
 
 
 def yolo_device_of(device: str) -> str:
@@ -189,7 +261,7 @@ def yolo_device_of(device: str) -> str:
 
 def _number(value) -> float | None:
     value = float(value)
-    return None if np.isnan(value) else round(value, 4)
+    return round(value, 4) if np.isfinite(value) else None
 
 
 def response_body(
@@ -229,9 +301,9 @@ def response_body(
         "detector_version": detector_version,
         "prelabels": [
             {
-                "class_name": BDD_CLASSES[int(row.class_id)],
+                "class_name": bdd_class_name(row.class_id),
                 "confidence": round(float(row.confidence), 4),
-                "box_xyxy": [round(float(value), 1) for value in (row.x1, row.y1, row.x2, row.y2)],
+                "box_xyxy": [float(value) for value in (row.x1, row.y1, row.x2, row.y2)],
             }
             for row in prelabels.itertuples()
         ],

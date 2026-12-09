@@ -7,6 +7,8 @@ global + dense columns. Features never read GT or targets.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -141,18 +143,44 @@ def extract_features(
     manifest_rows = manifest_rows.sort_values("image_id").reset_index(drop=True)
     feature_version = feature_version_of(dinov3_cache_key, dinov3_runner is not None, with_dense)
     part_files = []
+    stable_predictions = (
+        predictions.sort_values(["image_id", "pred_id"])
+        if "pred_id" in predictions
+        else predictions
+    )
+    hashes_by_image = pd.util.hash_pandas_object(stable_predictions, index=False).to_numpy()
+    hashes_by_image = pd.Series(hashes_by_image, index=stable_predictions["image_id"])
     for part_index, start in enumerate(range(0, len(manifest_rows), rows_per_part)):
+        part_rows = manifest_rows.iloc[start : start + rows_per_part]
+        manifest_columns = [
+            name
+            for name in ("image_id", "sha256", "width", "height", "scene", "weather", "time_of_day")
+            if name in part_rows
+        ]
+        source = hashlib.sha256(
+            pd.util.hash_pandas_object(part_rows[manifest_columns], index=False)
+            .to_numpy()
+            .tobytes()
+        )
+        source.update(
+            hashes_by_image[hashes_by_image.index.isin(part_rows.image_id)].to_numpy().tobytes()
+        )
+        source.update(
+            json.dumps([prelabel_threshold, include_metadata, context_ring_patches]).encode()
+        )
+        fingerprint = source.hexdigest()
         part_file = output_directory / f"part-{part_index:05d}.parquet"
         part_files.append(part_file)
         if part_file.exists():
-            existing_version = parquet.read_schema(part_file).metadata.get(b"feature_version")
-            if existing_version and existing_version.decode() != feature_version:
+            metadata = parquet.read_schema(part_file).metadata or {}
+            if (
+                metadata.get(b"feature_version") != feature_version.encode()
+                or metadata.get(b"input_fingerprint") != fingerprint.encode()
+            ):
                 raise ValueError(
-                    f"{part_file} was built with {existing_version.decode()}, now "
-                    f"{feature_version}: remove the directory to rebuild"
+                    f"{part_file}: incompatible feature cache; choose a new output directory"
                 )
             continue
-        part_rows = manifest_rows.iloc[start : start + rows_per_part]
         frame = build_feature_frame(
             part_rows,
             predictions,
@@ -165,7 +193,12 @@ def extract_features(
         )
         frame.insert(1, "feature_version", feature_version)
         table = pa.Table.from_pandas(frame, preserve_index=False)
-        table = table.replace_schema_metadata({"feature_version": feature_version})
+        table = table.replace_schema_metadata(
+            {
+                "feature_version": feature_version,
+                "input_fingerprint": fingerprint,
+            }
+        )
         temporary = part_file.with_suffix(".tmp")
         parquet.write_table(table, temporary)
         temporary.replace(part_file)
@@ -181,6 +214,8 @@ def read_features(directory: Path) -> pd.DataFrame:
     frame = pd.concat([parquet.read_table(file).to_pandas() for file in files], ignore_index=True)
     if frame["image_id"].duplicated().any():
         raise ValueError(f"duplicated image ids in {directory}")
+    if frame["feature_version"].isna().any() or frame["feature_version"].nunique() != 1:
+        raise ValueError(f"mixed or missing feature versions in {directory}")
     return frame
 
 

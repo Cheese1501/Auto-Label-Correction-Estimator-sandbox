@@ -99,6 +99,8 @@ class FeaturePreprocessor:
     def fit(self, frame: pd.DataFrame) -> FeaturePreprocessor:
         from sklearn.decomposition import PCA
 
+        if frame.columns.has_duplicates:
+            raise ValueError("duplicate feature columns")
         columns = columns_of_groups(frame.columns, self.feature_groups)
         if not columns:
             raise ValueError(f"no feature columns for groups {self.feature_groups}")
@@ -130,7 +132,18 @@ class FeaturePreprocessor:
         return names
 
     def _raw_transform(self, frame: pd.DataFrame) -> np.ndarray:
+        if frame.columns.has_duplicates:
+            raise ValueError("duplicate feature columns")
+        expected = set(self.scalar_columns).union(*self.embedding_blocks.values())
+        actual = set(columns_of_groups(frame.columns, self.feature_groups))
+        if actual != expected:
+            raise ValueError(
+                f"feature schema mismatch: missing={sorted(expected - actual)}, "
+                f"unexpected={sorted(actual - expected)}"
+            )
         parts = [frame[self.scalar_columns].to_numpy(np.float64)]
+        if np.isinf(parts[0]).any():
+            raise ValueError("infinite scalar feature")
         for prefix, pca in self.pcas.items():
             parts.append(pca.transform(frame[self.embedding_blocks[prefix]].to_numpy(np.float64)))
         return np.hstack(parts)

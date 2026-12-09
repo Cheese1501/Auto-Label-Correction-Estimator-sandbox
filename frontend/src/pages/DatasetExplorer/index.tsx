@@ -7,7 +7,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Loading, PageHeader, State } from '../../components/ui'
 import { useDataApi, useWorkspace } from '../../hooks/workspace'
 import { cvatApi } from '../../services/cvat'
-import { defaultFilters, levels, routes, type Filters, type ImageResult } from '../../types/domain'
+import { binaryRoutes, defaultFilters, levels, type Filters, type ImageResult } from '../../types/domain'
 import { csvDownload, number, percent, savings } from '../../utils/format'
 
 const open = (id: string) => '/analysis/' + encodeURIComponent(id)
@@ -35,6 +35,7 @@ export default function DatasetExplorer() {
   const cache = useQueryClient()
   const actual = params.size ? params : retained
   const filters = Object.fromEntries(Object.entries(defaultFilters).map(([key, val]) => [key, actual.get(key) ?? val])) as Filters
+  if (filters.route && !binaryRoutes.some(route => route === filters.route)) filters.route = ''
   const page = Math.max(0, Number(actual.get('page')) || 0)
   const rawSize = Number(actual.get('size'))
   const size = sizes.includes(rawSize) ? rawSize : 12
@@ -81,11 +82,11 @@ export default function DatasetExplorer() {
     { id: 'difficulty', header: 'Độ khó', cell: ({ row: { original: image } }) => <>{number(image.difficulty, 2)} {image.level && <Badge tone={image.level}>{levelLabel[image.level]}</Badge>}</> },
     { id: 'quality', header: 'Chất lượng', cell: ({ row }) => number(row.original.estimate.quality, 2) },
     { id: 'effort', header: 'Công sửa', cell: ({ row }) => number(row.original.effort, 2) },
-    { id: 'correction', header: 'Chi phí sửa', cell: ({ row }) => money(row.original.estimate.correction) },
-    { id: 'manual', header: 'Chi phí gán lại', cell: ({ row }) => money(row.original.estimate.manual) },
+    { id: 'correction', header: 'AI hỗ trợ', cell: ({ row }) => money(row.original.estimate.correction) },
+    { id: 'manual', header: 'Gán từ đầu', cell: ({ row }) => money(row.original.estimate.manual) },
     { id: 'savings', header: 'Tiết kiệm', cell: ({ row }) => percent(savings(row.original.estimate.correction, row.original.estimate.manual)) },
     { id: 'route', header: 'Quyết định', cell: ({ row }) => <Badge tone={row.original.estimate.route}>{routeLabel[row.original.estimate.route]}</Badge> },
-    { id: 'jev', header: 'Jev', cell: ({ row }) => row.original.jev.triggered ? 'Đã gọi' : 'Bỏ qua' },
+    { id: 'source', header: 'Nguồn', cell: ({ row }) => row.original.source === 'upload' ? 'Ảnh tải lên' : 'BDD100K' },
     { id: 'cvat', header: 'CVAT', cell: ({ row }) => row.original.cvat.status === 'SYNCED' ? 'Đã đồng bộ' : 'Chưa đồng bộ' },
   ]
   const table = useReactTable({ data: items, columns, getCoreRowModel: getCoreRowModel(), getRowId: image => image.id, manualSorting: true, manualPagination: true })
@@ -96,14 +97,16 @@ export default function DatasetExplorer() {
     <PageHeader title="Kho dữ liệu" subtitle="Duyệt ảnh đã phân tích, so sánh điểm và chọn ảnh để gửi sang CVAT." action={<Button onClick={() => exportRows.mutate()} disabled={exportRows.isPending || (!total && !selectedItems.length)}><Download size={16} />{exportRows.isPending ? 'Đang xuất…' : 'Xuất CSV'}</Button>} />
     <section className="panel filter-panel">
       <div className="filters"><label className="search"><Search size={16} /><input aria-label="Tìm theo mã ảnh" placeholder="Tìm theo mã ảnh…" value={filters.search} onChange={e => update({ search: e.target.value })} /></label>
-        {select('level', 'Độ khó', levels, levels.map(level => levelLabel[level]))}{select('route', 'Quyết định', routes, routes.map(route => routeLabel[route]))}
+        <div className="quick-routes" role="group" aria-label="Lọc theo phân luồng">
+          {(['', ...binaryRoutes] as const).map(route => <Button key={route} size="sm" variant={filters.route === route ? 'default' : 'outline'} aria-pressed={filters.route === route} onClick={() => update({ route })}>{route ? routeLabel[route] : 'Tất cả'}</Button>)}
+        </div>
         <Button aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><SlidersHorizontal size={16} /> Bộ lọc</Button>
         <Button variant="ghost" onClick={() => update(defaultFilters)}>Đặt lại</Button>
         <div className="view-toggle"><Button size="icon" variant={view === 'grid' ? 'outline' : 'ghost'} aria-label="Dạng lưới" aria-pressed={view === 'grid'} onClick={() => update({ view: 'grid' }, false)}><Grid2X2 size={16} /></Button><Button size="icon" variant={view === 'table' ? 'outline' : 'ghost'} aria-label="Dạng bảng" aria-pressed={view === 'table'} onClick={() => update({ view: 'table' }, false)}><List size={17} /></Button></div>
       </div>
       {advanced && <div className="advanced-filters">
         {select('weather', 'Thời tiết', query.data?.options.weather ?? [])}{select('time', 'Thời điểm', query.data?.options.time ?? [])}{select('scene', 'Bối cảnh', query.data?.options.scene ?? [])}
-        {select('jev', 'Trạng thái Jev', ['Triggered', 'Skipped'], ['Đã gọi', 'Bỏ qua'])}{select('cvat', 'Trạng thái CVAT', ['NOT_SYNCED', 'SYNCED'], ['Chưa đồng bộ', 'Đã đồng bộ'])}
+        {select('level', 'Độ khó', levels, levels.map(level => levelLabel[level]))}{select('cvat', 'Trạng thái CVAT', ['NOT_SYNCED', 'SYNCED'], ['Chưa chuyển', 'Đã chuyển'])}
         <div className="filter-range">{(['qualityMin', 'qualityMax', 'effortMin', 'effortMax'] as const).map(key => <label key={key}>{{ qualityMin: 'Chất lượng tối thiểu', qualityMax: 'Chất lượng tối đa', effortMin: 'Công sửa tối thiểu', effortMax: 'Công sửa tối đa' }[key]}<input type="number" min={0} max={1} step={.05} value={filters[key]} onChange={e => update({ [key]: e.target.value })} /></label>)}</div>
       </div>}
     </section>
@@ -119,10 +122,9 @@ export default function DatasetExplorer() {
       <div className="dataset-grid">{items.map(image => {
         const delta = savings(image.estimate.correction, image.estimate.manual)
         return <article className="panel dataset-card" key={image.id}><div className="dataset-photo"><Link to={open(image.id)}><img alt={'Cảnh giao thông ' + image.id} src={image.thumbnail ?? image.url} loading="lazy" /></Link><label className="select-card"><input type="checkbox" aria-label={'Chọn ảnh ' + image.id} checked={Boolean(selection[image.id])} onChange={e => selectRows([image], e.target.checked)} /></label><Badge tone={image.estimate.route}>{routeLabel[image.estimate.route]}</Badge></div>
-          <div className="dataset-body"><div className="dataset-card-heading"><Link to={open(image.id)}>{image.id}</Link>{image.level && <Badge tone={image.level}>{levelLabel[image.level]}</Badge>}</div>
+          <div className="dataset-body"><div className="dataset-card-heading"><Link to={open(image.id)} title={image.id}>{image.id.startsWith('upload-') ? image.id.slice(7, 19) : image.id}</Link><small>{image.source === 'upload' ? 'Ảnh tải lên' : 'BDD100K'}</small></div>
             <div className="mini-stats">{[['Độ khó', image.difficulty], ['Chất lượng', image.estimate.quality], ['Công sửa', image.effort]].map(([label, value]) => <div key={label}><small>{label}</small><b>{number(value as number | null, 2)}</b></div>)}</div>
-            <div className="mini-stats"><div><small>Sửa nhãn</small><b>{money(image.estimate.correction)}</b></div><div><small>Gán lại</small><b>{money(image.estimate.manual)}</b></div><div><small>{delta != null && delta < 0 ? 'Chi phí tăng thêm' : 'Tiết kiệm dự kiến'}</small><b>{percent(delta == null ? null : Math.abs(delta))}</b></div></div>
-            <div className="dataset-status"><span>Jev {image.jev.triggered ? 'đã gọi' : 'bỏ qua'}</span><span>CVAT {image.cvat.status === 'SYNCED' ? 'đã đồng bộ' : 'chưa đồng bộ'}</span></div>
+            <div className="dataset-status"><span>{delta != null && delta < 0 ? 'AI tốn thêm' : 'AI tiết kiệm dự kiến'}</span><strong>{percent(delta == null ? null : Math.abs(delta))}</strong></div>
           </div></article>
       })}</div>}
     <div className="pagination"><label>Số ảnh mỗi trang <select value={size} onChange={e => update({ size: e.target.value })}>{sizes.map(item => <option key={item}>{item}</option>)}</select></label><div><span>Trang {page + 1} / {pageCount}</span><Button size="icon" aria-label="Trang trước" disabled={page <= 0} onClick={() => update({ page: page - 1 }, false)}><ChevronLeft size={17} /></Button><Button size="icon" aria-label="Trang sau" disabled={page + 1 >= pageCount} onClick={() => update({ page: page + 1 }, false)}><ChevronRight size={17} /></Button></div></div>

@@ -130,3 +130,5 @@ def test_extract_features_with_a_fake_dinov3_runner_resumes(tmp_path):
     assert len(frame) == 4
     assert len(columns_of_groups(frame.columns, ["dinov3_global"])) == 2 * 6 + 4
     assert len(columns_of_groups(frame.columns, ["dinov3_dense"])) == len(DENSE_STATISTIC_NAMES) + 6
+    with pytest.raises(ValueError, match="incompatible feature cache"):
+        extract_features(manifest, predictions.assign(confidence=0.9), **arguments)

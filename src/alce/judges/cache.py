@@ -55,7 +55,7 @@ class JudgmentCache:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record, sort_keys=True) + "\n")
-        if record.get("status") == "ok":
+        if record.get("status") == "ok" and not record.get("from_cache"):
             self.successful[record["request_hash"]] = record
 
 
@@ -86,7 +86,7 @@ def latest_judgments_by_image(
         if bool(record.get("include_base_scores", True)) != include_base_scores:
             continue
         previous = chosen.get(record["image_id"])
-        if previous is None or previous["status"] != "ok":
+        if record["status"] == "ok" or previous is None or previous["status"] != "ok":
             chosen[record["image_id"]] = record
     return chosen
 
@@ -95,6 +95,7 @@ def usage_summary(records: list[dict]) -> dict:
     """Call count, failure rate, latency and summed token usage of a set of Jev records."""
     import numpy as np
 
+    records = [record for record in records if not record.get("from_cache")]
     if not records:
         return {"call_count": 0}
     latencies = np.array([float(record.get("latency_ms") or 0.0) for record in records])

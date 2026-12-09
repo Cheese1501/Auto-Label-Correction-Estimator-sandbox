@@ -26,6 +26,14 @@ BDD_CLASSES = (
 )
 CLASS_ID_BY_NAME = {name: index for index, name in enumerate(BDD_CLASSES)}
 
+
+def bdd_class_name(class_id: int) -> str:
+    index = int(class_id)
+    if index != class_id or not 0 <= index < len(BDD_CLASSES):
+        raise ValueError(f"invalid BDD class id: {class_id!r}")
+    return BDD_CLASSES[index]
+
+
 SPLIT_NAMES = (
     "detector_train",
     "detector_val",

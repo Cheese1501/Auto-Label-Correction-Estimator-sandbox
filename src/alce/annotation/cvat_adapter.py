@@ -161,6 +161,8 @@ class CvatAdapter:
                 Path(path).name: image_id
                 for image_id, path in zip(plan.image_ids, plan.image_paths, strict=True)
             }
+            if sorted(Path(name).name for name in frame_names) != sorted(image_id_by_file_name):
+                raise RuntimeError(f"CVAT task {task.id} frame membership differs from the batch")
             frame_image_ids = [image_id_by_file_name[Path(name).name] for name in frame_names]
             if plan.import_prelabels:
                 self.import_predictions(task, frame_image_ids, prelabels, image_sizes)
@@ -184,7 +186,7 @@ class CvatAdapter:
         if ground_truth and not self.is_sandbox:
             raise PermissionError("GT may only be uploaded to the SIMULATED sandbox project")
         existing = task.get_annotations()
-        if existing.shapes:
+        if existing.shapes or getattr(existing, "tags", ()) or getattr(existing, "tracks", ()):
             return 0  # already imported (retry after a partial run): never duplicate boxes
         label_ids = {label.name: label.id for label in task.get_labels()}
         shapes = shapes_for_frames(frame_image_ids, boxes, image_sizes, label_ids)

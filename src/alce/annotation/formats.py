@@ -11,11 +11,22 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from alce.data.schema import BDD_CLASSES, ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL, ROUTES
+from alce.data.schema import (
+    BDD_CLASSES,
+    ROUTE_ACCEPT,
+    ROUTE_CORRECTION,
+    ROUTE_MANUAL,
+    ROUTES,
+    bdd_class_name,
+)
+from alce.routing.binary import AI_ASSISTED
+
+TASK_ROUTES = (*ROUTES, AI_ASSISTED)
 
 BUSINESS_STATUS = {
     ROUTE_ACCEPT: "auto_accepted_candidate",  # not reviewed by a person
     ROUTE_CORRECTION: "pending_correction",
+    AI_ASSISTED: "pending_assisted_review",
     ROUTE_MANUAL: "pending_manual",
 }
 TASK_NAME_PREFIX = "alce"
@@ -23,7 +34,7 @@ TASK_NAME_PREFIX = "alce"
 
 def task_name(batch_id: str, route: str, model_version: str) -> str:
     """Idempotency key: one task per (batch, route, model version)."""
-    if route not in ROUTES:
+    if route not in TASK_ROUTES:
         raise ValueError(f"unknown route {route}")
     return f"{TASK_NAME_PREFIX}-{batch_id}-{route.lower()}-{model_version}"
 
@@ -42,8 +53,12 @@ def plan_routed_tasks(
 ) -> list[RoutedTaskPlan]:
     """One task per non-empty route; MANUAL never gets pre-labels."""
     paths = dict(zip(manifest["image_id"], manifest["path"], strict=True))
+    if len(paths) != len(manifest) or decisions["image_id"].duplicated().any():
+        raise ValueError("CVAT requires exactly one record per stable image ID")
     plans = []
-    for route in ROUTES:
+    if not decisions["route"].isin(TASK_ROUTES).all():
+        raise ValueError("invalid route in CVAT assignment")
+    for route in TASK_ROUTES:
         image_ids = sorted(decisions.loc[decisions["route"] == route, "image_id"])
         if not image_ids:
             continue
@@ -65,6 +80,8 @@ def plan_routed_tasks(
 def rectangle_points(box_xyxy: Sequence[float], width: int, height: int) -> list[float]:
     """Pixel xyxy clipped to the image."""
     x1, y1, x2, y2 = (float(value) for value in box_xyxy)
+    if not np.isfinite([x1, y1, x2, y2]).all() or width <= 0 or height <= 0:
+        raise ValueError("CVAT requires finite box coordinates and positive image dimensions")
     return [
         float(np.clip(x1, 0, width)),
         float(np.clip(y1, 0, height)),
@@ -98,7 +115,7 @@ def shapes_for_frames(
                 {
                     "type": "rectangle",
                     "frame": frame_index,
-                    "label_id": label_ids[BDD_CLASSES[int(row.class_id)]],
+                    "label_id": label_ids[bdd_class_name(row.class_id)],
                     "points": points,
                 }
             )
@@ -197,6 +214,7 @@ def compare_round_trip(
     columns = ["class_name", "x1", "y1", "x2", "y2"]
     images = sorted(set(expected["file_name"]) | set(exported["file_name"]))
     count_mismatch, class_mismatch, largest_difference = [], [], 0.0
+    invalid_coordinates = []
     expected_groups = dict(tuple(expected.groupby("file_name")))
     exported_groups = dict(tuple(exported.groupby("file_name")))
     empty = expected.iloc[0:0]
@@ -210,10 +228,17 @@ def compare_round_trip(
             class_mismatch.append(image)
             continue
         if len(sent):
-            difference = np.abs(
-                sent[["x1", "y1", "x2", "y2"]].to_numpy(np.float64)
-                - back[["x1", "y1", "x2", "y2"]].to_numpy(np.float64)
-            ).max()
+            coords = ["x1", "y1", "x2", "y2"]
+            expected_boxes, exported_boxes = (
+                frame[coords].to_numpy(np.float64) for frame in (sent, back)
+            )
+            if any(
+                not np.isfinite(values).all() or not (values[:, :2] < values[:, 2:]).all()
+                for values in (expected_boxes, exported_boxes)
+            ):
+                invalid_coordinates.append(image)
+                continue
+            difference = np.abs(expected_boxes - exported_boxes).max()
             largest_difference = max(largest_difference, float(difference))
     return {
         "image_count": len(images),
@@ -221,8 +246,10 @@ def compare_round_trip(
         "boxes_exported": len(exported),
         "images_with_count_mismatch": count_mismatch,
         "images_with_class_mismatch": class_mismatch,
+        "images_with_invalid_coordinates": invalid_coordinates,
         "largest_coordinate_difference": largest_difference,
         "passed": not count_mismatch
         and not class_mismatch
+        and not invalid_coordinates
         and largest_difference <= tolerance_pixels,
     }

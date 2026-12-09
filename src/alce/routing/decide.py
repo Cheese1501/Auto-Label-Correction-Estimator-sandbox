@@ -13,6 +13,7 @@ import pyarrow as pa
 
 from alce.data.schema import DECISIONS_SCHEMA
 from alce.estimators.fusion import apply_fusion
+from alce.routing.binary import BinaryRoutingPolicy
 from alce.routing.policy import RoutingPolicy
 
 NOT_CALLED = "not_called"
@@ -44,9 +45,13 @@ def final_estimates(
 
 
 def build_decisions(
-    estimates: pd.DataFrame, policy: RoutingPolicy, model_version: str, cost_profile: str
+    estimates: pd.DataFrame,
+    policy: RoutingPolicy | BinaryRoutingPolicy,
+    model_version: str,
+    cost_profile: str,
 ) -> pd.DataFrame:
     routed = policy.decide(estimates)
+    cost_dtype = np.float64 if isinstance(policy, BinaryRoutingPolicy) else np.float32
     frame = pd.DataFrame(
         {
             "image_id": estimates["image_id"].to_numpy(),
@@ -60,10 +65,10 @@ def build_decisions(
             "p_critical_miss": estimates.get(
                 "p_critical_miss", pd.Series(np.nan, index=estimates.index)
             ).to_numpy(np.float32),
-            "cost_correction": estimates["cost_correction"].to_numpy(np.float32),
-            "cost_manual": estimates["cost_manual"].to_numpy(np.float32),
-            "delta_low": estimates["delta_low"].to_numpy(np.float32),
-            "delta_high": estimates["delta_high"].to_numpy(np.float32),
+            "cost_correction": estimates["cost_correction"].to_numpy(cost_dtype),
+            "cost_manual": estimates["cost_manual"].to_numpy(cost_dtype),
+            "delta_low": estimates["delta_low"].to_numpy(cost_dtype),
+            "delta_high": estimates["delta_high"].to_numpy(cost_dtype),
             "ood_score": estimates["ood_score"].to_numpy(np.float32),
             "route": routed["route"].to_numpy(),
             "called_jev": estimates.get("called_jev", pd.Series(False, index=estimates.index))

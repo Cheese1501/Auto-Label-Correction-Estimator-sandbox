@@ -56,5 +56,9 @@ def apply_fusion(base_predictions: pd.DataFrame, fused_predictions: pd.DataFrame
     output["fused"] = False
     shared_columns = [name for name in output.columns if name in fused.columns]
     output.loc[fused.index, shared_columns] = fused[shared_columns]
+    if {"cost_manual", "cost_correction", "delta"} <= set(output.columns):
+        output.loc[fused.index, "delta"] = (
+            output.loc[fused.index, "cost_manual"] - output.loc[fused.index, "cost_correction"]
+        )
     output.loc[fused.index, "fused"] = True
     return output.reset_index()
