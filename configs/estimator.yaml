@@ -16,6 +16,10 @@ lightgbm:
   thread_count: 0              # 0 = LightGBM default
 delta_quantiles: [0.05, 0.95]  # nominal 90% interval of the simulated benefit, CQR-calibrated
 interval_coverage: 0.9
+# Retake effort heads: E (cross-entropy on [0, 1]) and the Low / Medium / High level
+# (multiclass). "balanced" weights each training row by n / (3 x rows of its level), computed
+# on the training rows of each fit, so the rare High level is not ignored; "none" = unweighted.
+effort_level_class_weight: balanced
 dinov3_pca_components: 32      # PCA fitted on the training rows of each fit, never on val/test
 
 # Feature groups (columns in features.parquet are prefixed with the group name).

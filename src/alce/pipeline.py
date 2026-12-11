@@ -611,14 +611,25 @@ def train_estimator_command(
     store frozen predictions for estimator_val, calibration and final_test."""
     from alce.data.splits import assert_no_leak
     from alce.estimators.base import LightGBMSettings
-    from alce.estimators.estimator import ImageEstimator, out_of_fold_predictions
-    from alce.evaluation.metrics import classification_metrics, regression_metrics
+    from alce.estimators.estimator import (
+        EFFORT_PROBABILITY_COLUMNS,
+        ImageEstimator,
+        has_effort_targets,
+        out_of_fold_predictions,
+    )
+    from alce.evaluation.metrics import (
+        classification_metrics,
+        effort_level_metrics,
+        regression_metrics,
+    )
     from alce.simulator.cost import load_cost_profile
 
     settings = LightGBMSettings.from_configuration()
     profile = load_cost_profile()
     manifest = load_manifest()
     targets = read_table(data_path("targets", "targets.parquet"))
+    if not has_effort_targets(targets):
+        stop("targets.parquet has no effort / effort_level (schema < 3.1): run build-targets")
     train_features, train_targets, train_manifest = estimator_inputs(
         "estimator_train", manifest, targets
     )
@@ -679,6 +690,15 @@ def train_estimator_command(
                 metrics[f"n_{name}"] = regression_metrics(
                     validation[f"n_{name}"], predicted[f"expected_{name}"]
                 )
+        metrics["effort"] = regression_metrics(validation["effort"], predicted["effort"])
+        metrics["effort_level"] = effort_level_metrics(
+            validation["effort_level"],
+            predicted["effort_level"],
+            predicted[list(EFFORT_PROBABILITY_COLUMNS)],
+        )
+        metrics["effort_level_from_effort"] = effort_level_metrics(
+            validation["effort_level"], predicted["effort_level_from_effort"]
+        )
         write_json(
             {"variant": variant, "kind": kind, "groups": groups, "estimator_val": metrics},
             directory / "metrics.json",

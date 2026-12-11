@@ -130,3 +130,63 @@ def test_isotonic_calibration_is_monotone():
     calibration = fit_isotonic_calibration([0.1, 0.2, 0.3, 0.4], [0, 1, 0, 1])
     values = calibration(np.linspace(0, 1, 11))
     assert np.all(np.diff(values) >= 0)
+
+
+def test_effort_heads_predict_e_and_a_level(fitted):
+    from alce.estimators.estimator import EFFORT_PROBABILITY_COLUMNS
+    from alce.evaluation.metrics import effort_level_metrics, regression_metrics
+
+    estimator, features, targets = fitted
+    assert {"effort", "effort_level"} <= set(estimator.models)
+    output = estimator.predict(features)
+    assert output["effort"].between(0, 1).all()
+    probabilities = output[list(EFFORT_PROBABILITY_COLUMNS)].to_numpy()
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1.0, rtol=1e-6)
+    assert set(output["effort_level"]) <= {"Low", "Medium", "High"}
+    assert set(output["effort_level_from_effort"]) <= {"Low", "Medium", "High"}
+    assert regression_metrics(targets["effort"], output["effort"])["spearman"] > 0.5
+    levels = effort_level_metrics(targets["effort_level"], output["effort_level"], probabilities)
+    assert levels["quadratic_kappa"] > 0.3
+    assert sum(map(sum, levels["confusion_matrix"])) == len(features)
+
+
+def test_balanced_weights_raise_the_rare_level():
+    from alce.estimators.base import balanced_class_weights
+
+    training = np.array([0] * 6 + [1] * 3 + [2] * 1)
+    weights = balanced_class_weights(training, [0, 1, 2], 3)
+    np.testing.assert_allclose(weights, [10 / 18, 10 / 9, 10 / 3])
+    # weighted rows per class are equal: 6 x 10/18 = 3 x 10/9 = 1 x 10/3
+    assert balanced_class_weights([0, 0], [1], 3).tolist() == [1.0]  # absent class
+
+
+def test_unweighted_effort_level_and_targets_without_effort():
+    features, targets, groups = synthetic_dataset(300, seed=4)
+    unweighted = ImageEstimator(
+        "operation", GROUPS, small_settings(effort_level_class_weight="none"), PROFILE
+    ).fit(features, targets, groups)
+    assert "effort_level" in unweighted.models
+    with pytest.raises(ValueError):
+        small_settings(effort_level_class_weight="sometimes")
+    old = ImageEstimator("operation", GROUPS, small_settings(), PROFILE).fit(
+        features, targets.drop(columns=["effort", "effort_level"]), groups
+    )
+    output = old.predict(features)
+    assert "effort" not in old.models and output["effort"].isna().all()
+    assert output["effort_level"].isna().all()
+
+
+def test_effort_level_metrics_keep_the_level_order_for_log_loss():
+    from alce.evaluation.metrics import effort_level_metrics
+
+    observed = ["Low", "Medium", "High", "High"]
+    confident = np.array([[0.98, 0.01, 0.01], [0.01, 0.98, 0.01], [0.01, 0.01, 0.98]] * 2)[:4]
+    confident[3] = [0.01, 0.01, 0.98]
+    metrics = effort_level_metrics(observed, ["Low", "Medium", "High", "Medium"], confident)
+    assert metrics["log_loss"] < 0.05  # columns read as Low / Medium / High, not alphabetically
+    assert metrics["recall_high"] == 0.5 and metrics["recall_low"] == 1.0
+    assert metrics["confusion_matrix"] == [[1, 0, 0], [0, 1, 0], [0, 1, 1]]
+    # an ordinal miss (Low vs High) costs more kappa than a neighbouring one
+    near = effort_level_metrics(["Low", "High"] * 5, ["Low", "Medium"] * 5)
+    far = effort_level_metrics(["Low", "High"] * 5, ["High", "High"] * 5)
+    assert near["quadratic_kappa"] > far["quadratic_kappa"]

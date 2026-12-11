@@ -130,6 +130,11 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
         assert (directory / "predictions_final_test.parquet").is_file()
         out_of_fold = parquet.read_table(directory / "out_of_fold_estimator_train.parquet")
         assert out_of_fold.num_rows == 36
+        assert {"effort", "effort_level", "p_effort_high"} <= set(out_of_fold.column_names)
+        metrics = json.loads((directory / "metrics.json").read_text(encoding="utf-8"))
+        assert {"effort", "effort_level", "effort_level_from_effort"} <= set(
+            metrics["estimator_val"]
+        )
 
     run(["tune-gate", "--variant", "B5_operation"], root, monkeypatch)
     locked_path = root / "models" / "policy" / "locked_policy.json"

@@ -8,6 +8,11 @@ kind = "operation" (B5-B7, proposed): separate LightGBM models for
     add / delete / resize / relabel   Poisson objective, real-valued expectations
     delta quantiles  quantile objective on proxy_delta (CQR-calibrated later)
   Costs are computed from the counts for any cost profile (no retraining).
+  Retake heads (both kinds, when the targets hold `effort` / `effort_level`):
+    effort           cross-entropy objective, E in [0, 1] (simulator/effort.py)
+    effort_level     multiclass Low / Medium / High, class-balanced weights by default;
+                     `effort_level` = most likely class, `effort_level_from_effort` = the
+                     predicted E cut at the configured Low / Medium maxima (both reported)
 kind = "direct" (B4): same quality / bad / quantile models, but C_c and C_m are regressed
   directly (L2 = conditional mean) for the training cost profile only.
 
@@ -23,10 +28,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from alce.data.schema import OPERATION_NAMES
+from alce.data.schema import EFFORT_LEVELS, OPERATION_NAMES
 from alce.estimators.base import (
     FeaturePreprocessor,
     LightGBMSettings,
+    balanced_class_weights,
     split_early_stopping_groups,
     train_booster,
 )
@@ -46,6 +52,28 @@ from alce.simulator.cost import (
 PREDICTION_COUNT_COLUMN = "box_geometry__prelabel_count"
 KINDS = ("operation", "direct")
 COUNT_TARGETS = {name: f"n_{name}" for name in OPERATION_NAMES}
+EFFORT_COLUMNS = ("effort", "effort_level")
+EFFORT_PROBABILITY_COLUMNS = tuple(f"p_effort_{level.lower()}" for level in EFFORT_LEVELS)
+
+
+def has_effort_targets(targets: pd.DataFrame) -> bool:
+    return all(column in targets for column in EFFORT_COLUMNS)
+
+
+def effort_level_codes(levels) -> np.ndarray:
+    """Low / Medium / High -> 0 / 1 / 2."""
+    levels = pd.Series(np.asarray(levels, dtype=object))
+    codes = levels.map({level: index for index, level in enumerate(EFFORT_LEVELS)})
+    if codes.isna().any():
+        raise ValueError(f"effort_level must be one of {EFFORT_LEVELS}")
+    return codes.to_numpy(int)
+
+
+def effort_level_from_effort(effort, low_maximum: float, medium_maximum: float) -> np.ndarray:
+    """Level of a predicted E with the target thresholds (no critical-miss lift)."""
+    effort = np.asarray(effort, dtype=np.float64)
+    rank = np.where(effort <= low_maximum, 0, np.where(effort <= medium_maximum, 1, 2))
+    return np.asarray(EFFORT_LEVELS, dtype=object)[rank]
 
 
 @dataclass
@@ -83,7 +111,20 @@ class ImageEstimator:
         else:
             for column in ("proxy_corr", "proxy_manual"):
                 specification[column] = ("regression", targets[column].to_numpy(np.float64), {})
+        if has_effort_targets(targets):
+            effort = targets["effort"].to_numpy(np.float64)
+            specification["effort"] = ("cross_entropy", effort, {})
+            specification["effort_level"] = (
+                "multiclass",
+                effort_level_codes(targets["effort_level"]).astype(np.float64),
+                {"num_class": len(EFFORT_LEVELS)},
+            )
         return specification
+
+    def _weights(self, name: str, training_values, values):
+        if name != "effort_level" or self.settings.effort_level_class_weight == "none":
+            return None
+        return balanced_class_weights(training_values, values, len(EFFORT_LEVELS))
 
     def fit(
         self,
@@ -97,6 +138,8 @@ class ImageEstimator:
         group-wise slice of the training rows is held out for it."""
         if (targets["proxy_delta"].isna()).any():
             raise ValueError("targets contain missing values")
+        if has_effort_targets(targets) and targets["effort"].isna().any():
+            raise ValueError("effort targets contain missing values")
         if early_stopping_features is None:
             held = split_early_stopping_groups(
                 group_ids, self.settings.early_stopping_fraction, self.settings.seed
@@ -111,14 +154,17 @@ class ImageEstimator:
         early_specification = self._targets(early_stopping_targets)
         self.models = {}
         for name, (objective, values, extra) in self._targets(targets).items():
+            early_values = early_specification[name][1]
             self.models[name] = train_booster(
                 self.settings,
                 objective,
                 training_matrix,
                 values,
                 early_matrix,
-                early_specification[name][1],
+                early_values,
                 self.preprocessor.feature_names,
+                training_weight=self._weights(name, values, values),
+                early_stopping_weight=self._weights(name, values, early_values),
                 **extra,
             )
         return self
@@ -144,7 +190,12 @@ class ImageEstimator:
         output = pd.DataFrame({"image_id": features["image_id"].to_numpy()})
         output["n_pred"] = features[PREDICTION_COUNT_COLUMN].to_numpy(np.float64)
         for name, model in self.models.items():
-            output[f"raw_{name}"] = model.predict(matrix, num_iteration=model.best_iteration)
+            values = model.predict(matrix, num_iteration=model.best_iteration)
+            if name == "effort_level":  # one probability column per level
+                for index, column in enumerate(EFFORT_PROBABILITY_COLUMNS):
+                    output[f"raw_{column}"] = values[:, index]
+            else:
+                output[f"raw_{name}"] = values
         output["ood_score"] = self.preprocessor.ood_score(features)
         return output
 
@@ -164,6 +215,7 @@ class ImageEstimator:
             output["p_critical_miss"] = calibration(raw_miss) if calibration else raw_miss
         else:  # estimator saved before the safety head existed
             output["p_critical_miss_raw"] = output["p_critical_miss"] = np.nan
+        self._predict_effort(raw, output)
         n_pred = output["n_pred"].to_numpy()
         if self.kind == "operation":
             counts = enforce_count_consistency(
@@ -202,6 +254,27 @@ class ImageEstimator:
         output["delta_low"] = low
         output["delta_high"] = high
         return output
+
+    def _predict_effort(self, raw: pd.DataFrame, output: pd.DataFrame) -> None:
+        if "raw_effort" not in raw:  # trained on targets without effort (before the retake)
+            output["effort"] = np.nan
+            for column in EFFORT_PROBABILITY_COLUMNS:
+                output[column] = np.nan
+            output["effort_level"] = output["effort_level_from_effort"] = None
+            return
+        from alce.simulator.effort import EffortParameters
+
+        output["effort"] = np.clip(raw["raw_effort"].to_numpy(), 0.0, 1.0)
+        probabilities = raw[[f"raw_{column}" for column in EFFORT_PROBABILITY_COLUMNS]]
+        for column in EFFORT_PROBABILITY_COLUMNS:
+            output[column] = raw[f"raw_{column}"].to_numpy()
+        output["effort_level"] = np.asarray(EFFORT_LEVELS, dtype=object)[
+            probabilities.to_numpy().argmax(axis=1)
+        ]
+        parameters = EffortParameters.from_configuration()
+        output["effort_level_from_effort"] = effort_level_from_effort(
+            output["effort"], parameters.low_maximum, parameters.medium_maximum
+        )
 
     # --- persistence ----------------------------------------------------------------------------
 

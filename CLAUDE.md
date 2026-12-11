@@ -76,6 +76,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - E = min(1, (W_err + R) / S): tử số không có phần quét ảnh và kiểm từng khung, nên pre-label đúng hết cho E = 0, rỗng cho E = 1. Hằng số lấy từ profile `literature_v2`; trọng số mức nghiêm trọng và ngưỡng là giả định thiết kế (ghi trong yaml).
   - Mức: Low ≤ 0,2 < Medium ≤ 0,5 < High; `critical_miss` tối thiểu Medium. Schema targets 3.1 (thêm `weighted_relabel`).
   - Đổi lớp 3,1 s là giả định (dẫn chứng 2–5,2 s, ghi trong `cost_profiles.yaml`); ảnh sai lớp toàn bộ ra Medium là cố ý. Quét lại cả ảnh (R) khi sót > 50% vật hoặc > 50% vật sai lớp khác nhóm trên ảnh từ 3 vật (`recheck_relabel_fraction`, `recheck_relabel_minimum_objects`; nhầm car/truck không tính). `sensitivity` quét `relabel_seconds_grid` (`relabel_effort_<variant>.csv`).
+  - LightGBM học thêm `effort` (cross-entropy) và `effort_level` (multiclass, cân lớp `effort_level_class_weight: balanced`); dự đoán có `effort`, `p_effort_low/medium/high`, `effort_level` (argmax) và `effort_level_from_effort` (cắt E dự đoán theo ngưỡng); `train-estimator` dừng nếu targets thiếu effort.
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 

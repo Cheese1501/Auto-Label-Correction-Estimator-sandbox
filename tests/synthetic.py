@@ -39,6 +39,10 @@ def synthetic_dataset(image_count: int = 600, seed: int = 0):
     corr = correction_cost(profile, count, add, delete, resize, relabel)
     manual = manual_cost(profile, n_gt)
     bad = (add + delete + resize + relabel) > 0
+    effort = np.clip(difficulty / 3.0, 0.0, 1.0)
+    critical_miss = add > 2
+    level_rank = np.where(effort <= 0.2, 0, np.where(effort <= 0.5, 1, 2))
+    level_rank = np.where(critical_miss, np.maximum(level_rank, 1), level_rank)
     image_ids = [f"g{index // 2:04d}-{index:05d}" for index in range(image_count)]
     features = pd.DataFrame(
         {
@@ -72,7 +76,9 @@ def synthetic_dataset(image_count: int = 600, seed: int = 0):
             "bad": bad.astype(int),
             "bad_any": bad.astype(int),
             "n_severe": add + delete + resize + relabel,
-            "critical_miss": (add > 2).astype(int),
+            "critical_miss": critical_miss.astype(int),
+            "effort": effort,
+            "effort_level": np.asarray(["Low", "Medium", "High"], dtype=object)[level_rank],
             "oracle_route": oracle_route(bad, corr, manual),
         }
     )

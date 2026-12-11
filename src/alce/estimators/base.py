@@ -37,6 +37,11 @@ class LightGBMSettings:
     delta_quantiles: tuple[float, float]
     interval_coverage: float
     dinov3_pca_components: int
+    effort_level_class_weight: str = "balanced"
+
+    def __post_init__(self):
+        if self.effort_level_class_weight not in ("balanced", "none"):
+            raise ValueError("effort_level_class_weight must be 'balanced' or 'none'")
 
     @classmethod
     def from_configuration(cls) -> LightGBMSettings:
@@ -59,6 +64,7 @@ class LightGBMSettings:
             delta_quantiles=tuple(float(value) for value in values["delta_quantiles"]),
             interval_coverage=float(values["interval_coverage"]),
             dinov3_pca_components=int(values["dinov3_pca_components"]),
+            effort_level_class_weight=str(values.get("effort_level_class_weight", "balanced")),
         )
 
     def parameters(self, objective: str, **extra) -> dict:
@@ -171,15 +177,24 @@ def train_booster(
     early_stopping_matrix: np.ndarray,
     early_stopping_target: np.ndarray,
     feature_names: Sequence[str],
+    training_weight: np.ndarray | None = None,
+    early_stopping_weight: np.ndarray | None = None,
     **extra_parameters,
 ):
     import lightgbm
 
     training_set = lightgbm.Dataset(
-        training_matrix, training_target, feature_name=list(feature_names), free_raw_data=False
+        training_matrix,
+        training_target,
+        weight=training_weight,
+        feature_name=list(feature_names),
+        free_raw_data=False,
     )
     early_stopping_set = lightgbm.Dataset(
-        early_stopping_matrix, early_stopping_target, reference=training_set
+        early_stopping_matrix,
+        early_stopping_target,
+        weight=early_stopping_weight,
+        reference=training_set,
     )
     return lightgbm.train(
         settings.parameters(objective, **extra_parameters),
@@ -188,6 +203,17 @@ def train_booster(
         valid_sets=[early_stopping_set],
         callbacks=[lightgbm.early_stopping(settings.early_stopping_rounds, verbose=False)],
     )
+
+
+def balanced_class_weights(training_labels, labels, class_count: int) -> np.ndarray:
+    """Weight of each row of `labels`: n / (class_count x training rows of its class), with
+    the counts taken from `training_labels` (a class absent from training gets weight 1)."""
+    training_labels = np.asarray(training_labels, dtype=int)
+    counts = np.bincount(training_labels, minlength=class_count).astype(np.float64)
+    per_class = np.ones(class_count)
+    present = counts > 0
+    per_class[present] = len(training_labels) / (class_count * counts[present])
+    return per_class[np.asarray(labels, dtype=int)]
 
 
 def split_early_stopping_groups(group_ids: Sequence[str], fraction: float, seed: int) -> np.ndarray:

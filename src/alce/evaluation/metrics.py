@@ -54,6 +54,54 @@ def classification_metrics(observed, probability) -> dict[str, float | None]:
     }
 
 
+def effort_level_metrics(observed_levels, predicted_levels, probabilities=None) -> dict:
+    """Low / Medium / High agreement: accuracy, balanced accuracy, macro F1, per-level recall,
+    quadratic-weighted kappa (ordinal: Low vs High counts more than Low vs Medium), the
+    confusion matrix (rows = observed) and, with probabilities, the multiclass log loss."""
+    from sklearn.metrics import (
+        balanced_accuracy_score,
+        cohen_kappa_score,
+        confusion_matrix,
+        f1_score,
+        log_loss,
+        recall_score,
+    )
+
+    from alce.data.schema import EFFORT_LEVELS
+
+    levels = list(EFFORT_LEVELS)
+    observed = np.asarray(observed_levels, dtype=object).astype(str)
+    predicted = np.asarray(predicted_levels, dtype=object).astype(str)
+    with warnings.catch_warnings():  # small subsets may miss a level
+        warnings.simplefilter("ignore")
+        recalls = recall_score(observed, predicted, labels=levels, average=None, zero_division=0)
+        result = {
+            "accuracy": float((observed == predicted).mean()),
+            "balanced_accuracy": float(balanced_accuracy_score(observed, predicted)),
+            "macro_f1": float(
+                f1_score(observed, predicted, labels=levels, average="macro", zero_division=0)
+            ),
+            "quadratic_kappa": float(
+                cohen_kappa_score(observed, predicted, labels=levels, weights="quadratic")
+            ),
+        }
+    result |= {
+        f"recall_{level.lower()}": float(value)
+        for level, value in zip(levels, recalls, strict=True)
+    }
+    result["observed_share"] = {level: float((observed == level).mean()) for level in levels}
+    result["predicted_share"] = {level: float((predicted == level).mean()) for level in levels}
+    result["confusion_matrix"] = confusion_matrix(observed, predicted, labels=levels).tolist()
+    if probabilities is not None:
+        probabilities = np.clip(np.asarray(probabilities, dtype=np.float64), 1e-12, 1.0)
+        probabilities = probabilities / probabilities.sum(axis=1, keepdims=True)
+        # integer codes keep the probability columns in EFFORT_LEVELS order (string labels
+        # would be sorted alphabetically by sklearn)
+        codes = np.array([levels.index(level) for level in observed])
+        result["log_loss"] = float(log_loss(codes, probabilities, labels=[0, 1, 2]))
+    return result
+
+
 def routing_agreement(routes, oracle_routes) -> dict:
 
     routes = np.asarray(routes, dtype=object).astype(str)
