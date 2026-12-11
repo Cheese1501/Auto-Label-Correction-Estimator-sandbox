@@ -34,12 +34,12 @@ GPU của Kaggle cũng chỉ có 4 nhân CPU như phiên CPU. Chọn GPU chỉ t
 
 Khung bên phải → **Input** → **+ Add Input**, bộ lọc **Notebooks**, thêm lần lượt:
 
-1. `alce-build-targets` — **của bạn** (`schemecheese`). Đây là nhãn mới (schema 3.1).
+1. `alce-build-targets` — **của bạn** (`schemecheese`). Đây là nhãn mới (schema 3.2).
 2. `alce-predict-and-features` — **của `ngtrungh2005`** (bản đã chạy ngày 08/12). Đây là đặc trưng.
    Không chọn bản fork của bạn (chưa chạy, không có dữ liệu).
 
 Input của `ngtrungh2005` cũng chứa một `targets.parquet` **cũ**; notebook tự nhận ra (đọc số phiên bản
-schema) và chỉ dùng bản 3.1 của bạn, nên không cần xóa gì.
+schema) và chỉ dùng bản 3.2 của bạn, nên không cần xóa gì.
 
 ## Bước 5. Chạy thử nhanh (khuyên làm)
 
@@ -47,7 +47,7 @@ Huấn luyện đủ 4 biến thể có thể mất từ khoảng nửa giờ đ
 thật). Để bắt lỗi sớm:
 
 1. Ở ô "Settings" (ô code đầu tiên), sửa `VARIANTS = ""` thành `VARIANTS = "B5_operation"`.
-2. Bấm **Run All**. Ô "Pick the inputs" in ra `targets found: {... '3.1' ...}`, số phần đặc trưng mỗi
+2. Bấm **Run All**. Ô "Pick the inputs" in ra `targets found: {... '3.2' ...}`, số phần đặc trưng mỗi
    tập và danh sách nhóm đặc trưng (phải có `dinov3_global`, có thể có `dinov3_dense`).
 3. Ô "The step itself" chạy lâu nhất; xong sẽ in thời gian (`train-estimator took ... minutes`).
 4. Ô "Summary" in bảng chỉ số và ma trận nhầm lẫn của B5.
@@ -84,7 +84,7 @@ Không dán token/khóa API vào chat.
 
 | Thông báo lỗi | Nguyên nhân | Cách sửa |
 |---|---|---|
-| `need exactly one targets.parquet with schema 3.1` | Chưa gắn `alce-build-targets`, hoặc notebook đó chưa Save Version | Bước 0 và bước 4 |
+| `need exactly one targets.parquet with schema 3.2` | Chưa gắn `alce-build-targets`, hoặc notebook đó chưa Save Version | Bước 0 và bước 4 |
 | `need exactly one data/features input` | Chưa gắn input của `ngtrungh2005`, hoặc gắn hai input có đặc trưng | Bước 4; xóa input thừa (⋮ → Remove) |
 | `failed: git clone ...` | Internet tắt | Bật Internet On rồi Run All lại |
 | `features of ... do not cover exactly its images` | Đặc trưng và nhãn đến từ hai lần chia tập khác nhau | Báo nhóm; không tự sửa |
