@@ -36,6 +36,7 @@ alce export-yolo-dataset ; alce train-detector --time-limit-hours 11 [--resume-f
 alce evaluate-detector              # khóa ngưỡng pre-label trong configs/detector.yaml
 alce predict-detector --shard 1/2   # -> data/predictions/<split>/
 alce build-targets                  # -> data/targets/targets.parquet
+alce build-controlled-sets --split estimator_val   # retake: ảnh tốt/tệ + pre-label làm hỏng dần
 alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
@@ -69,6 +70,11 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - ACCEPT sai tính rework × `false_acceptance_penalty_factor` (λ = 2). Đừng để λ = 1: khi đó always-ACCEPT có chi phí bằng oracle.
   - Policy luôn chặn ACCEPT khi `p_critical_miss` > 0,10 hoặc khi không có ước lượng này. Ngưỡng này không đưa vào lưới tune.
   - `critical_miss`: pedestrian/rider quan trọng không được đóng khung là người (sót, bị gán lớp khác, hoặc IoU < 0,5).
+- Retake (effort mới, `src/alce/simulator/effort.py`):
+  - `keep_iou` = 0,7. Nhầm trong nhóm `similar_class_groups` (car/truck/bus, bicycle/motorcycle) là RELABEL nhẹ, không tính vào `bad`; vật không phải người bị che/cắt là lỗi nhẹ.
+  - E = min(1, (W_err + R) / S): tử số không có phần quét ảnh và kiểm từng khung, nên pre-label đúng hết cho E = 0, rỗng cho E = 1. Hằng số lấy từ profile `literature_v2`; trọng số mức nghiêm trọng và ngưỡng là giả định thiết kế (ghi trong yaml).
+  - Mức: Low ≤ 0,2 < Medium ≤ 0,5 < High; `critical_miss` tối thiểu Medium. Schema targets 3.0.
+  - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 
 ## Test

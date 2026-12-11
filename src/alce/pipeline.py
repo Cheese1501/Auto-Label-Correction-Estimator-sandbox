@@ -442,6 +442,93 @@ def build_targets_command(
     typer.echo("oracle routes: " + frame["oracle_route"].value_counts().to_json())
 
 
+@app.command("build-controlled-sets")
+def build_controlled_sets_command(
+    split: str = "estimator_val",
+    source: Annotated[
+        str, typer.Option(help="prelabels (YOLO boxes of good images) | ground_truth")
+    ] = "prelabels",
+    images_per_set: Annotated[int | None, typer.Option(help="override the config")] = None,
+    kinds: Annotated[str | None, typer.Option(help="comma list; default from config")] = None,
+) -> None:
+    """Retake test sets: good / bad images and progressively corrupted pre-labels (needs
+    build-targets). Offline evaluation only; run on final_test once, with the locked protocol."""
+    from dataclasses import replace
+
+    from alce.detectors.infer import prelabels_only
+    from alce.evaluation.controlled_sets import (
+        SET_GOOD,
+        SelectionParameters,
+        build_corrupted_targets,
+        select_controlled_images,
+    )
+    from alce.matching.taxonomy import MatchingParameters, SevereErrorParameters
+    from alce.simulator.corruption import (
+        CorruptionParameters,
+        build_corrupted_predictions,
+        variant_table,
+    )
+    from alce.simulator.cost import load_cost_profile
+
+    (split,) = parse_splits(split)
+    if source not in ("prelabels", "ground_truth"):
+        stop("--source must be prelabels or ground_truth")
+    configuration = load_configuration("controlled_sets")
+    selection = SelectionParameters.from_configuration()
+    if images_per_set is not None:
+        selection = replace(selection, images_per_set=images_per_set)
+    kind_names = (
+        [name.strip() for name in kinds.split(",") if name.strip()]
+        if kinds
+        else list(configuration["corruption"]["kinds"])
+    )
+    levels = [float(level) for level in configuration["corruption"]["levels"]]
+    targets = read_table(data_path("targets", "targets.parquet"))
+    if "effort" not in targets.columns:
+        stop("targets.parquet predates the effort index: run `alce build-targets` again")
+    manifest = load_manifest()
+    split_targets = targets[
+        targets["image_id"].isin(manifest.loc[manifest["split"] == split, "image_id"])
+    ]
+    selected = select_controlled_images(split_targets, manifest, selection)
+    ground_truth = read_table(data_path("targets", "ground_truth.parquet"))
+    good = selected[selected["controlled_set"] == SET_GOOD]
+    if source == "prelabels":
+        boxes = prelabels_only(load_predictions(split))
+    else:
+        boxes = ground_truth.drop(columns=["confidence"], errors="ignore")
+    boxes = boxes[boxes["image_id"].isin(good["image_id"])]
+    corrupted = build_corrupted_predictions(
+        boxes,
+        good[["image_id", "width", "height"]],
+        kind_names,
+        levels,
+        CorruptionParameters.from_configuration(),
+        SevereErrorParameters.from_configuration(),
+        default_confidence=float(configuration["corruption"]["ground_truth_confidence"]),
+    )
+    variants = variant_table(good["image_id"].tolist(), kind_names, levels)
+    corrupted_targets = build_corrupted_targets(
+        corrupted, variants, ground_truth, MatchingParameters.from_configuration(),
+        load_cost_profile(),
+    )  # fmt: skip
+    output_directory = data_path("controlled", split)
+    write_table(selected, output_directory / "controlled_images.parquet")
+    write_table(corrupted, output_directory / f"corrupted_{source}.parquet")
+    write_table(corrupted_targets, output_directory / f"corrupted_{source}_targets.parquet")
+    typer.echo(selected.groupby("controlled_set")["effort_level"].value_counts().to_string())
+    if corrupted_targets.empty:
+        typer.echo("no good image to corrupt")
+        return
+    typer.echo(
+        corrupted_targets.pivot_table(
+            index="corruption_level", columns="corruption_kind", values="effort"
+        )
+        .round(3)
+        .to_string()
+    )
+
+
 # --- 4. features ---------------------------------------------------------------------------------
 
 

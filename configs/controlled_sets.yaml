@@ -1,0 +1,24 @@
+# Controlled test sets of the retake (simulator/corruption.py, `alce build-controlled-sets`).
+# Offline evaluation only: GT selects the good / bad images and scores the corrupted variants;
+# nothing here feeds features, gate, policy or decide.
+selection:
+  good_minimum_f1: 0.9        # per-image F1 at IoU 0.5 of the YOLO pre-label (targets f1_50)
+  bad_maximum_f1: 0.4
+  images_per_set: 200
+  # good images are drawn evenly from object-count terciles so crowded scenes are included
+  object_count_strata: 3
+  seed: 42
+
+corruption:
+  # Same image, growing damage: at level L a fraction L of the boxes is hit. A fixed random
+  # order per image makes the levels nested (every box hit at 0.2 is also hit at 0.3), so any
+  # change in effort along a curve comes from the damage alone. Kinds follow the simulated
+  # label errors of Schubert et al. (WACV 2024): missing (drop), shifted (shift), wrong class
+  # (relabel_*) and spurious (spawn) boxes.
+  kinds: [drop, shift, relabel_similar, relabel_other, spawn, mixed]
+  levels: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+  shift_target_iou: 0.45      # a hit box keeps IoU ~0.45 with its source (< 0.5: gross RESIZE)
+  spawn_maximum_iou: 0.1      # a spurious box overlaps no source box more than this
+  spawn_confidence: 0.5       # confidence given to spurious boxes
+  ground_truth_confidence: 1.0  # confidence of boxes when the source is GT
+  seed: 42

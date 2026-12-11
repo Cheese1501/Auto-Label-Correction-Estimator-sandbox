@@ -207,6 +207,26 @@ def fake_jev_transport(url, headers, body, timeout):
     return 200, {}, json.dumps(response).encode()
 
 
+def test_build_controlled_sets_from_ground_truth(workspace, monkeypatch):
+    root = workspace
+    run(["build-targets"], root, monkeypatch)
+    arguments = ["build-controlled-sets", "--split", "estimator_train", "--source",
+                 "ground_truth", "--kinds", "drop,spawn", "--images-per-set", "4"]  # fmt: skip
+    output = run(arguments, root, monkeypatch)
+    directory = root / "data" / "controlled" / "estimator_train"
+    selected = pd.read_parquet(directory / "controlled_images.parquet")
+    assert set(selected["controlled_set"]) <= {"good", "bad"}
+    assert (selected.loc[selected["controlled_set"] == "good", "f1_50"] >= 0.9).all()
+    corrupted_targets = pd.read_parquet(directory / "corrupted_ground_truth_targets.parquet")
+    good_count = int((selected["controlled_set"] == "good").sum())
+    assert len(corrupted_targets) == good_count * 2 * 11
+    assert good_count > 0  # the fixture has clean images (perturbation only every few seeds)
+    assert "corruption_level" in output
+    # GT itself is the level-0 variant: no error at all
+    level_zero = corrupted_targets[corrupted_targets["corruption_level"] == 0.0]
+    assert (level_zero["effort"] == 0.0).all()
+
+
 def test_pipeline_with_jev_fusion_and_text_only_ablation(workspace, monkeypatch, tmp_path):
     import shutil
 
