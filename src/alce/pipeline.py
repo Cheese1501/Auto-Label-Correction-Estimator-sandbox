@@ -746,6 +746,7 @@ def retake_report_command(
     costs, predicted effort levels, and the seconds the tau_manual rule costs. Offline only."""
     from alce.estimators.estimator import ImageEstimator
     from alce.evaluation.retake_report import (
+        crowding_at_fixed_damage,
         crowding_on_good_images,
         good_bad_separation,
         manual_rule_cost,
@@ -769,6 +770,9 @@ def retake_report_command(
             "crowding": crowding_on_good_images(split_targets, good_f1, seed),
         },
     }
+    controlled = data_path("controlled", split, "corrupted_ground_truth_targets.parquet")
+    if controlled.exists():  # alce build-controlled-sets --source ground_truth
+        report["crowding_at_fixed_damage"] = crowding_at_fixed_damage(read_table(controlled))
     directory = model_path("estimator", variant)
     predictions_path = directory / f"predictions_{split}.parquet"
     if predictions_path.exists():

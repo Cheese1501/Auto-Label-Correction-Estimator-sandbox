@@ -77,3 +77,23 @@ def test_manual_rule_cost_counts_moved_images():
     assert result["images_moved_to_manual"] == 5
     assert result["moved_images_observed_level_counts"] == {"High": 5}
     assert result["route_counts_with_rule"] == {"CORRECTION": 30, "MANUAL": 5}
+
+
+def test_crowding_at_fixed_damage_is_flat_for_effort():
+    from alce.evaluation.retake_report import crowding_at_fixed_damage
+
+    counts = np.array([2, 4, 8, 12, 20, 40])
+    rows = pd.DataFrame(
+        {
+            "corruption_kind": "drop",
+            "corruption_level": 0.5,
+            "n_gt": counts,
+            "effort": 0.5,
+            "proxy_corr": 5 + 2.0 * counts,
+            "proxy_manual": 5 + 10.0 * counts,
+        }
+    )
+    entry = crowding_at_fixed_damage(rows)["drop@0.5"]
+    assert entry["spearman_effort_n_gt"] is None  # flat
+    assert entry["spearman_old_correction_seconds_n_gt"] == 1.0
+    assert set(entry["mean_effort_by_count"].values()) == {0.5}

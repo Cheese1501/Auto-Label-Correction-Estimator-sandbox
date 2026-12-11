@@ -114,3 +114,31 @@ def manual_rule_cost(policy, estimates: pd.DataFrame, targets: pd.DataFrame) -> 
         .to_dict(),
         "route_counts_with_rule": pd.Series(with_rule).value_counts().to_dict(),
     }
+
+
+def crowding_at_fixed_damage(
+    corrupted_targets: pd.DataFrame, count_bin_edges=(0, 6, 10, 15, 1000)
+) -> dict:
+    """Controlled test of crowding: the same share of objects damaged on perfect pre-labels
+    (source = GT boxes). For each kind and level, Spearman(score, n_gt) and the mean E per object
+    count bin. A crowding-free index stays flat across bins; the old seconds grow with n_gt."""
+    result = {}
+    labels = [
+        f"{low + 1}-{high}" if high < 1000 else f">{low}"
+        for low, high in zip(count_bin_edges[:-1], count_bin_edges[1:], strict=True)
+    ]
+    for (kind, level), rows in corrupted_targets.groupby(["corruption_kind", "corruption_level"]):
+        counts = rows["n_gt"].to_numpy(np.float64)
+        entry = {"images": len(rows)}
+        for name, score in score_columns(rows).items():
+            constant = len(rows) < 3 or np.ptp(score) == 0 or np.ptp(counts) == 0
+            entry[f"spearman_{name}_n_gt"] = (
+                None if constant else float(spearmanr(score, counts).statistic)
+            )
+        bins = pd.cut(rows["n_gt"], list(count_bin_edges), labels=labels)
+        entry["mean_effort_by_count"] = {
+            str(label): float(value)
+            for label, value in rows.groupby(bins, observed=True)["effort"].mean().items()
+        }
+        result[f"{kind}@{level:g}"] = entry
+    return result
