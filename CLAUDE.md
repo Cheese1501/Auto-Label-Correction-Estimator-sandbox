@@ -22,8 +22,8 @@ src/alce/
   service/      inference (một ảnh qua pipeline đã khóa), api (FastAPI: /health /predict /metrics)
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
 dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
-kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb (retake, CPU;
-                hướng dẫn README_build_targets.md) (notebook mỏng gọi `alce ...`)
+kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb, train_estimator.ipynb (retake, CPU;
+                hướng dẫn README_*.md) (notebook mỏng gọi `alce ...`)
 tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
 ```
 
