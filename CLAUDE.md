@@ -38,6 +38,7 @@ alce evaluate-detector              # khóa ngưỡng pre-label trong configs/de
 alce predict-detector --shard 1/2   # -> data/predictions/<split>/
 alce build-targets                  # -> data/targets/targets.parquet
 alce build-controlled-sets --split estimator_val   # retake: ảnh tốt/tệ + pre-label làm hỏng dần
+alce retake-report --variant B5_operation          # retake: AUROC tốt/tệ, độ đông, mức effort dự đoán, giá của τ_manual
 alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
@@ -77,6 +78,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - Mức: Low ≤ 0,2 < Medium ≤ 0,5 < High; `critical_miss` tối thiểu Medium. Schema targets 3.1 (thêm `weighted_relabel`).
   - Đổi lớp 3,1 s là giả định (dẫn chứng 2–5,2 s, ghi trong `cost_profiles.yaml`); ảnh sai lớp toàn bộ ra Medium là cố ý. Quét lại cả ảnh (R) khi sót > 50% vật hoặc > 50% vật sai lớp khác nhóm trên ảnh từ 3 vật (`recheck_relabel_fraction`, `recheck_relabel_minimum_objects`; nhầm car/truck không tính). `sensitivity` quét `relabel_seconds_grid` (`relabel_effort_<variant>.csv`).
   - LightGBM học thêm `effort` (cross-entropy) và `effort_level` (multiclass, cân lớp `effort_level_class_weight: balanced`); dự đoán có `effort`, `p_effort_low/medium/high`, `effort_level` (argmax) và `effort_level_from_effort` (cắt E dự đoán theo ngưỡng); `train-estimator` dừng nếu targets thiếu effort.
+  - Estimator có head `effort` (cross-entropy trên E) khi target có cột `effort`; mức dự đoán dùng `predicted_effort_level` (p_critical_miss > 0,10 hoặc thiếu → tối thiểu Medium). Policy: ACCEPT cần E dự đoán ≤ `accept.effort_maximum` (0,2), MANUAL khi E ≥ `manual_effort_minimum` (τ_manual 0,7). Hai ngưỡng này cố định, không vào lưới tune (tune theo chi phí sẽ luôn tắt τ_manual); mặc định vô cực nên policy khóa trước đó không đổi. Web: `level`/`difficulty`/`effort` lấy từ E khi có, mật độ chỉ là dự phòng (`level_source`).
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 

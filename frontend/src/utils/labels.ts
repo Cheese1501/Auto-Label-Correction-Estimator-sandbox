@@ -74,6 +74,7 @@ const reasonLabels: Record<string, string> = {
   LOW_PREDICTED_RISK: 'Rủi ro lỗi dự đoán thấp',
   POSITIVE_EXPECTED_SAVING: 'Có lợi khi sửa nhãn',
   MANUAL_NOT_MORE_EXPENSIVE: 'Sửa nhãn không đủ lợi',
+  HIGH_PREDICTED_EFFORT: 'Công sửa dự đoán cao',
   QUALITY_AND_RISK_PASS: 'Đạt ngưỡng chất lượng và rủi ro',
   CORRECTION_COST_LOWER: 'Sửa nhãn ít tốn công hơn',
   MANUAL_COST_LOWER: 'Gán lại ít tốn công hơn',

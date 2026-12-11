@@ -92,6 +92,15 @@ def effort_level_metrics(observed_levels, predicted_levels, probabilities=None) 
     result["observed_share"] = {level: float((observed == level).mean()) for level in levels}
     result["predicted_share"] = {level: float((predicted == level).mean()) for level in levels}
     result["confusion_matrix"] = confusion_matrix(observed, predicted, labels=levels).tolist()
+    # predicted below the observed level: work that needs effort sent to a quick review
+    rank = {level: position for position, level in enumerate(levels)}
+    unknown = (set(observed) | set(predicted)) - set(rank)
+    if unknown:
+        raise ValueError(f"unknown effort levels {sorted(unknown)}")
+    observed_rank = np.array([rank[level] for level in observed])
+    predicted_rank = np.array([rank[level] for level in predicted])
+    result["underestimate_rate"] = float((predicted_rank < observed_rank).mean())
+    result["overestimate_rate"] = float((predicted_rank > observed_rank).mean())
     if probabilities is not None:
         probabilities = np.clip(np.asarray(probabilities, dtype=np.float64), 1e-12, 1.0)
         probabilities = probabilities / probabilities.sum(axis=1, keepdims=True)

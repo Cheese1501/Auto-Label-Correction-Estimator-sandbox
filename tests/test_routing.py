@@ -157,3 +157,40 @@ def test_accept_follows_the_checked_estimate_source():
     # a failed Jev call falls back to the base estimate, which needs the base check
     fallback = estimates().assign(fused=[False] * 4, called_jev=[True] * 4)
     assert fused_only.decide(fallback)["route"].iloc[0] == "CORRECTION"
+
+
+def _effort_estimates(effort):
+    count = len(effort)
+    return pd.DataFrame(
+        {
+            "image_id": [f"image-{index}" for index in range(count)],
+            "quality": np.full(count, 0.99),
+            "p_bad": np.zeros(count),
+            "p_critical_miss": np.zeros(count),
+            "expected_operations": np.zeros(count),
+            "ood_score": np.zeros(count),
+            "cost_correction": np.full(count, 10.0),
+            "cost_manual": np.full(count, 100.0),
+            "effort": effort,
+        }
+    )
+
+
+def test_effort_rules_gate_accept_and_force_manual():
+    policy = RoutingPolicy(
+        quality_minimum=0.9, bad_probability_maximum=0.05,
+        effort_accept_maximum=0.2, effort_manual_minimum=0.7,
+    )  # fmt: skip
+    decision = policy.decide(_effort_estimates([0.1, 0.4, 0.8, np.nan]))
+    assert decision["route"].tolist() == ["ACCEPT", "CORRECTION", "MANUAL", "ACCEPT"]
+    assert decision["reason"].tolist()[2] == "HIGH_PREDICTED_EFFORT"
+
+
+def test_effort_rules_are_off_by_default_and_for_old_locked_policies():
+    estimates = _effort_estimates([0.95]).drop(columns="effort")
+    old_policy = RoutingPolicy(quality_minimum=0.9, bad_probability_maximum=0.05)
+    assert old_policy.decide(estimates)["route"].tolist() == ["ACCEPT"]
+    assert old_policy.decide(_effort_estimates([0.95]))["route"].tolist() == ["ACCEPT"]
+    configured = RoutingPolicy.from_configuration()
+    assert configured.effort_accept_maximum == 0.2
+    assert configured.effort_manual_minimum == 0.7

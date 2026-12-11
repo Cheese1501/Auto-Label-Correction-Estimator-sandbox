@@ -12,12 +12,21 @@ accept:
   # missed) is above this. A fixed safety level, not tuned for cost.
   critical_miss_probability_maximum: 0.10
   ood_quantile: 0.99               # OOD score above this training quantile -> never ACCEPT
+  # Retake: ACCEPT only when the predicted effort E is Low (= effort.low_maximum in
+  # cost_profiles.yaml). A declared rule, not tuned for cost; null = off. Estimators without an
+  # effort head skip it.
+  effort_maximum: 0.2
   false_acceptance_rate_limit: 0.05  # ACCEPT stays on only if the one-sided upper bound is below
   confidence_level: 0.95             # Clopper-Pearson one-sided bound on calibration
   minimum_accepted_for_bound: 30
   # Risk-coverage report (evaluate): tolerated false acceptance rates; for each, a threshold is
   # chosen on calibration (SGR) and its coverage / risk reported on the test split.
   risk_coverage_levels: [0.01, 0.02, 0.05, 0.10]
+# Retake tau_manual: MANUAL whenever the predicted effort E is at least this, even when the
+# predicted correction is cheaper (keeping a correct box always saves seconds, so a mostly-missed
+# image is never cheaper to redo on cost alone). A declared workflow rule, not tuned for cost:
+# evaluate reports what it costs. null = off.
+manual_effort_minimum: 0.7
 correction_margin: 0.0             # CORRECTION when predicted C_m - C_c > margin (tie -> MANUAL)
 # evaluate: CORRECTION / MANUAL regret binned by |predicted C_m - C_c| (simulated seconds)
 near_tie_bin_edges: [0, 5, 10, 25, 50]

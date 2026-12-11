@@ -1,0 +1,79 @@
+import numpy as np
+import pandas as pd
+
+from alce.evaluation.retake_report import (
+    OLD_SECONDS,
+    crowding_on_good_images,
+    good_bad_separation,
+    manual_rule_cost,
+)
+from alce.routing.policy import RoutingPolicy
+
+
+def _targets():
+    """Exact pre-labels of 1-30 objects (E = 0, old seconds grow with the count) and bad images
+    with few objects (E high, old seconds small)."""
+    exact_counts = np.arange(1, 31)
+    bad_counts = np.array([2, 3, 4, 5, 6])
+    n_gt = np.concatenate([exact_counts, bad_counts])
+    is_bad = np.r_[np.zeros(30, bool), np.ones(5, bool)]
+    return pd.DataFrame(
+        {
+            "image_id": [f"image-{index:02d}" for index in range(len(n_gt))],
+            "n_gt": n_gt,
+            "n_add": np.where(is_bad, n_gt, 0),
+            "n_delete": 0,
+            "n_resize": 0,
+            "n_relabel": 0,
+            "f1_50": np.where(is_bad, 0.0, 1.0),
+            "effort": np.where(is_bad, 1.0, 0.0),
+            "effort_level": np.where(is_bad, "High", "Low"),
+            "proxy_corr": np.where(is_bad, 5 + 10.0 * n_gt, 5 + 2.0 * n_gt),
+            "proxy_manual": 5 + 10.0 * n_gt,
+            "bad": is_bad.astype(int),
+            "critical_miss": 0,
+            "n_gt_critical": 0,
+            "n_add_critical": 0,
+            "oracle_route": np.where(is_bad, "MANUAL", "ACCEPT"),
+        }
+    )
+
+
+def test_effort_separates_good_from_bad_where_old_seconds_do_not():
+    result = good_bad_separation(_targets(), good_f1=0.9, bad_f1=0.4)
+    assert result["good_images"] == 30 and result["bad_images"] == 5
+    assert result["auroc"]["effort"] == 1.0
+    assert result["auroc"][OLD_SECONDS] < 0.9
+
+
+def test_crowding_is_absent_for_effort_and_present_for_old_seconds():
+    result = crowding_on_good_images(_targets(), good_f1=0.9)
+    spearman = result["spearman_with_n_gt"]
+    assert result["exact_images"] == 30
+    assert spearman["exact/effort"]["spearman"] is None  # constant zero
+    assert spearman[f"exact/{OLD_SECONDS}"]["spearman"] == 1.0
+    low, high = spearman[f"good/{OLD_SECONDS}"]["interval_95"]
+    assert low <= 1.0 <= high + 1e-12
+
+
+def test_manual_rule_cost_counts_moved_images():
+    targets = _targets()
+    count = len(targets)
+    estimates = pd.DataFrame(
+        {
+            "image_id": targets["image_id"],
+            "quality": np.full(count, 0.5),
+            "p_bad": np.full(count, 0.5),
+            "p_critical_miss": np.zeros(count),
+            "expected_operations": np.zeros(count),
+            "ood_score": np.zeros(count),
+            "cost_correction": np.full(count, 10.0),
+            "cost_manual": np.full(count, 50.0),
+            "effort": targets["effort"],
+        }
+    )
+    policy = RoutingPolicy(effort_manual_minimum=0.7)
+    result = manual_rule_cost(policy, estimates, targets)
+    assert result["images_moved_to_manual"] == 5
+    assert result["moved_images_observed_level_counts"] == {"High": 5}
+    assert result["route_counts_with_rule"] == {"CORRECTION": 30, "MANUAL": 5}

@@ -7,6 +7,13 @@ an image that may miss a pedestrian / rider is never accepted; a missing p_criti
 ACCEPT). Otherwise CORRECTION if predicted C_m - C_c > margin, else MANUAL (a tie goes to
 MANUAL). p_bad is never derived from 1 - Q.
 
+Retake effort rules (both off by default, so policies locked before the effort head behave as
+before): ACCEPT also needs predicted effort E <= effort_accept_maximum, and an image goes to
+MANUAL whatever its predicted saving when E >= effort_manual_minimum (tau_manual). Keeping a
+correct box always saves seconds, so many missed objects never make MANUAL cheaper on their own:
+this is a declared workflow rule, and evaluate reports its cost. An estimator without an effort
+head (E missing) skips both rules, like the expected-operations check of the direct baseline.
+
 ACCEPT is also tied to the source of each estimate: base model or fused with Jev (column
 `fused`). `calibrate` checks the one-sided upper bound of the false acceptance rate for each
 source separately on the calibration split, and `locked_routing_policy` keeps ACCEPT on only
@@ -29,6 +36,7 @@ from alce.data.schema import ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL
 REASON_ACCEPT = "LOW_PREDICTED_RISK"
 REASON_POSITIVE_SAVING = "POSITIVE_EXPECTED_SAVING"
 REASON_MANUAL_CHEAPER = "MANUAL_NOT_MORE_EXPENSIVE"
+REASON_HIGH_EFFORT = "HIGH_PREDICTED_EFFORT"
 
 
 def optional_limit(value) -> float:
@@ -47,6 +55,8 @@ class RoutingPolicy:
     accept_base_estimates: bool = True
     accept_fused_estimates: bool = True
     correction_margin: float = 0.0
+    effort_accept_maximum: float = float("inf")
+    effort_manual_minimum: float = float("inf")
 
     @classmethod
     def from_configuration(cls, ood_threshold: float = float("inf")) -> RoutingPolicy:
@@ -60,6 +70,8 @@ class RoutingPolicy:
             critical_miss_probability_maximum=float(accept["critical_miss_probability_maximum"]),
             ood_threshold=ood_threshold,
             correction_margin=float(values["correction_margin"]),
+            effort_accept_maximum=optional_limit(accept.get("effort_maximum")),
+            effort_manual_minimum=optional_limit(values.get("manual_effort_minimum")),
         )
 
     def with_changes(self, **changes) -> RoutingPolicy:
@@ -78,6 +90,8 @@ class RoutingPolicy:
         source_allowed = np.where(fused, self.accept_fused_estimates, self.accept_base_estimates)
         operations = estimates["expected_operations"].to_numpy(np.float64)
         operations_ok = np.isnan(operations) | (operations <= self.expected_operations_maximum)
+        effort = self._effort(estimates)
+        effort_ok = np.isnan(effort) | (effort <= self.effort_accept_maximum)
         if "p_critical_miss" in estimates:
             critical_miss = estimates["p_critical_miss"].to_numpy(np.float64)
         else:
@@ -89,21 +103,34 @@ class RoutingPolicy:
             & (estimates["quality"].to_numpy() >= self.quality_minimum)
             & (estimates["p_bad"].to_numpy() <= self.bad_probability_maximum)
             & operations_ok
+            & effort_ok
         )
+
+    @staticmethod
+    def _effort(estimates: pd.DataFrame) -> np.ndarray:
+        if "effort" not in estimates:
+            return np.full(len(estimates), np.nan)
+        return estimates["effort"].to_numpy(np.float64)
 
     def decide(self, estimates: pd.DataFrame) -> pd.DataFrame:
         """estimates: quality, p_bad, expected_operations, ood_score, cost_correction,
         cost_manual. Returns image_id, route, reason."""
         accept = self.accept_mask(estimates)
         saving = estimates["cost_manual"].to_numpy() - estimates["cost_correction"].to_numpy()
-        correction = saving > self.correction_margin
+        effort = self._effort(estimates)
+        high_effort = ~accept & ~np.isnan(effort) & (effort >= self.effort_manual_minimum)
+        correction = ~high_effort & (saving > self.correction_margin)
         routes = np.where(
             accept, ROUTE_ACCEPT, np.where(correction, ROUTE_CORRECTION, ROUTE_MANUAL)
         )
         reasons = np.where(
             accept,
             REASON_ACCEPT,
-            np.where(correction, REASON_POSITIVE_SAVING, REASON_MANUAL_CHEAPER),
+            np.where(
+                correction,
+                REASON_POSITIVE_SAVING,
+                np.where(high_effort, REASON_HIGH_EFFORT, REASON_MANUAL_CHEAPER),
+            ),
         )
         return pd.DataFrame(
             {"image_id": estimates["image_id"].to_numpy(), "route": routes, "reason": reasons}

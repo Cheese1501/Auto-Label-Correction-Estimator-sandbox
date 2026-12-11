@@ -34,6 +34,8 @@ class BinaryPrediction(BaseModel):
     estimated_gt_count: float
     difficulty: float | None
     level: Literal["EASY", "MEDIUM", "HARD"] | None
+    effort_index: float | None = None
+    level_source: Literal["effort", "density"] | None = None
     assisted_cost_seconds: float
     manual_cost_seconds: float
     cost_difference_seconds: float

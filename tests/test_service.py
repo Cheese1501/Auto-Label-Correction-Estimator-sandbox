@@ -18,7 +18,7 @@ from alce.estimators.estimator import ImageEstimator
 from alce.routing.policy import locked_routing_policy
 from alce.service.api import create_app, safe_image_id
 from alce.service.inference import InferenceEngine, yolo_device_of
-from alce.service.web import difficulty_fields
+from alce.service.web import difficulty_fields, effort_level_fields, prediction_difficulty
 from test_pipeline_end_to_end import run, workspace  # noqa: F401  (module fixture)
 
 
@@ -315,6 +315,73 @@ def test_web_difficulty_accounts_for_missing_and_extra_boxes():
     np.testing.assert_allclose(result["estimated_object_count"], [33, 17, 0, np.nan])
     np.testing.assert_allclose(result["difficulty"], [1, 17 / 30, 0, np.nan])
     assert result["level"].tolist() == ["HARD", "MEDIUM", "EASY", None]
+
+
+def test_web_effort_level_fields_and_density_fallback():
+    # (a) effort 0.0 with p_critical_miss 0.0 is EASY regardless of object count
+    for predicted_count in (0, 5, 30, 60):
+        assert effort_level_fields(0.0, 0.0, predicted_count, 0, 0) == {
+            "estimated_object_count": float(predicted_count),
+            "difficulty": 0.0,
+            "level": "EASY",
+            "level_source": "effort",
+        }
+
+    # (b) effort 1.0 is HARD even on a sparse scene
+    assert effort_level_fields(1.0, 0.0, 1, 0, 0) == {
+        "estimated_object_count": 1.0,
+        "difficulty": 1.0,
+        "level": "HARD",
+        "level_source": "effort",
+    }
+
+    # (c) effort 0.1 with p_critical_miss 0.5 is lifted to MEDIUM by the safety threshold
+    assert effort_level_fields(0.1, 0.5, 5, 0, 0) == {
+        "estimated_object_count": 5.0,
+        "difficulty": 0.1,
+        "level": "MEDIUM",
+        "level_source": "effort",
+    }
+
+    # (d) NaN effort falls back to density with level_source "density"
+    assert effort_level_fields(np.nan, 0.0, 10, 25, 2) == {
+        "estimated_object_count": 33.0,
+        "difficulty": 1.0,
+        "level": "HARD",
+        "level_source": "density",
+    }
+
+    # (e) array input mixes predicted effort and density fallback rows
+    mixed = effort_level_fields(
+        [0.0, 1.0, 0.1, np.nan],
+        [0.0, 0.0, 0.5, 0.0],
+        [30, 1, 5, 10],
+        [0, 0, 0, 25],
+        [0, 0, 0, 2],
+    )
+    np.testing.assert_allclose(mixed["estimated_object_count"], [30.0, 1.0, 5.0, 33.0])
+    np.testing.assert_allclose(mixed["difficulty"], [0.0, 1.0, 0.1, 1.0])
+    assert mixed["level"].tolist() == ["EASY", "HARD", "MEDIUM", "HARD"]
+    assert mixed["level_source"].tolist() == ["effort", "effort", "effort", "density"]
+
+    # prediction_difficulty uses effort_index when present and falls back to density when None
+    base_answer = {
+        "n_predictions": 30,
+        "expected_errors": {"add": 0.0, "delete": 0.0},
+        "p_critical_miss": 0.0,
+    }
+    assert prediction_difficulty({**base_answer, "effort_index": 0.0}) == {
+        "estimated_object_count": 30.0,
+        "difficulty": 0.0,
+        "level": "EASY",
+        "level_source": "effort",
+    }
+    assert prediction_difficulty({**base_answer, "effort_index": None}) == {
+        "estimated_object_count": 30.0,
+        "difficulty": 1.0,
+        "level": "HARD",
+        "level_source": "density",
+    }
 
 
 def test_helpers():

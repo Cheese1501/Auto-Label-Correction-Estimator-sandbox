@@ -603,6 +603,23 @@ def variant_settings(variant: str) -> tuple[str, tuple[str, ...]]:
     return variants[variant]["kind"], tuple(variants[variant]["feature_groups"])
 
 
+def effort_metrics(targets: pd.DataFrame, predicted: pd.DataFrame) -> dict:
+    """Effort index E and its Low / Medium / High level (rows aligned). The predicted level uses
+    p_critical_miss at the policy's safety threshold, never the observed critical miss."""
+    from alce.evaluation.metrics import effort_level_metrics, regression_metrics
+    from alce.simulator.effort import EffortParameters, predicted_effort_level
+
+    threshold = float(load_configuration("routing")["accept"]["critical_miss_probability_maximum"])
+    levels = predicted_effort_level(
+        predicted["effort"], predicted["p_critical_miss"], EffortParameters.from_configuration(),
+        threshold,
+    )  # fmt: skip
+    return {
+        "effort": regression_metrics(targets["effort"], predicted["effort"]),
+        "effort_level": effort_level_metrics(targets["effort_level"], levels),
+    }
+
+
 @app.command("train-estimator")
 def train_estimator_command(
     variants: Annotated[str, typer.Option(help="comma list; default all")] = "",
@@ -704,6 +721,59 @@ def train_estimator_command(
             directory / "metrics.json",
         )
         typer.echo(json.dumps(metrics, indent=1, default=_json_default))
+
+
+@app.command("retake-report")
+def retake_report_command(
+    variant: str = "B5_operation",
+    split: Annotated[str, typer.Option(help="estimator_val while developing")] = "estimator_val",
+    good_f1: float = 0.9,
+    bad_f1: float = 0.4,
+) -> None:
+    """Retake checks of the effort index: good / bad AUROC and crowding of E against the old
+    costs, predicted effort levels, and the seconds the tau_manual rule costs. Offline only."""
+    from alce.estimators.estimator import ImageEstimator
+    from alce.evaluation.retake_report import (
+        crowding_on_good_images,
+        good_bad_separation,
+        manual_rule_cost,
+    )
+    from alce.routing.policy import RoutingPolicy
+
+    if split == "final_test":
+        typer.echo("final_test: run once, with the locked protocol")
+    targets = read_table(data_path("targets", "targets.parquet"))
+    if "effort" not in targets:
+        stop("targets.parquet predates the effort index: run `alce build-targets` again")
+    split_ids = load_manifest().query("split == @split")["image_id"]
+    split_targets = targets[targets["image_id"].isin(split_ids)].reset_index(drop=True)
+    seed = int(load_configuration("estimator")["seed"])
+    report = {
+        "split": split,
+        "variant": variant,
+        "targets": {
+            "level_shares": split_targets["effort_level"].value_counts(normalize=True).to_dict(),
+            "good_bad_separation": good_bad_separation(split_targets, good_f1, bad_f1),
+            "crowding": crowding_on_good_images(split_targets, good_f1, seed),
+        },
+    }
+    directory = model_path("estimator", variant)
+    predictions_path = directory / f"predictions_{split}.parquet"
+    if predictions_path.exists():
+        estimates = read_table(predictions_path)
+        aligned_targets = aligned(estimates, targets)
+        if estimates["effort"].notna().all():
+            report["predicted"] = effort_metrics(aligned_targets, estimates)
+            estimator = ImageEstimator.load(directory / "estimator.pkl")
+            accept = load_configuration("routing")["accept"]
+            policy = RoutingPolicy.from_configuration(
+                ood_threshold=estimator.preprocessor.ood_threshold(float(accept["ood_quantile"]))
+            )
+            report["manual_rule"] = manual_rule_cost(policy, estimates, aligned_targets)
+        else:
+            typer.echo(f"{variant} has no effort head: retrain it on the new targets")
+    write_json(report, experiment_path(f"retake_report_{split}_{variant}.json"))
+    typer.echo(json.dumps(report, indent=1, default=_json_default))
 
 
 # --- 6. Jev and fusion ---------------------------------------------------------------------------

@@ -260,6 +260,8 @@ def yolo_device_of(device: str) -> str:
 
 
 def _number(value) -> float | None:
+    if value is None:
+        return None
     value = float(value)
     return round(value, 4) if np.isfinite(value) else None
 
@@ -289,6 +291,7 @@ def response_body(
         "proxy_delta_interval_90": [low, high],
         "p_bad": _number(decision["p_bad"]),
         "p_critical_miss": _number(decision["p_critical_miss"]),
+        "effort_index": _number(estimate.get("effort", np.nan)),
         "proxy_accept_seconds": 0.0,
         "ood_score": _number(decision["ood_score"]),
         "route": decision["route"],

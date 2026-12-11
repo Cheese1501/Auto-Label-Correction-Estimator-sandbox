@@ -127,6 +127,25 @@ def effort_level(effort, critical_miss, parameters: EffortParameters) -> np.ndar
     return np.asarray(EFFORT_LEVELS, dtype=object)[rank]
 
 
+def predicted_effort_level(
+    predicted_effort,
+    p_critical_miss,
+    parameters: EffortParameters,
+    critical_miss_probability_maximum: float,
+) -> np.ndarray:
+    """Level of a predicted E, without GT: the target level rule with the observed critical miss
+    replaced by p_critical_miss above the policy's safety threshold. A missing probability counts
+    as a possible critical miss, as the policy blocks ACCEPT without it."""
+    if not 0.0 <= critical_miss_probability_maximum <= 1.0:
+        raise ValueError("critical_miss_probability_maximum must be in [0, 1]")
+    predicted_effort = np.clip(np.asarray(predicted_effort, dtype=np.float64), 0.0, 1.0)
+    if not np.isfinite(predicted_effort).all():
+        raise ValueError("predicted effort must be finite")
+    probability = np.asarray(p_critical_miss, dtype=np.float64)
+    possible_miss = ~(probability <= critical_miss_probability_maximum)  # NaN -> True
+    return effort_level(predicted_effort, possible_miss, parameters)
+
+
 @dataclass(frozen=True)
 class ImageEffort:
     weighted_error_seconds: float

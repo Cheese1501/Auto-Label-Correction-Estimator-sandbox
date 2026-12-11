@@ -77,6 +77,7 @@ const reasons: Record<string, string> = {
   LOW_PREDICTED_RISK: 'Nhãn AI đạt ngưỡng chất lượng và rủi ro của hệ thống.',
   POSITIVE_EXPECTED_SAVING: 'Giữ và sửa nhãn AI có chi phí ước tính thấp hơn gán lại từ đầu.',
   MANUAL_NOT_MORE_EXPENSIVE: 'Khoản tiết kiệm khi sửa nhãn thấp hơn ngưỡng phân luồng. Hệ thống chọn gán nhãn lại từ đầu.',
+  HIGH_PREDICTED_EFFORT: 'Công sửa dự đoán cao (pre-label sai nhiều). Hệ thống chọn gán nhãn lại từ đầu.',
 }
 const explain = (code: string, route: Route) => reasons[code] ?? 'Hệ thống chọn «' + routeLabel[route] + '» theo chính sách phân luồng.'
 const uncertaintyLabels: Record<string, string> = {

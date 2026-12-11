@@ -26,15 +26,22 @@ from alce.data.prepare import relocate_image_paths
 from alce.data.schema import BDD_CLASSES
 from alce.matching.taxonomy import MatchingParameters, classify_operations
 from alce.routing.binary import ROUTES as BINARY_ROUTES
-from alce.routing.policy import REASON_ACCEPT, REASON_MANUAL_CHEAPER, REASON_POSITIVE_SAVING
+from alce.routing.policy import (
+    REASON_ACCEPT,
+    REASON_HIGH_EFFORT,
+    REASON_MANUAL_CHEAPER,
+    REASON_POSITIVE_SAVING,
+)
 from alce.service.jev import WebJevReview
 from alce.service.schema import density_fields
 from alce.simulator.cost import ground_truth_count_from_operations
+from alce.simulator.effort import EffortParameters, predicted_effort_level
 
 LOG = logging.getLogger(__name__)
 OPS = ("add", "delete", "resize", "relabel")
 ROUTES = ("ACCEPT", "CORRECTION", "MANUAL")
 LEVELS = ("EASY", "MEDIUM", "HARD")
+EFFORT_LEVEL_TO_WEB_LEVEL = {"Low": "EASY", "Medium": "MEDIUM", "High": "HARD"}
 SPLIT = "final_test"
 REASONS = {
     "ASSISTED_LOWER_COST": "Reviewing the image with pre-labels has the lower estimated cost.",
@@ -46,6 +53,7 @@ REASONS = {
         "Retain the pre-label and review the expected errors."
     ),
     REASON_MANUAL_CHEAPER: "Correction savings fall below the routing margin. Label from scratch.",
+    REASON_HIGH_EFFORT: "Predicted correction effort is high. Label from scratch.",
 }
 ERROR_KINDS = {
     "keep": "correct",
@@ -102,9 +110,68 @@ def difficulty_fields(n_pred, n_add, n_delete) -> dict:
     )
 
 
+@lru_cache(maxsize=1)
+def effort_level_config() -> tuple[EffortParameters, float]:
+    return (
+        EffortParameters.from_configuration(),
+        float(load_configuration("routing")["accept"]["critical_miss_probability_maximum"]),
+    )
+
+
+def effort_level_fields(
+    effort,
+    p_critical_miss,
+    predicted_box_count=None,
+    expected_add=None,
+    expected_delete=None,
+) -> dict:
+    """Map predicted retake effort to web difficulty/level, falling back to density when missing."""
+    density = difficulty_fields(predicted_box_count, expected_add, expected_delete)
+    broadcast = np.broadcast_arrays(
+        np.asarray(effort, dtype=np.float64),
+        np.asarray(p_critical_miss, dtype=np.float64),
+        np.asarray(density["estimated_object_count"], dtype=np.float64),
+        np.asarray(density["difficulty"], dtype=np.float64),
+        np.asarray(density["level"], dtype=object),
+    )
+    effort_values, miss_probabilities, density_count, density_score, density_level = broadcast
+    shape = effort_values.shape
+    flat_effort = effort_values.reshape(-1)
+    flat_miss = miss_probabilities.reshape(-1)
+    has_effort = np.isfinite(flat_effort)
+    flat_score = np.where(has_effort, np.clip(flat_effort, 0.0, 1.0), density_score.reshape(-1))
+    flat_level = density_level.reshape(-1).copy()
+    if has_effort.any():
+        parameters, critical_miss_maximum = effort_level_config()
+        predicted_levels = predicted_effort_level(
+            flat_score[has_effort],
+            flat_miss[has_effort],
+            parameters,
+            critical_miss_maximum,
+        )
+        mapped_levels = [EFFORT_LEVEL_TO_WEB_LEVEL[str(item)] for item in predicted_levels]
+        flat_level[has_effort] = np.asarray(mapped_levels, dtype=object)
+    flat_source = np.where(has_effort, "effort", "density").astype(object)
+    fields = {
+        "estimated_object_count": density_count.reshape(shape),
+        "difficulty": flat_score.reshape(shape),
+        "level": flat_level.reshape(shape),
+        "level_source": flat_source.reshape(shape),
+    }
+    if shape == ():
+        return {key: scalar(value.item()) for key, value in fields.items()}
+    return fields
+
+
 def prediction_difficulty(answer: dict) -> dict:
     errors = answer["expected_errors"]
-    return difficulty_fields(answer["n_predictions"], errors.get("add"), errors.get("delete"))
+    return effort_level_fields(
+        answer.get("effort_index"),
+        answer.get("p_critical_miss"),
+        answer["n_predictions"],
+        errors.get("add"),
+        errors.get("delete"),
+    )
 
 
 def cvat_availability(enabled: bool) -> str:
@@ -180,9 +247,26 @@ class ResearchData:
         frame = decisions.merge(manifest, on="image_id", validate="one_to_one").set_index(
             "image_id", drop=False
         )
-        frame = frame.assign(
-            **difficulty_fields(frame["n_pred"], frame["expected_add"], frame["expected_delete"])
-        )
+        if "effort" in frame.columns:
+            critical_miss = (
+                frame["p_critical_miss"] if "p_critical_miss" in frame.columns else np.nan
+            )
+            frame = frame.assign(
+                **effort_level_fields(
+                    frame["effort"],
+                    critical_miss,
+                    frame["n_pred"],
+                    frame["expected_add"],
+                    frame["expected_delete"],
+                )
+            )
+        else:
+            frame = frame.assign(
+                **difficulty_fields(
+                    frame["n_pred"], frame["expected_add"], frame["expected_delete"]
+                ),
+                level_source="density",
+            )
         if self.binary:
             from alce.data.prepare import file_sha256
 
@@ -203,11 +287,15 @@ class ResearchData:
             ):
                 raise ValueError("V3 catalog and evaluation artifacts disagree")
             frame = frame.assign(
-                **density_fields(frame["estimated_object_count"], report["density"]["scale"])
+                **density_fields(frame["estimated_object_count"], report["density"]["scale"]),
+                level_source="density",
             )
             frame["uses_dinov3"] = "dinov3" in report["variant"]
         ratio = frame["cost_correction"] / frame["cost_manual"].where(frame["cost_manual"] > 0)
-        frame["effort"] = ratio.clip(0, 1)
+        # predicted retake effort E when the estimator has it; else the V3 cost ratio
+        frame["effort"] = (
+            frame["effort"].fillna(ratio.clip(0, 1)) if "effort" in frame else ratio.clip(0, 1)
+        )
         frame["savings"] = 1 - ratio
         return frame
 
@@ -359,6 +447,7 @@ class ResearchData:
             "estimatedObjectCount": scalar(row["estimated_object_count"]),
             "difficulty": scalar(row["difficulty"]),
             "level": scalar(row["level"]),
+            "level_source": scalar(row.get("level_source")),
             "effort": scalar(row["effort"]),
             "estimate": cost,
             "baseRoute": row["route"],
@@ -474,7 +563,9 @@ class ResearchData:
                 "quality": p["quality_score"],
                 "cost_correction": corr,
                 "cost_manual": manual,
-                "effort": min(1, ratio) if ratio is not None else None,
+                "effort": p["effort_index"]
+                if p.get("effort_index") is not None
+                else (min(1, ratio) if ratio is not None else None),
                 "savings": 1 - ratio if ratio is not None else None,
                 "p_bad": p["p_bad"],
                 "delta_low": low,

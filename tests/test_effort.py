@@ -13,7 +13,12 @@ from alce.matching.taxonomy import (
     weigh_errors,
 )
 from alce.simulator.cost import load_cost_profile
-from alce.simulator.effort import EffortParameters, effort_index, effort_level
+from alce.simulator.effort import (
+    EffortParameters,
+    effort_index,
+    effort_level,
+    predicted_effort_level,
+)
 from alce.simulator.targets import build_image_targets
 
 CAR = CLASS_ID_BY_NAME["car"]
@@ -261,3 +266,30 @@ def test_relabel_recheck_needs_at_least_three_objects():
     assert targets(np.zeros((0, 4)), [], one, [CAR])["recheck_seconds"] == pytest.approx(7.8)
     # a person boxed as a car is a critical miss: Medium even without the recheck
     assert targets(one, [CAR], one, [PEDESTRIAN])["effort_level"] == "Medium"
+
+
+def test_predicted_level_lifts_on_probable_or_unknown_critical_miss():
+    parameters = EffortParameters(profile=load_cost_profile("literature_v2"))
+    levels = predicted_effort_level(
+        [0.05, 0.05, 0.05, 0.6, 1.3], [0.05, 0.5, np.nan, 0.0, 0.0], parameters, 0.10
+    )
+    assert levels.tolist() == ["Low", "Medium", "Medium", "High", "High"]
+    with pytest.raises(ValueError):
+        predicted_effort_level([0.1], [0.0], parameters, 1.5)
+    with pytest.raises(ValueError):
+        predicted_effort_level([np.nan], [0.0], parameters, 0.1)
+
+
+def test_effort_level_metrics_separate_under_and_over_estimates():
+    from alce.evaluation.metrics import effort_level_metrics
+
+    metrics = effort_level_metrics(
+        ["Low", "Medium", "High", "High"], ["Low", "Low", "High", "Medium"]
+    )
+    assert metrics["accuracy"] == 0.5
+    assert metrics["underestimate_rate"] == 0.5
+    assert metrics["overestimate_rate"] == 0.0
+    assert metrics["confusion_matrix"][2] == [0, 1, 1]
+    assert metrics["quadratic_kappa"] is not None
+    with pytest.raises(ValueError):
+        effort_level_metrics(["Low"], ["EASY"])
