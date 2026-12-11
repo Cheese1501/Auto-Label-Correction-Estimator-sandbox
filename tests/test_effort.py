@@ -243,5 +243,21 @@ def test_recheck_fractions_are_validated_and_vectorised():
 
     with pytest.raises(ValueError):
         replace(EFFORT, recheck_relabel_fraction=1.5)
-    seconds = recheck_seconds(EFFORT, [0, 3, 0, 0], [4, 4, 4, 0], [3, 0, 2, 0])
-    assert seconds.tolist() == pytest.approx([7.8, 7.8, 0.0, 0.0])
+    with pytest.raises(ValueError):
+        replace(EFFORT, recheck_relabel_minimum_objects=0)
+    seconds = recheck_seconds(EFFORT, [0, 3, 0, 0, 0], [4, 4, 4, 0, 2], [3, 0, 2, 0, 2])
+    assert seconds.tolist() == pytest.approx([7.8, 7.8, 0.0, 0.0, 0.0])
+
+
+def test_relabel_recheck_needs_at_least_three_objects():
+    one = row_of_boxes(1)
+    single = targets(one, [PEDESTRIAN], one, [CAR])
+    assert single["recheck_seconds"] == 0.0
+    assert single["effort"] == pytest.approx(3.1 / (7.8 + 10.15))
+    assert single["effort_level"] == "Low"
+    two = row_of_boxes(2)
+    assert targets(two, [PEDESTRIAN] * 2, two, [CAR] * 2)["recheck_seconds"] == 0.0
+    # a single missed object still triggers the missing-object recheck (E = 1)
+    assert targets(np.zeros((0, 4)), [], one, [CAR])["recheck_seconds"] == pytest.approx(7.8)
+    # a person boxed as a car is a critical miss: Medium even without the recheck
+    assert targets(one, [CAR], one, [PEDESTRIAN])["effort_level"] == "Medium"

@@ -3,12 +3,15 @@
     W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w
             + relabel * sum_RELABEL w                    (w = severity weight of each error)
     R     = scan if N_add / N_GT > recheck_missing_fraction
-                  or N_relabel_cross / N_GT > recheck_relabel_fraction else 0
+                  or (N_relabel_cross / N_GT > recheck_relabel_fraction
+                      and N_GT >= recheck_relabel_minimum_objects) else 0
                                                          (re-check the whole image)
 
 N_relabel_cross counts wrong classes outside one similar class group (car -> pedestrian, not
 car -> truck): when most boxes carry such a class the annotator stops trusting the pre-label
-and re-checks the whole image, as when most objects are missed. Both fractions are assumptions.
+and re-checks the whole image, as when most objects are missed. With one or two objects there
+is no "whole image" to re-check beyond the boxes themselves, hence the minimum object count.
+Both fractions and the minimum are assumptions.
     S     = scan + add * sum_GT w                        (weighted from-scratch cost)
     E     = min(1, (W_err + R) / S)
 
@@ -36,6 +39,7 @@ class EffortParameters:
     profile: CostProfile
     recheck_missing_fraction: float = 0.5
     recheck_relabel_fraction: float = 0.5
+    recheck_relabel_minimum_objects: int = 3
     low_maximum: float = 0.2
     medium_maximum: float = 0.5
     critical_miss_minimum_level: str = "Medium"
@@ -45,6 +49,8 @@ class EffortParameters:
             raise ValueError("recheck_missing_fraction must be in [0, 1]")
         if not 0.0 <= self.recheck_relabel_fraction <= 1.0:
             raise ValueError("recheck_relabel_fraction must be in [0, 1]")
+        if self.recheck_relabel_minimum_objects < 1:
+            raise ValueError("recheck_relabel_minimum_objects must be at least 1")
         if not 0.0 < self.low_maximum < self.medium_maximum < 1.0:
             raise ValueError("effort thresholds must satisfy 0 < low_maximum < medium_maximum < 1")
         if self.critical_miss_minimum_level not in EFFORT_LEVELS:
@@ -59,6 +65,7 @@ class EffortParameters:
             profile=load_cost_profile(profile_name or values["profile"]),
             recheck_missing_fraction=float(values["recheck_missing_fraction"]),
             recheck_relabel_fraction=float(values["recheck_relabel_fraction"]),
+            recheck_relabel_minimum_objects=int(values["recheck_relabel_minimum_objects"]),
             low_maximum=float(values["low_maximum"]),
             medium_maximum=float(values["medium_maximum"]),
             critical_miss_minimum_level=str(values["critical_miss_minimum_level"]),
@@ -80,16 +87,18 @@ def weighted_error_seconds(
 
 
 def recheck_seconds(parameters: EffortParameters, n_add, n_gt, n_relabel_cross=0):
-    """One extra whole-image scan when most objects are missed or carry a wrong class."""
+    """One extra whole-image scan when most objects are missed, or carry a wrong class in an
+    image with at least `recheck_relabel_minimum_objects` objects."""
     n_add, n_gt, n_relabel_cross = nonnegative_counts(n_add, n_gt, n_relabel_cross)
     has_objects = n_gt > 0
     missing_fraction = np.divide(n_add, n_gt, out=np.zeros_like(n_add), where=has_objects)
     relabel_fraction = np.divide(
         n_relabel_cross, n_gt, out=np.zeros_like(n_relabel_cross), where=has_objects
     )
-    recheck = (missing_fraction > parameters.recheck_missing_fraction) | (
-        relabel_fraction > parameters.recheck_relabel_fraction
+    mostly_relabeled = (relabel_fraction > parameters.recheck_relabel_fraction) & (
+        n_gt >= parameters.recheck_relabel_minimum_objects
     )
+    recheck = (missing_fraction > parameters.recheck_missing_fraction) | mostly_relabeled
     return np.where(recheck, parameters.profile.scan, 0.0)
 
 
