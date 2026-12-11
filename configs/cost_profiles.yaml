@@ -36,10 +36,18 @@ profiles:
 # so a perfect pre-label gives E = 0 for any object count, and an empty pre-label gives E = 1.
 #   E = min(1, (W_err + R) / (scan + add * sum_GT w))
 #   W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w + relabel * sum_RELABEL w
-#   R = scan when N_add / N_GT > recheck_missing_fraction (re-check the whole image)
+#   R = scan when N_add / N_GT > recheck_missing_fraction
+#       or N_relabel_cross / N_GT > recheck_relabel_fraction (re-check the whole image)
+#   N_relabel_cross = RELABEL outside one similar class group (car -> truck does not count)
 effort:
   profile: literature_v2
   recheck_missing_fraction: 0.5   # design assumption
+  # Most boxes with a wrong class: the annotator stops trusting the pre-label and scans the
+  # whole image again (design assumption, no annotation study measures it; trust-in-automation
+  # work, e.g. Dzindolet et al. 2003, is a rationale still to check). Fully mislabeled image:
+  # 3 objects 0.24 -> 0.45 (still Medium), 10 objects 0.28 -> 0.35, 25 objects 0.30 -> 0.33,
+  # 2 objects 0.22 -> 0.50, 1 object 0.17 -> 0.61 (High).
+  recheck_relabel_fraction: 0.5   # design assumption
   # Low: E <= 0.2 ~ verify / draw = 1.6 / 10.15 = 0.16 and 7 / 34.5 = 0.20 (Papadopoulos 2017).
   # Medium: E <= 0.5 ~ correct / draw = 5.20 / 10.15 = 0.51 (Adhikari 2018). Else High.
   low_maximum: 0.2

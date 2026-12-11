@@ -2,7 +2,13 @@
 
     W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w
             + relabel * sum_RELABEL w                    (w = severity weight of each error)
-    R     = scan if N_add / N_GT > recheck_missing_fraction else 0   (re-check the whole image)
+    R     = scan if N_add / N_GT > recheck_missing_fraction
+                  or N_relabel_cross / N_GT > recheck_relabel_fraction else 0
+                                                         (re-check the whole image)
+
+N_relabel_cross counts wrong classes outside one similar class group (car -> pedestrian, not
+car -> truck): when most boxes carry such a class the annotator stops trusting the pre-label
+and re-checks the whole image, as when most objects are missed. Both fractions are assumptions.
     S     = scan + add * sum_GT w                        (weighted from-scratch cost)
     E     = min(1, (W_err + R) / S)
 
@@ -29,6 +35,7 @@ from alce.simulator.cost import CostProfile, load_cost_profile, nonnegative_coun
 class EffortParameters:
     profile: CostProfile
     recheck_missing_fraction: float = 0.5
+    recheck_relabel_fraction: float = 0.5
     low_maximum: float = 0.2
     medium_maximum: float = 0.5
     critical_miss_minimum_level: str = "Medium"
@@ -36,6 +43,8 @@ class EffortParameters:
     def __post_init__(self):
         if not 0.0 <= self.recheck_missing_fraction <= 1.0:
             raise ValueError("recheck_missing_fraction must be in [0, 1]")
+        if not 0.0 <= self.recheck_relabel_fraction <= 1.0:
+            raise ValueError("recheck_relabel_fraction must be in [0, 1]")
         if not 0.0 < self.low_maximum < self.medium_maximum < 1.0:
             raise ValueError("effort thresholds must satisfy 0 < low_maximum < medium_maximum < 1")
         if self.critical_miss_minimum_level not in EFFORT_LEVELS:
@@ -49,6 +58,7 @@ class EffortParameters:
         return cls(
             profile=load_cost_profile(profile_name or values["profile"]),
             recheck_missing_fraction=float(values["recheck_missing_fraction"]),
+            recheck_relabel_fraction=float(values["recheck_relabel_fraction"]),
             low_maximum=float(values["low_maximum"]),
             medium_maximum=float(values["medium_maximum"]),
             critical_miss_minimum_level=str(values["critical_miss_minimum_level"]),
@@ -69,12 +79,18 @@ def weighted_error_seconds(
     )
 
 
-def recheck_seconds(parameters: EffortParameters, n_add, n_gt):
-    n_add, n_gt = nonnegative_counts(n_add, n_gt)
-    missing_fraction = np.divide(n_add, n_gt, out=np.zeros_like(n_add), where=n_gt > 0)
-    return np.where(
-        missing_fraction > parameters.recheck_missing_fraction, parameters.profile.scan, 0.0
+def recheck_seconds(parameters: EffortParameters, n_add, n_gt, n_relabel_cross=0):
+    """One extra whole-image scan when most objects are missed or carry a wrong class."""
+    n_add, n_gt, n_relabel_cross = nonnegative_counts(n_add, n_gt, n_relabel_cross)
+    has_objects = n_gt > 0
+    missing_fraction = np.divide(n_add, n_gt, out=np.zeros_like(n_add), where=has_objects)
+    relabel_fraction = np.divide(
+        n_relabel_cross, n_gt, out=np.zeros_like(n_relabel_cross), where=has_objects
     )
+    recheck = (missing_fraction > parameters.recheck_missing_fraction) | (
+        relabel_fraction > parameters.recheck_relabel_fraction
+    )
+    return np.where(recheck, parameters.profile.scan, 0.0)
 
 
 def scratch_seconds(profile: CostProfile, weighted_ground_truth):
@@ -117,7 +133,9 @@ def image_effort(
     n_gt: int,
     critical_miss: bool,
     parameters: EffortParameters,
+    n_relabel: int = 0,
 ) -> ImageEffort:
+    """E for one image; `n_relabel` counts every RELABEL, the similar-class ones are dropped."""
     profile = parameters.profile
     error_seconds = float(
         weighted_error_seconds(
@@ -128,7 +146,8 @@ def image_effort(
             weighted.weighted_relabel,
         )
     )
-    recheck = float(recheck_seconds(parameters, n_add, n_gt))
+    n_relabel_cross = max(0, n_relabel - weighted.n_relabel_similar)
+    recheck = float(recheck_seconds(parameters, n_add, n_gt, n_relabel_cross))
     scratch = float(scratch_seconds(profile, weighted.weighted_ground_truth))
     effort = float(effort_index(error_seconds, recheck, scratch))
     level = str(np.asarray(effort_level(effort, critical_miss, parameters)).reshape(-1)[0])

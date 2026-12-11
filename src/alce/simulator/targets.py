@@ -89,7 +89,12 @@ def build_image_targets(
     cost_manual = float(manual_cost(profile, ground_truth_count))
     bad = operations.bad if severe_parameters.bad_definition == "any" else severe.n_severe > 0
     effort = image_effort(
-        weighted, operations.n_add, ground_truth_count, severe.critical_miss, effort_parameters
+        weighted,
+        operations.n_add,
+        ground_truth_count,
+        severe.critical_miss,
+        effort_parameters,
+        operations.n_relabel,
     )
     return {
         "n_pred": prediction_count,

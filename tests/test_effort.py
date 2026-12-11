@@ -201,8 +201,8 @@ def test_relabel_sweep_reprices_only_relabel_and_keeps_the_reference_levels():
     perfect = targets(boxes, [CAR] * 10, boxes, [CAR] * 10)
     frame = pd.DataFrame([all_relabeled, all_missed, perfect])
     assert all_relabeled["weighted_relabel"] == pytest.approx(10.0)
-    # an image whose every box has the wrong class is Medium at 3.1 s (E ~ 3.1 / 10.15)
-    assert all_relabeled["effort"] == pytest.approx(31.0 / (7.8 + 101.5))
+    # every box has the wrong class: relabel seconds plus one whole-image recheck, Medium
+    assert all_relabeled["effort"] == pytest.approx((31.0 + 7.8) / (7.8 + 101.5))
     assert all_relabeled["effort_level"] == "Medium"
 
     sweep = relabel_effort_sweep(frame, EFFORT, [2.0, LITERATURE.relabel, 5.2, 6.0])
@@ -211,10 +211,37 @@ def test_relabel_sweep_reprices_only_relabel_and_keeps_the_reference_levels():
     assert reference["effort_mean"] == pytest.approx(frame["effort"].mean())
     assert sweep["effort_mean"].is_monotonic_increasing
     assert sweep["images_with_relabel"].eq(1).all()
-    # only the relabeled image moves: Low at 2.0 s, Medium up to 5.2 s, High at 6.0 s
-    assert sweep["share_low"].tolist() == pytest.approx([2 / 3, 1 / 3, 1 / 3, 1 / 3])
-    assert sweep["share_high"].tolist() == pytest.approx([1 / 3, 1 / 3, 1 / 3, 2 / 3])
+    # only the relabeled image moves: Medium at 2.0 and 3.1 s, High from 5.2 s
+    assert sweep["share_low"].tolist() == pytest.approx([1 / 3] * 4)
+    assert sweep["share_high"].tolist() == pytest.approx([1 / 3, 1 / 3, 2 / 3, 2 / 3])
 
     profiles = relabel_profiles(BASE, [2.0, 5.2])
     assert [profile.relabel for profile in profiles] == [2.0, 5.2]
     assert profiles[1].add == BASE.add and profiles[1].verify == BASE.verify
+
+
+def test_mostly_wrong_classes_trigger_a_whole_image_recheck():
+    boxes = row_of_boxes(3)
+    scratch = 7.8 + 10.15 * 3
+    all_relabeled = targets(boxes, [PEDESTRIAN] * 3, boxes, [CAR] * 3)
+    assert all_relabeled["recheck_seconds"] == pytest.approx(7.8)
+    assert all_relabeled["effort"] == pytest.approx((3 * 3.1 + 7.8) / scratch)
+    assert all_relabeled["effort_level"] == "Medium"
+    # one wrong class in three (33 % <= 50 %): no recheck
+    one_relabeled = targets(boxes, [PEDESTRIAN, CAR, CAR], boxes, [CAR] * 3)
+    assert one_relabeled["recheck_seconds"] == 0.0
+    # similar-class confusions (car -> truck) never trigger the recheck
+    similar = targets(boxes, [TRUCK] * 3, boxes, [CAR] * 3)
+    assert similar["recheck_seconds"] == 0.0
+    assert similar["effort"] == pytest.approx(3 * 0.3 * 3.1 / scratch)
+
+
+def test_recheck_fractions_are_validated_and_vectorised():
+    from dataclasses import replace
+
+    from alce.simulator.effort import recheck_seconds
+
+    with pytest.raises(ValueError):
+        replace(EFFORT, recheck_relabel_fraction=1.5)
+    seconds = recheck_seconds(EFFORT, [0, 3, 0, 0], [4, 4, 4, 0], [3, 0, 2, 0])
+    assert seconds.tolist() == pytest.approx([7.8, 7.8, 0.0, 0.0])
