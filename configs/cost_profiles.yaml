@@ -12,6 +12,31 @@ profiles:
   base_v1:   {scan: 5, verify: 2, add: 10, delete: 1.5, resize: 4, relabel: 2.5}
   fast:      {scan: 3, verify: 1, add: 7,  delete: 1,   resize: 2, relabel: 1}
   careful:   {scan: 10, verify: 4, add: 25, delete: 3,  resize: 8, relabel: 5}
+  # Retake: per-operation seconds taken from the literature where it measured them.
+  #   scan 7.8     whole-image "are all objects boxed?" check, median (Su et al. 2012, Table 1)
+  #   verify 1.6   yes/no check of one machine box (Papadopoulos et al. CVPR 2016)
+  #   add 10.15    draw one box by hand (Adhikari et al. 2018, arXiv 1807.03142; to re-check)
+  #   delete 2.6   = verify + 1.0 s keystroke              (design assumption)
+  #   resize 5.66  = verify + 0.4 x add, drag the corners  (design assumption)
+  #   relabel 3.1  = verify + 1.5 s class pick             (design assumption)
+  literature_v2: {scan: 7.8, verify: 1.6, add: 10.15, delete: 2.6, resize: 5.66, relabel: 3.1}
+
+# Retake effort index E in [0, 1] (simulator/effort.py): severity-weighted correction seconds
+# relative to drawing the image from scratch. The numerator has no scan / verify-per-box term,
+# so a perfect pre-label gives E = 0 for any object count, and an empty pre-label gives E = 1.
+#   E = min(1, (W_err + R) / (scan + add * sum_GT w))
+#   W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w + relabel * sum_RELABEL w
+#   R = scan when N_add / N_GT > recheck_missing_fraction (re-check the whole image)
+effort:
+  profile: literature_v2
+  recheck_missing_fraction: 0.5   # design assumption
+  # Low: E <= 0.2 ~ verify / draw = 1.6 / 10.15 = 0.16 and 7 / 34.5 = 0.20 (Papadopoulos 2017).
+  # Medium: E <= 0.5 ~ correct / draw = 5.20 / 10.15 = 0.51 (Adhikari 2018). Else High.
+  low_maximum: 0.2
+  medium_maximum: 0.5
+  # A missed pedestrian / rider that matters is never Low: normalising by the whole image would
+  # dilute it in a crowded scene (27 correct cars + 3 missed people gives E ~ 0.14).
+  critical_miss_minimum_level: Medium
 
 sensitivity:
   sample_count: 1000

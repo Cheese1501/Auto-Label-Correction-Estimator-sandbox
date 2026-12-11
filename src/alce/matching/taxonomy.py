@@ -34,7 +34,7 @@ class MatchingParameters:
     minimum_iou: float = 0.2
     class_mismatch_penalty: float = 0.1
     unmatched_cost: float = 0.5
-    keep_iou: float = 0.85
+    keep_iou: float = 0.7
     quality_minimum_iou: float = 0.5
     small_box_short_side_pixels: float = 32.0
 
@@ -157,13 +157,16 @@ BAD_DEFINITIONS = ("any", "severe")
 
 @dataclass(frozen=True)
 class SevereErrorParameters:
-    """Which errors are severe (plan decision 2026-12-08).
+    """Which errors are severe (plan decision 2026-12-08, retake revision).
 
     An object matters when its box area is at least `minimum_area_pixels`, or, for a critical
-    class (pedestrian, rider), at least `critical_minimum_area_pixels`. Severe errors:
+    class (pedestrian, rider), at least `critical_minimum_area_pixels`. A non-critical object
+    that is occluded or truncated in GT does not matter (retake: hidden objects are minor
+    errors); pedestrians and riders matter whatever their occlusion. Severe errors:
     a missed object that matters (ADD), a false box that would matter (DELETE, judged on the
-    predicted box and class), a wrong class on an object that matters (RELABEL), and a box that
-    matters matched below `gross_localization_iou` (RESIZE). Everything else is minor.
+    predicted box and class), a wrong class on an object that matters (RELABEL) unless both
+    classes share a `similar_class_groups` group (car -> truck), and a box that matters matched
+    below `gross_localization_iou` (RESIZE). Everything else is minor.
     """
 
     minimum_area_pixels: float = 1024.0
@@ -171,10 +174,18 @@ class SevereErrorParameters:
     gross_localization_iou: float = 0.5
     critical_class_ids: frozenset[int] = frozenset()
     bad_definition: str = "severe"
+    similar_class_groups: tuple[frozenset[int], ...] = ()
 
     def __post_init__(self):
         if self.bad_definition not in BAD_DEFINITIONS:
             raise ValueError(f"bad_definition must be one of {BAD_DEFINITIONS}")
+        seen: set[int] = set()
+        for group in self.similar_class_groups:
+            if seen & group:
+                raise ValueError("a class may belong to at most one similar class group")
+            if group & self.critical_class_ids:
+                raise ValueError("critical classes cannot be in a similar class group")
+            seen |= group
 
     @classmethod
     def from_configuration(cls) -> SevereErrorParameters:
@@ -186,16 +197,45 @@ class SevereErrorParameters:
             gross_localization_iou=float(severe["gross_localization_iou"]),
             critical_class_ids=frozenset(CLASS_ID_BY_NAME[name] for name in CRITICAL_CLASSES),
             bad_definition=str(values["bad_definition"]),
+            similar_class_groups=tuple(
+                frozenset(CLASS_ID_BY_NAME[name] for name in group)
+                for group in severe.get("similar_class_groups", [])
+            ),
         )
 
-    def matters(self, boxes: np.ndarray, class_ids: Sequence[int]) -> np.ndarray:
+    def is_critical(self, class_ids: Sequence[int]) -> np.ndarray:
+        return np.array([int(class_id) in self.critical_class_ids for class_id in class_ids])
+
+    def similar_classes(self, first_class_id: int, second_class_id: int) -> bool:
+        """True for two different classes of one group (a minor, similar-class RELABEL)."""
+        if int(first_class_id) == int(second_class_id):
+            return False
+        return any(
+            int(first_class_id) in group and int(second_class_id) in group
+            for group in self.similar_class_groups
+        )
+
+    def large_enough(self, boxes: np.ndarray, class_ids: Sequence[int]) -> np.ndarray:
         boxes = as_boxes(boxes)
+        if not len(boxes):
+            return np.zeros(0, dtype=bool)
         area = (boxes[:, 2] - boxes[:, 0]).clip(0) * (boxes[:, 3] - boxes[:, 1]).clip(0)
-        critical = np.array([int(class_id) in self.critical_class_ids for class_id in class_ids])
         minimum = np.where(
-            critical, self.critical_minimum_area_pixels, self.minimum_area_pixels
+            self.is_critical(class_ids), self.critical_minimum_area_pixels, self.minimum_area_pixels
         ).astype(np.float64)
-        return area >= minimum if len(area) else np.zeros(0, dtype=bool)
+        return area >= minimum
+
+    def matters(
+        self, boxes: np.ndarray, class_ids: Sequence[int], hidden: Sequence[bool] | None = None
+    ) -> np.ndarray:
+        """Large enough, and for non-critical classes not hidden (occluded or truncated GT)."""
+        large = self.large_enough(boxes, class_ids)
+        if hidden is None or not len(large):
+            return large
+        hidden = np.asarray(hidden, dtype=bool)
+        if len(hidden) != len(large):
+            raise ValueError("hidden flags and boxes differ in length")
+        return large & (self.is_critical(class_ids) | ~hidden)
 
 
 @dataclass(frozen=True)
@@ -215,14 +255,19 @@ def classify_severe_errors(
     ground_truth_classes: Sequence[int],
     operations: OperationResult,
     parameters: SevereErrorParameters,
+    ground_truth_hidden: Sequence[bool] | None = None,
 ) -> SevereErrorResult:
-    """Severe errors among the operations of `classify_operations` (same matching)."""
+    """Severe errors among the operations of `classify_operations` (same matching).
+
+    `ground_truth_hidden`: per GT box, occluded or truncated (BDD attributes); None = none."""
     predicted, ground_truth = as_boxes(predicted_boxes), as_boxes(ground_truth_boxes)
     predicted_classes, ground_truth_classes = (
         np.asarray(predicted_classes),
         np.asarray(ground_truth_classes),
     )
-    ground_truth_matters = parameters.matters(ground_truth, ground_truth_classes)
+    ground_truth_matters = parameters.matters(
+        ground_truth, ground_truth_classes, ground_truth_hidden
+    )
     predicted_matters = parameters.matters(predicted, predicted_classes)
     severe_count = 0
     critical_miss = False
@@ -244,9 +289,12 @@ def classify_severe_errors(
             )[0, 0]
         )
         same_class = predicted_classes[prediction_index] == ground_truth_classes[ground_truth_index]
+        similar_class = parameters.similar_classes(
+            predicted_classes[prediction_index], ground_truth_classes[ground_truth_index]
+        )
         gross = iou < parameters.gross_localization_iou
         if ground_truth_matters[ground_truth_index]:
-            severe_count += int(not same_class) + int(gross)
+            severe_count += int(not same_class and not similar_class) + int(gross)
             critical_ground_truth = (
                 int(ground_truth_classes[ground_truth_index]) in parameters.critical_class_ids
             )
@@ -257,6 +305,119 @@ def classify_severe_errors(
                 critical_miss = True
         correct.append(bool(same_class and not gross))
     return SevereErrorResult(severe_count, critical_miss, tuple(correct))
+
+
+@dataclass(frozen=True)
+class ErrorSeverityWeights:
+    """Weight of one error in the effort index (configs/matching.yaml error_severity_weights).
+
+    Design assumptions: the literature orders the errors (a missed person is worst, a
+    similar-class confusion mildest) but gives no values, so sensitivity runs vary them."""
+
+    safety: float = 1.5
+    severe: float = 1.0
+    minor: float = 0.3
+
+    def __post_init__(self):
+        values = (self.safety, self.severe, self.minor)
+        if not all(np.isfinite(value) and value > 0 for value in values):
+            raise ValueError("severity weights must be finite and positive")
+        if not self.minor <= self.severe <= self.safety:
+            raise ValueError("severity weights must satisfy minor <= severe <= safety")
+
+    @classmethod
+    def from_configuration(cls) -> ErrorSeverityWeights:
+        values = load_configuration("matching")["error_severity_weights"]
+        return cls(
+            safety=float(values["safety"]),
+            severe=float(values["severe"]),
+            minor=float(values["minor"]),
+        )
+
+    def object_weights(
+        self,
+        boxes,
+        class_ids: Sequence[int],
+        parameters: SevereErrorParameters,
+        hidden: Sequence[bool] | None = None,
+    ) -> np.ndarray:
+        """safety for a pedestrian / rider that matters, severe for another object that
+        matters, minor for everything else (small, or a hidden non-critical object)."""
+        matters = parameters.matters(boxes, class_ids, hidden)
+        critical = parameters.is_critical(class_ids) if len(matters) else matters
+        return np.where(matters, np.where(critical, self.safety, self.severe), self.minor).astype(
+            np.float64
+        )
+
+
+@dataclass(frozen=True)
+class WeightedErrors:
+    """Severity-weighted operation counts of one image (same matching as the operations)."""
+
+    weighted_add: float
+    weighted_delete: float
+    weighted_resize: float
+    weighted_relabel: float
+    weighted_ground_truth: float  # sum of the weights of every GT object (effort denominator)
+    n_relabel_similar: int  # RELABEL inside one similar class group (car -> truck)
+
+
+def weigh_errors(
+    predicted_boxes,
+    predicted_classes: Sequence[int],
+    ground_truth_boxes,
+    ground_truth_classes: Sequence[int],
+    operations: OperationResult,
+    parameters: SevereErrorParameters,
+    weights: ErrorSeverityWeights,
+    ground_truth_hidden: Sequence[bool] | None = None,
+) -> WeightedErrors:
+    """Weight every ADD / DELETE / RESIZE / RELABEL of `classify_operations`.
+
+    ADD: weight of the missed GT object. DELETE: weight of the false box (judged on its own
+    box and class). RELABEL: minor inside a similar class group, else the GT object weight.
+    RESIZE: minor when IoU >= gross_localization_iou (a slight shift), else the GT weight."""
+    predicted, ground_truth = as_boxes(predicted_boxes), as_boxes(ground_truth_boxes)
+    predicted_classes = np.asarray(predicted_classes)
+    ground_truth_classes = np.asarray(ground_truth_classes)
+    ground_truth_weights = weights.object_weights(
+        ground_truth, ground_truth_classes, parameters, ground_truth_hidden
+    )
+    predicted_weights = weights.object_weights(predicted, predicted_classes, parameters)
+    weighted_add = float(
+        sum(ground_truth_weights[index] for index in operations.added_ground_truth)
+    )
+    weighted_delete = weighted_resize = weighted_relabel = 0.0
+    relabel_similar_count = 0
+    for prediction_index, ground_truth_index in enumerate(operations.matched_ground_truth):
+        if ground_truth_index is None:
+            weighted_delete += predicted_weights[prediction_index]
+            continue
+        operation = operations.prediction_operations[prediction_index]
+        object_weight = ground_truth_weights[ground_truth_index]
+        if operation in (OPERATION_RESIZE, OPERATION_RESIZE_RELABEL):
+            iou = float(
+                pairwise_iou(
+                    predicted[prediction_index : prediction_index + 1],
+                    ground_truth[ground_truth_index : ground_truth_index + 1],
+                )[0, 0]
+            )
+            gross = iou < parameters.gross_localization_iou
+            weighted_resize += object_weight if gross else weights.minor
+        if operation in (OPERATION_RELABEL, OPERATION_RESIZE_RELABEL):
+            similar = parameters.similar_classes(
+                predicted_classes[prediction_index], ground_truth_classes[ground_truth_index]
+            )
+            relabel_similar_count += int(similar)
+            weighted_relabel += weights.minor if similar else object_weight
+    return WeightedErrors(
+        weighted_add=weighted_add,
+        weighted_delete=float(weighted_delete),
+        weighted_resize=float(weighted_resize),
+        weighted_relabel=float(weighted_relabel),
+        weighted_ground_truth=float(ground_truth_weights.sum()),
+        n_relabel_similar=relabel_similar_count,
+    )
 
 
 def quality_score(

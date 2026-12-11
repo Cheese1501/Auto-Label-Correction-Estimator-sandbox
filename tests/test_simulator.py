@@ -92,9 +92,18 @@ def test_image_targets_for_the_worked_example():
     assert target["proxy_delta"] == pytest.approx(22.0)
     assert target["oracle_route"] == "CORRECTION" and target["bad"] == 1
     assert target["n_gt_critical"] == 1 and target["n_add_critical"] == 1
-    # severe: missed pedestrian, false box and wrong class (all 50 x 50); the RESIZE at
-    # IoU 0.67 is minor (>= gross_localization_iou 0.5)
-    assert target["n_severe"] == 3 and target["critical_miss"] == 1 and target["bad_any"] == 1
+    # severe: missed pedestrian and false box (both 50 x 50); the RESIZE at IoU 0.67 is minor
+    # (>= gross_localization_iou 0.5) and car -> truck is a minor similar-class RELABEL
+    assert target["n_severe"] == 2 and target["critical_miss"] == 1 and target["bad_any"] == 1
+    assert target["n_relabel_similar"] == 1
+    # effort (literature_v2): ADD pedestrian 1.5 x 10.15 + DELETE car 1.0 x 2.6
+    # + minor RESIZE 0.3 x 5.66 + minor RELABEL 0.3 x 3.1 = 20.453; no recheck (1 / 5 missed);
+    # scratch = 7.8 + 10.15 x (4 x 1.0 + 1.5) = 63.625
+    assert target["weighted_error_seconds"] == pytest.approx(20.453)
+    assert target["recheck_seconds"] == 0.0
+    assert target["scratch_seconds"] == pytest.approx(63.625)
+    assert target["effort"] == pytest.approx(20.453 / 63.625)
+    assert target["effort_level"] == "Medium"
 
 
 def test_targets_table_includes_images_without_predictions():

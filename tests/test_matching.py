@@ -79,12 +79,19 @@ def test_wrong_class_is_relabel_not_add_and_delete():
 
 
 def test_shifted_box_is_resize():
-    result = operations([[10, 0, 110, 100]], [CAR], [[0, 0, 100, 100]], [CAR])
+    result = operations([[25, 0, 125, 100]], [CAR], [[0, 0, 100, 100]], [CAR])  # IoU 0.6
     assert result.n_resize == 1 and result.prediction_operations == (OPERATION_RESIZE,)
 
 
+def test_slight_shift_within_human_agreement_is_keep():
+    # IoU 0.82: inside normal disagreement between annotators (~0.88), not a RESIZE since the
+    # retake lowered keep_iou from 0.85 to 0.7
+    result = operations([[10, 0, 110, 100]], [CAR], [[0, 0, 100, 100]], [CAR])
+    assert result.n_resize == 0 and result.prediction_operations == (OPERATION_KEEP,)
+
+
 def test_shift_and_wrong_class_together():
-    result = operations([[10, 0, 110, 100]], [TRUCK], [[0, 0, 100, 100]], [CAR])
+    result = operations([[25, 0, 125, 100]], [TRUCK], [[0, 0, 100, 100]], [CAR])
     assert result.n_resize == 1 and result.n_relabel == 1
     assert result.prediction_operations == (OPERATION_RESIZE_RELABEL,)
 

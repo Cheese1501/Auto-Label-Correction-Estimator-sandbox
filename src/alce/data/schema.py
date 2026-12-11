@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "3.0"
 
 # class_id = position in this list (detector, predictions, CVAT labels).
 BDD_CLASSES = (
@@ -50,6 +50,10 @@ ROUTE_MANUAL = "MANUAL"
 ROUTES = (ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL)
 
 OPERATION_NAMES = ("add", "delete", "resize", "relabel")
+EFFORT_LOW = "Low"
+EFFORT_MEDIUM = "Medium"
+EFFORT_HIGH = "High"
+EFFORT_LEVELS = (EFFORT_LOW, EFFORT_MEDIUM, EFFORT_HIGH)  # ordered, retake effort index
 CRITICAL_CLASSES = ("pedestrian", "rider")  # critical FN recall (PROJECT_PLAN §8.2)
 
 
@@ -133,6 +137,13 @@ TARGETS_SCHEMA = _schema(
         pa.field("n_severe", pa.int32(), nullable=False),  # errors on objects that matter
         # pedestrian / rider that matters not boxed as a person (missed, other class, IoU < 0.5)
         pa.field("critical_miss", pa.int8(), nullable=False),
+        # retake effort index (simulator/effort.py)
+        pa.field("n_relabel_similar", pa.int32(), nullable=False),  # car -> truck and alike
+        pa.field("weighted_error_seconds", pa.float32(), nullable=False),  # W_err
+        pa.field("recheck_seconds", pa.float32(), nullable=False),  # R
+        pa.field("scratch_seconds", pa.float32(), nullable=False),  # weighted from-scratch cost
+        pa.field("effort", pa.float32(), nullable=False),  # E in [0, 1]
+        pa.field("effort_level", pa.string(), nullable=False),  # Low | Medium | High
         pa.field("oracle_route", pa.string(), nullable=False),
         pa.field("cost_profile", pa.string(), nullable=False),
     ],

@@ -1,0 +1,190 @@
+"""Retake effort index and severity taxonomy (simulator/effort.py, matching/taxonomy.py)."""
+
+import numpy as np
+import pytest
+
+from alce.data.schema import CLASS_ID_BY_NAME
+from alce.matching.taxonomy import (
+    ErrorSeverityWeights,
+    MatchingParameters,
+    SevereErrorParameters,
+    classify_operations,
+    classify_severe_errors,
+    weigh_errors,
+)
+from alce.simulator.cost import load_cost_profile
+from alce.simulator.effort import EffortParameters, effort_index, effort_level
+from alce.simulator.targets import build_image_targets
+
+CAR = CLASS_ID_BY_NAME["car"]
+TRUCK = CLASS_ID_BY_NAME["truck"]
+BICYCLE = CLASS_ID_BY_NAME["bicycle"]
+MOTORCYCLE = CLASS_ID_BY_NAME["motorcycle"]
+PEDESTRIAN = CLASS_ID_BY_NAME["pedestrian"]
+RIDER = CLASS_ID_BY_NAME["rider"]
+BASE = load_cost_profile("base_v1")
+SEVERE = SevereErrorParameters.from_configuration()
+WEIGHTS = ErrorSeverityWeights.from_configuration()
+EFFORT = EffortParameters.from_configuration()
+LITERATURE = EFFORT.profile
+
+
+def row_of_boxes(count: int, size: float = 50.0, gap: float = 60.0) -> np.ndarray:
+    """`count` non-overlapping size x size boxes (2500 px^2 >= the 1024 px^2 that matters)."""
+    columns = 20
+    return np.array(
+        [
+            [
+                (index % columns) * gap,
+                (index // columns) * gap,
+                (index % columns) * gap + size,
+                (index // columns) * gap + size,
+            ]
+            for index in range(count)
+        ],
+        dtype=np.float64,
+    )
+
+
+def targets(predicted, predicted_classes, ground_truth, ground_truth_classes, hidden=None):
+    return build_image_targets(
+        predicted,
+        predicted_classes,
+        ground_truth,
+        ground_truth_classes,
+        MatchingParameters.from_configuration(),
+        BASE,
+        SEVERE,
+        hidden,
+        WEIGHTS,
+        EFFORT,
+    )
+
+
+def test_configured_profile_matches_the_cited_constants():
+    assert LITERATURE.name == "literature_v2"
+    assert (LITERATURE.scan, LITERATURE.verify, LITERATURE.add) == (7.8, 1.6, 10.15)
+    assert (EFFORT.low_maximum, EFFORT.medium_maximum) == (0.2, 0.5)
+    assert MatchingParameters.from_configuration().keep_iou == 0.7
+
+
+@pytest.mark.parametrize("object_count", [1, 4, 30])
+def test_perfect_prelabel_has_zero_effort_whatever_the_object_count(object_count):
+    boxes = row_of_boxes(object_count)
+    classes = [CAR] * object_count
+    target = targets(boxes, classes, boxes, classes)
+    assert target["effort"] == 0.0 and target["effort_level"] == "Low"
+
+
+@pytest.mark.parametrize(
+    "ground_truth_classes", [[CAR] * 4, [PEDESTRIAN, CAR, TRUCK, BICYCLE], [RIDER] * 7]
+)
+def test_empty_prelabel_has_effort_one_whatever_the_weights(ground_truth_classes):
+    ground_truth = row_of_boxes(len(ground_truth_classes))
+    target = targets(np.zeros((0, 4)), [], ground_truth, ground_truth_classes)
+    assert target["effort"] == pytest.approx(1.0) and target["effort_level"] == "High"
+    assert target["recheck_seconds"] == LITERATURE.scan
+
+
+def test_demo_cases_are_ordered_by_model_error_not_by_crowding():
+    # A: 30 cars all correct; B: 4 objects all missed. The old C_c gave A 65 s > B 45 s.
+    crowded = row_of_boxes(30)
+    perfect_crowded = targets(crowded, [CAR] * 30, crowded, [CAR] * 30)
+    sparse = row_of_boxes(4)
+    all_missed = targets(np.zeros((0, 4)), [], sparse, [CAR] * 4)
+    assert perfect_crowded["proxy_corr"] > all_missed["proxy_corr"]  # the old formula's flaw
+    assert perfect_crowded["effort"] == 0.0 < all_missed["effort"] == pytest.approx(1.0)
+
+
+def test_similar_class_confusion_is_minor_and_barely_moves_effort():
+    # C: 30 cars, 3 boxed as truck -> E = 3 x 0.3 x 3.1 / (7.8 + 10.15 x 30)
+    boxes = row_of_boxes(30)
+    predicted_classes = [TRUCK] * 3 + [CAR] * 27
+    target = targets(boxes, predicted_classes, boxes, [CAR] * 30)
+    assert target["n_relabel"] == 3 and target["n_relabel_similar"] == 3
+    assert target["n_severe"] == 0 and target["bad"] == 0 and target["bad_any"] == 1
+    assert target["effort"] == pytest.approx(3 * 0.3 * 3.1 / (7.8 + 10.15 * 30))
+    assert target["effort_level"] == "Low"
+
+
+def test_bicycle_motorcycle_is_similar_but_pedestrian_car_is_not():
+    assert SEVERE.similar_classes(BICYCLE, MOTORCYCLE)
+    assert SEVERE.similar_classes(CAR, TRUCK)
+    assert not SEVERE.similar_classes(CAR, CAR)
+    assert not SEVERE.similar_classes(PEDESTRIAN, RIDER)
+    assert not SEVERE.similar_classes(PEDESTRIAN, CAR)
+    boxes = row_of_boxes(1)
+    target = targets(boxes, [CAR], boxes, [PEDESTRIAN])
+    assert target["n_severe"] == 1 and target["critical_miss"] == 1
+    assert target["n_relabel_similar"] == 0
+
+
+def test_missed_pedestrians_in_a_crowded_scene_are_at_least_medium():
+    # D: 27 correct cars + 3 missed pedestrians -> E = 3 x 1.5 x 10.15 / (7.8 + 10.15 x 31.5)
+    ground_truth = row_of_boxes(30)
+    ground_truth_classes = [CAR] * 27 + [PEDESTRIAN] * 3
+    target = targets(ground_truth[:27], [CAR] * 27, ground_truth, ground_truth_classes)
+    expected = 3 * 1.5 * 10.15 / (7.8 + 10.15 * 31.5)
+    assert target["effort"] == pytest.approx(expected) and expected < EFFORT.low_maximum
+    assert target["critical_miss"] == 1 and target["effort_level"] == "Medium"
+
+
+def test_hidden_car_miss_is_minor_but_hidden_pedestrian_miss_is_not():
+    ground_truth = row_of_boxes(2)
+    for classes, severe_count in (([CAR, CAR], 0), ([PEDESTRIAN, CAR], 1)):
+        target = targets(ground_truth[1:], [CAR], ground_truth, classes, hidden=[True, False])
+        assert target["n_add"] == 1 and target["n_severe"] == severe_count
+    hidden_car = targets(ground_truth[1:], [CAR], ground_truth, [CAR, CAR], [True, False])
+    visible_car = targets(ground_truth[1:], [CAR], ground_truth, [CAR, CAR], [False, False])
+    assert hidden_car["effort"] < visible_car["effort"]
+
+
+def test_effort_rises_monotonically_as_boxes_are_deleted():
+    boxes = row_of_boxes(30)
+    efforts = [
+        targets(boxes[kept:], [CAR] * (30 - kept), boxes, [CAR] * 30)["effort"]
+        for kept in range(0, 31, 3)
+    ]
+    assert all(later > earlier for earlier, later in zip(efforts, efforts[1:], strict=False))
+    assert efforts[0] == 0.0 and efforts[-1] == pytest.approx(1.0)
+
+
+def test_slight_resize_is_minor_and_gross_resize_is_severe():
+    ground_truth = row_of_boxes(1, size=100)
+    operations_parameters = MatchingParameters.from_configuration()
+    for shift, expected_weight in ((25, WEIGHTS.minor), (40, WEIGHTS.severe)):  # IoU 0.6, 0.43
+        predicted = ground_truth + np.array([shift, 0, shift, 0])
+        operations = classify_operations(
+            predicted, [CAR], ground_truth, [CAR], operations_parameters
+        )
+        weighted = weigh_errors(predicted, [CAR], ground_truth, [CAR], operations, SEVERE, WEIGHTS)
+        severe = classify_severe_errors(predicted, [CAR], ground_truth, [CAR], operations, SEVERE)
+        assert operations.n_resize == 1
+        assert weighted.weighted_resize == pytest.approx(expected_weight)
+        assert severe.n_severe == int(expected_weight == WEIGHTS.severe)
+
+
+def test_level_thresholds_are_inclusive_upper_bounds():
+    levels = effort_level([0.0, 0.2, 0.2001, 0.5, 0.5001, 1.0], [0] * 6, EFFORT)
+    assert list(levels) == ["Low", "Low", "Medium", "Medium", "High", "High"]
+    assert list(effort_level([0.0, 0.9], [1, 1], EFFORT)) == ["Medium", "High"]
+
+
+def test_effort_index_is_capped_and_rejects_bad_input():
+    assert effort_index(100.0, 10.0, 50.0) == 1.0
+    with pytest.raises(ValueError):
+        effort_index(1.0, 0.0, 0.0)
+    with pytest.raises(ValueError):
+        effort_level([1.5], [0], EFFORT)
+
+
+def test_invalid_severity_configuration_raises():
+    with pytest.raises(ValueError, match="minor <= severe <= safety"):
+        ErrorSeverityWeights(safety=1.0, severe=2.0, minor=0.3)
+    with pytest.raises(ValueError, match="critical"):
+        SevereErrorParameters(
+            critical_class_ids=frozenset({PEDESTRIAN}),
+            similar_class_groups=(frozenset({PEDESTRIAN, RIDER}),),
+        )
+    with pytest.raises(ValueError, match="thresholds"):
+        EffortParameters(profile=LITERATURE, low_maximum=0.6, medium_maximum=0.5)

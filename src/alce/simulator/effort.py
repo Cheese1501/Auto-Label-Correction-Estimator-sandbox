@@ -1,0 +1,135 @@
+"""Retake effort index: how much of drawing the image from scratch the correction costs.
+
+    W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w
+            + relabel * sum_RELABEL w                    (w = severity weight of each error)
+    R     = scan if N_add / N_GT > recheck_missing_fraction else 0   (re-check the whole image)
+    S     = scan + add * sum_GT w                        (weighted from-scratch cost)
+    E     = min(1, (W_err + R) / S)
+
+Unlike the old C_c, the numerator has no scan and no verify-per-box term, which grow with the
+number of objects: a perfect pre-label gives E = 0 whatever the object count, and an empty
+pre-label (every object missed) gives E = 1 exactly, whatever the weights. Levels: Low for
+E <= low_maximum, Medium for E <= medium_maximum, else High; a critical miss is at least
+`critical_miss_minimum_level`. All values are simulated from GT, never measured human time.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from alce.configuration import load_configuration
+from alce.data.schema import EFFORT_LEVELS
+from alce.matching.taxonomy import WeightedErrors
+from alce.simulator.cost import CostProfile, load_cost_profile, nonnegative_counts
+
+
+@dataclass(frozen=True)
+class EffortParameters:
+    profile: CostProfile
+    recheck_missing_fraction: float = 0.5
+    low_maximum: float = 0.2
+    medium_maximum: float = 0.5
+    critical_miss_minimum_level: str = "Medium"
+
+    def __post_init__(self):
+        if not 0.0 <= self.recheck_missing_fraction <= 1.0:
+            raise ValueError("recheck_missing_fraction must be in [0, 1]")
+        if not 0.0 < self.low_maximum < self.medium_maximum < 1.0:
+            raise ValueError("effort thresholds must satisfy 0 < low_maximum < medium_maximum < 1")
+        if self.critical_miss_minimum_level not in EFFORT_LEVELS:
+            raise ValueError(f"critical_miss_minimum_level must be one of {EFFORT_LEVELS}")
+        if self.profile.add <= 0 or self.profile.scan <= 0:
+            raise ValueError("effort needs positive scan and add seconds")
+
+    @classmethod
+    def from_configuration(cls, profile_name: str | None = None) -> EffortParameters:
+        values = load_configuration("cost_profiles")["effort"]
+        return cls(
+            profile=load_cost_profile(profile_name or values["profile"]),
+            recheck_missing_fraction=float(values["recheck_missing_fraction"]),
+            low_maximum=float(values["low_maximum"]),
+            medium_maximum=float(values["medium_maximum"]),
+            critical_miss_minimum_level=str(values["critical_miss_minimum_level"]),
+        )
+
+
+def weighted_error_seconds(
+    profile: CostProfile, weighted_add, weighted_delete, weighted_resize, weighted_relabel
+):
+    weighted_add, weighted_delete, weighted_resize, weighted_relabel = nonnegative_counts(
+        weighted_add, weighted_delete, weighted_resize, weighted_relabel
+    )
+    return (
+        profile.add * weighted_add
+        + profile.delete * weighted_delete
+        + profile.resize * weighted_resize
+        + profile.relabel * weighted_relabel
+    )
+
+
+def recheck_seconds(parameters: EffortParameters, n_add, n_gt):
+    n_add, n_gt = nonnegative_counts(n_add, n_gt)
+    missing_fraction = np.divide(n_add, n_gt, out=np.zeros_like(n_add), where=n_gt > 0)
+    return np.where(
+        missing_fraction > parameters.recheck_missing_fraction, parameters.profile.scan, 0.0
+    )
+
+
+def scratch_seconds(profile: CostProfile, weighted_ground_truth):
+    (weighted_ground_truth,) = nonnegative_counts(weighted_ground_truth)
+    return profile.scan + profile.add * weighted_ground_truth
+
+
+def effort_index(error_seconds, recheck, scratch):
+    error_seconds, recheck, scratch = nonnegative_counts(error_seconds, recheck, scratch)
+    if (scratch <= 0).any():
+        raise ValueError("from-scratch seconds must be positive")
+    return np.minimum(1.0, (error_seconds + recheck) / scratch)
+
+
+def effort_level(effort, critical_miss, parameters: EffortParameters) -> np.ndarray:
+    """Low / Medium / High from E; a critical miss lifts the level to the configured minimum."""
+    effort = np.asarray(effort, dtype=np.float64)
+    if not np.isfinite(effort).all() or ((effort < 0) | (effort > 1)).any():
+        raise ValueError("effort must be in [0, 1]")
+    rank = np.where(
+        effort <= parameters.low_maximum, 0, np.where(effort <= parameters.medium_maximum, 1, 2)
+    )
+    minimum_rank = EFFORT_LEVELS.index(parameters.critical_miss_minimum_level)
+    rank = np.where(np.asarray(critical_miss, dtype=bool), np.maximum(rank, minimum_rank), rank)
+    return np.asarray(EFFORT_LEVELS, dtype=object)[rank]
+
+
+@dataclass(frozen=True)
+class ImageEffort:
+    weighted_error_seconds: float
+    recheck_seconds: float
+    scratch_seconds: float
+    effort: float
+    effort_level: str
+
+
+def image_effort(
+    weighted: WeightedErrors,
+    n_add: int,
+    n_gt: int,
+    critical_miss: bool,
+    parameters: EffortParameters,
+) -> ImageEffort:
+    profile = parameters.profile
+    error_seconds = float(
+        weighted_error_seconds(
+            profile,
+            weighted.weighted_add,
+            weighted.weighted_delete,
+            weighted.weighted_resize,
+            weighted.weighted_relabel,
+        )
+    )
+    recheck = float(recheck_seconds(parameters, n_add, n_gt))
+    scratch = float(scratch_seconds(profile, weighted.weighted_ground_truth))
+    effort = float(effort_index(error_seconds, recheck, scratch))
+    level = str(np.asarray(effort_level(effort, critical_miss, parameters)).reshape(-1)[0])
+    return ImageEffort(error_seconds, recheck, scratch, effort, level)

@@ -4,7 +4,10 @@ operation_matching:
   minimum_iou: 0.2               # pairs below this are never matched
   class_mismatch_penalty: 0.1    # alpha in cost = 1 - IoU + alpha * class_mismatch
   unmatched_cost: 0.5            # dummy cost per side; 2 x 0.5 > any valid pair cost (<= 0.9 + alpha)
-  keep_iou: 0.85                 # matched with IoU below this -> RESIZE
+  # matched with IoU below this -> RESIZE. Retake: 0.85 -> 0.7. Expert boxes of the same object
+  # agree at ~0.88 mean IoU (Papadopoulos et al. ICCV 2017), so 0.85 flagged normal human
+  # disagreement as an error; 0.7 is the compromise of Russakovsky et al. CVPR 2015.
+  keep_iou: 0.7
 quality_matching:
   minimum_iou: 0.5               # M_correct: same class, IoU >= 0.5, one-to-one
 small_box_short_side_pixels: 32  # pixel deviation reported separately for small boxes
@@ -18,3 +21,18 @@ severe_error:
   minimum_area_pixels: 1024          # 32 x 32 (COCO "small" boundary): smaller objects are minor
   critical_minimum_area_pixels: 256  # pedestrian / rider matter from 16 x 16
   gross_localization_iou: 0.5        # matched below this = severe RESIZE; up to keep_iou = minor
+  # A wrong class inside one group (car -> truck) is a minor RELABEL, never severe: Hoiem et al.
+  # ECCV 2012 and TIDE (Bolya et al. ECCV 2020) count "similar class" confusion as its own,
+  # milder error type. pedestrian <-> rider stays severe (still a person, see critical_miss).
+  similar_class_groups:
+    - [car, truck, bus]
+    - [bicycle, motorcycle]
+
+# Severity weight of each error in the effort index (retake, simulator/effort.py). Design
+# assumptions, not measurements: the literature gives only the order (missed people worst,
+# similar-class confusion mildest), so sensitivity runs vary them.
+error_severity_weights:
+  safety: 1.5   # pedestrian / rider that matters (>= critical_minimum_area_pixels)
+  severe: 1.0   # any other object that matters (>= minimum_area_pixels), not occluded/truncated
+  minor: 0.3    # small, occluded or truncated object; similar-class RELABEL; RESIZE with
+                # gross_localization_iou <= IoU < keep_iou

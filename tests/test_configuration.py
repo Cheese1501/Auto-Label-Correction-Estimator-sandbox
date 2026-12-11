@@ -35,7 +35,7 @@ def test_matching_and_cost_values_follow_the_plan():
     matching = configuration.load_configuration("matching")
     assert matching["operation_matching"]["minimum_iou"] == 0.2  # PROJECT_PLAN §4.1
     assert matching["operation_matching"]["class_mismatch_penalty"] == 0.1
-    assert matching["operation_matching"]["keep_iou"] == 0.85
+    assert matching["operation_matching"]["keep_iou"] == 0.7  # retake: 0.85 -> 0.7
     assert matching["quality_matching"]["minimum_iou"] == 0.5  # §4.2
     base = configuration.load_configuration("cost_profiles")["profiles"]["base_v1"]
     assert base == {"scan": 5, "verify": 2, "add": 10, "delete": 1.5, "resize": 4, "relabel": 2.5}

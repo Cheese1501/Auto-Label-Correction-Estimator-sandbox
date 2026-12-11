@@ -13,11 +13,13 @@ import pyarrow as pa
 
 from alce.data.schema import CLASS_ID_BY_NAME, CRITICAL_CLASSES, TARGETS_SCHEMA
 from alce.matching.taxonomy import (
+    ErrorSeverityWeights,
     MatchingParameters,
     SevereErrorParameters,
     classify_operations,
     classify_severe_errors,
     quality_score,
+    weigh_errors,
 )
 from alce.simulator.cost import (
     CostProfile,
@@ -25,6 +27,7 @@ from alce.simulator.cost import (
     manual_cost,
     oracle_route,
 )
+from alce.simulator.effort import EffortParameters, image_effort
 
 BOX_COLUMNS = ["x1", "y1", "x2", "y2"]
 CRITICAL_CLASS_IDS = frozenset(CLASS_ID_BY_NAME[name] for name in CRITICAL_CLASSES)
@@ -38,8 +41,14 @@ def build_image_targets(
     parameters: MatchingParameters,
     profile: CostProfile,
     severe_parameters: SevereErrorParameters | None = None,
+    ground_truth_hidden: Sequence[bool] | None = None,
+    severity_weights: ErrorSeverityWeights | None = None,
+    effort_parameters: EffortParameters | None = None,
 ) -> dict:
+    """Targets of one image. `ground_truth_hidden`: per GT box, occluded or truncated."""
     severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
+    severity_weights = severity_weights or ErrorSeverityWeights.from_configuration()
+    effort_parameters = effort_parameters or EffortParameters.from_configuration()
     predicted_classes, ground_truth_classes = tuple(predicted_classes), tuple(ground_truth_classes)
     operations = classify_operations(
         predicted_boxes, predicted_classes, ground_truth_boxes, ground_truth_classes, parameters
@@ -51,6 +60,17 @@ def build_image_targets(
         ground_truth_classes,
         operations,
         severe_parameters,
+        ground_truth_hidden,
+    )
+    weighted = weigh_errors(
+        predicted_boxes,
+        predicted_classes,
+        ground_truth_boxes,
+        ground_truth_classes,
+        operations,
+        severe_parameters,
+        severity_weights,
+        ground_truth_hidden,
     )
     quality = quality_score(
         predicted_boxes, predicted_classes, ground_truth_boxes, ground_truth_classes, parameters
@@ -68,6 +88,9 @@ def build_image_targets(
     )
     cost_manual = float(manual_cost(profile, ground_truth_count))
     bad = operations.bad if severe_parameters.bad_definition == "any" else severe.n_severe > 0
+    effort = image_effort(
+        weighted, operations.n_add, ground_truth_count, severe.critical_miss, effort_parameters
+    )
     return {
         "n_pred": prediction_count,
         "n_gt": ground_truth_count,
@@ -97,9 +120,23 @@ def build_image_targets(
         "bad_any": int(operations.bad),
         "n_severe": severe.n_severe,
         "critical_miss": int(severe.critical_miss),
+        "n_relabel_similar": weighted.n_relabel_similar,
+        "weighted_error_seconds": effort.weighted_error_seconds,
+        "recheck_seconds": effort.recheck_seconds,
+        "scratch_seconds": effort.scratch_seconds,
+        "effort": effort.effort,
+        "effort_level": effort.effort_level,
         "oracle_route": oracle_route(bad, cost_correction, cost_manual).item(),
         "cost_profile": profile.name,
     }
+
+
+def hidden_flags(ground_truth: pd.DataFrame) -> list[bool] | None:
+    """Occluded or truncated per GT box, or None when the frame has neither column."""
+    columns = [name for name in ("occluded", "truncated") if name in ground_truth.columns]
+    if not columns:
+        return None
+    return ground_truth[columns].fillna(False).astype(bool).any(axis=1).tolist()
 
 
 def build_targets_table(
@@ -109,8 +146,15 @@ def build_targets_table(
     parameters: MatchingParameters,
     profile: CostProfile,
     severe_parameters: SevereErrorParameters | None = None,
+    severity_weights: ErrorSeverityWeights | None = None,
+    effort_parameters: EffortParameters | None = None,
 ) -> pa.Table:
-    """One row per image id. `predictions` must already hold only pre-label boxes."""
+    """One row per image id. `predictions` must already hold only pre-label boxes.
+
+    GT `occluded` / `truncated` columns, when present, mark hidden objects (minor errors)."""
+    severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
+    severity_weights = severity_weights or ErrorSeverityWeights.from_configuration()
+    effort_parameters = effort_parameters or EffortParameters.from_configuration()
     empty_predictions = predictions.iloc[0:0]
     empty_ground_truth = ground_truth.iloc[0:0]
     predictions_by_image = dict(tuple(predictions.groupby("image_id", sort=False)))
@@ -127,6 +171,9 @@ def build_targets_table(
             parameters,
             profile,
             severe_parameters,
+            hidden_flags(image_ground_truth),
+            severity_weights,
+            effort_parameters,
         )
         rows.append({"image_id": image_id, **row})
     frame = pd.DataFrame(rows, columns=TARGETS_SCHEMA.names)
