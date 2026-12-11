@@ -183,6 +183,10 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     assert noisy["verify"].is_monotonic_increasing
     # dearer checking can only make MANUAL more attractive for the oracle
     assert noisy["oracle_manual_share"].is_monotonic_increasing
+    relabel_effort = pd.read_csv(sensitivity_directory / "relabel_effort_B5_operation.csv")
+    assert relabel_effort["effort_mean"].is_monotonic_increasing
+    reference = relabel_effort.set_index("relabel_seconds").loc[3.1]
+    assert reference["level_changed_share"] == 0.0
 
     run(["decide"], root, monkeypatch)
     decisions = parquet.read_table(root / "data" / "decisions" / "decisions_final_test.parquet")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-SCHEMA_VERSION = "3.0"
+SCHEMA_VERSION = "3.1"
 
 # class_id = position in this list (detector, predictions, CVAT labels).
 BDD_CLASSES = (
@@ -139,6 +139,8 @@ TARGETS_SCHEMA = _schema(
         pa.field("critical_miss", pa.int8(), nullable=False),
         # retake effort index (simulator/effort.py)
         pa.field("n_relabel_similar", pa.int32(), nullable=False),  # car -> truck and alike
+        # severity-weighted RELABEL count: lets sensitivity re-price relabel without rebuilding
+        pa.field("weighted_relabel", pa.float32(), nullable=False),
         pa.field("weighted_error_seconds", pa.float32(), nullable=False),  # W_err
         pa.field("recheck_seconds", pa.float32(), nullable=False),  # R
         pa.field("scratch_seconds", pa.float32(), nullable=False),  # weighted from-scratch cost

@@ -1396,11 +1396,14 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
     from alce.evaluation.sensitivity import (
         evaluate_profile,
         noisy_prelabel_profiles,
+        relabel_effort_sweep,
+        relabel_profiles,
         sample_profiles,
         summarize_sensitivity,
     )
     from alce.routing.policy import locked_routing_policy
     from alce.simulator.cost import load_cost_profile, load_false_acceptance_penalty
+    from alce.simulator.effort import EffortParameters
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     variant = variant or locked["variant"]
@@ -1444,6 +1447,13 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
         )
     ]
     rows += noisy_rows
+    relabel_grid = configuration["relabel_seconds_grid"]
+    relabel_rows = [
+        evaluate_profile(profile, targets, estimates, policy, false_acceptance_penalty=penalty)
+        | {"scenario": "relabel_seconds", "relabel_seconds": profile.relabel}
+        for profile in relabel_profiles(load_cost_profile(), relabel_grid)
+    ]
+    rows += relabel_rows
     results = pd.DataFrame(rows)
     output = experiment_path(split, "sensitivity")
     output.mkdir(parents=True, exist_ok=True)
@@ -1456,6 +1466,14 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
     noisy = pd.DataFrame(noisy_rows)[noisy_columns]
     noisy.to_csv(output / f"noisy_prelabel_{variant}.csv", index=False)
     summary["noisy_prelabel"] = json.loads(noisy.to_json(orient="records"))
+    relabel_routing = pd.DataFrame(relabel_rows)[["relabel_seconds", *noisy_columns[2:]]]
+    summary["relabel_routing"] = json.loads(relabel_routing.to_json(orient="records"))
+    # effort levels of the retake target (GT, offline) under each relabel price
+    relabel_effort = relabel_effort_sweep(
+        targets, EffortParameters.from_configuration(), relabel_grid
+    )
+    relabel_effort.to_csv(output / f"relabel_effort_{variant}.csv", index=False)
+    summary["relabel_effort"] = json.loads(relabel_effort.to_json(orient="records"))
     write_json(summary, output / f"summary_{variant}.json")
     typer.echo(json.dumps(summary, indent=1))
 

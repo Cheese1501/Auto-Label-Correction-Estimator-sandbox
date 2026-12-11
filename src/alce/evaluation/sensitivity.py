@@ -6,8 +6,10 @@ scenario where scan grows with the pre-label count. For each profile, true costs
 from the GT operation counts, predicted costs from the operation-aware expected counts (no
 retraining), the policy re-routes, and savings / regret are measured. A separate sweep varies
 the false-acceptance penalty (rework factor) on the default profile, and a "noisy pre-label"
-sweep raises the verify / delete weights to find where MANUAL starts to pay off. A stress test
-of assumed weights, not a measured distribution of human behaviour.
+sweep raises the verify / delete weights to find where MANUAL starts to pay off. The relabel
+sweep re-prices the (assumed, unmeasured) relabel seconds, both in routing and in the retake
+effort index E and its Low / Medium / High levels. A stress test of assumed weights, not a
+measured distribution of human behaviour.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from alce.simulator.cost import (
     manual_cost,
     oracle_route,
 )
+from alce.simulator.effort import EffortParameters, effort_index, effort_level
 
 
 def sample_profiles(
@@ -141,6 +144,58 @@ def noisy_prelabel_profiles(base: CostProfile, scenarios) -> list[CostProfile]:
         )
         for item in scenarios
     ]
+
+
+def relabel_profiles(base: CostProfile, relabel_seconds_grid) -> list[CostProfile]:
+    """The base profile with each relabel weight of the grid, other weights unchanged."""
+    from dataclasses import replace
+
+    return [
+        replace(base, name=f"relabel{float(seconds):g}", relabel=float(seconds))
+        for seconds in relabel_seconds_grid
+    ]
+
+
+def relabel_effort_sweep(
+    targets: pd.DataFrame, parameters: EffortParameters, relabel_seconds_grid
+) -> pd.DataFrame:
+    """Effort E and its levels when relabel costs each grid value instead of the profile's.
+
+    Only the relabel term of W_err changes: W_err' = W_err + (r - r_profile) * weighted_relabel.
+    Reports the level shares, the share of images whose level moves against the stored target
+    and the Spearman rank correlation of E' with the stored E. Offline: reads GT targets.
+    """
+    reference_effort = targets["effort"].to_numpy(np.float64)
+    reference_level = targets["effort_level"].to_numpy(object)
+    weighted_relabel = targets["weighted_relabel"].to_numpy(np.float64)
+    critical_miss = targets["critical_miss"].to_numpy(bool)
+    rows = []
+    for seconds in relabel_seconds_grid:
+        error_seconds = (
+            targets["weighted_error_seconds"].to_numpy(np.float64)
+            + (float(seconds) - parameters.profile.relabel) * weighted_relabel
+        )
+        effort = effort_index(
+            np.maximum(error_seconds, 0.0),
+            targets["recheck_seconds"].to_numpy(np.float64),
+            targets["scratch_seconds"].to_numpy(np.float64),
+        )
+        levels = effort_level(effort, critical_miss, parameters)
+        rows.append(
+            {
+                "relabel_seconds": float(seconds),
+                "effort_mean": float(effort.mean()),
+                "share_low": float((levels == "Low").mean()),
+                "share_medium": float((levels == "Medium").mean()),
+                "share_high": float((levels == "High").mean()),
+                "level_changed_share": float((levels != reference_level).mean()),
+                "effort_spearman": float(
+                    pd.Series(effort).corr(pd.Series(reference_effort), method="spearman")
+                ),
+                "images_with_relabel": int((weighted_relabel > 0).sum()),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def summarize_sensitivity(results: pd.DataFrame) -> dict:

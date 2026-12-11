@@ -73,7 +73,8 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
 - Retake (effort mới, `src/alce/simulator/effort.py`):
   - `keep_iou` = 0,7. Nhầm trong nhóm `similar_class_groups` (car/truck/bus, bicycle/motorcycle) là RELABEL nhẹ, không tính vào `bad`; vật không phải người bị che/cắt là lỗi nhẹ.
   - E = min(1, (W_err + R) / S): tử số không có phần quét ảnh và kiểm từng khung, nên pre-label đúng hết cho E = 0, rỗng cho E = 1. Hằng số lấy từ profile `literature_v2`; trọng số mức nghiêm trọng và ngưỡng là giả định thiết kế (ghi trong yaml).
-  - Mức: Low ≤ 0,2 < Medium ≤ 0,5 < High; `critical_miss` tối thiểu Medium. Schema targets 3.0.
+  - Mức: Low ≤ 0,2 < Medium ≤ 0,5 < High; `critical_miss` tối thiểu Medium. Schema targets 3.1 (thêm `weighted_relabel`).
+  - Đổi lớp 3,1 s là giả định (dẫn chứng 2–5,2 s, ghi trong `cost_profiles.yaml`); ảnh sai lớp toàn bộ ra Medium là cố ý. `sensitivity` quét `relabel_seconds_grid` (`relabel_effort_<variant>.csv`).
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 

@@ -121,6 +121,7 @@ def build_image_targets(
         "n_severe": severe.n_severe,
         "critical_miss": int(severe.critical_miss),
         "n_relabel_similar": weighted.n_relabel_similar,
+        "weighted_relabel": weighted.weighted_relabel,
         "weighted_error_seconds": effort.weighted_error_seconds,
         "recheck_seconds": effort.recheck_seconds,
         "scratch_seconds": effort.scratch_seconds,

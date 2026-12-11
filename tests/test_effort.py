@@ -188,3 +188,33 @@ def test_invalid_severity_configuration_raises():
         )
     with pytest.raises(ValueError, match="thresholds"):
         EffortParameters(profile=LITERATURE, low_maximum=0.6, medium_maximum=0.5)
+
+
+def test_relabel_sweep_reprices_only_relabel_and_keeps_the_reference_levels():
+    import pandas as pd
+
+    from alce.evaluation.sensitivity import relabel_effort_sweep, relabel_profiles
+
+    boxes = row_of_boxes(10)
+    all_relabeled = targets(boxes, [PEDESTRIAN] * 10, boxes, [CAR] * 10)  # cross-group, severe
+    all_missed = targets(np.zeros((0, 4)), [], boxes, [CAR] * 10)
+    perfect = targets(boxes, [CAR] * 10, boxes, [CAR] * 10)
+    frame = pd.DataFrame([all_relabeled, all_missed, perfect])
+    assert all_relabeled["weighted_relabel"] == pytest.approx(10.0)
+    # an image whose every box has the wrong class is Medium at 3.1 s (E ~ 3.1 / 10.15)
+    assert all_relabeled["effort"] == pytest.approx(31.0 / (7.8 + 101.5))
+    assert all_relabeled["effort_level"] == "Medium"
+
+    sweep = relabel_effort_sweep(frame, EFFORT, [2.0, LITERATURE.relabel, 5.2, 6.0])
+    reference = sweep.set_index("relabel_seconds").loc[LITERATURE.relabel]
+    assert reference["level_changed_share"] == 0.0
+    assert reference["effort_mean"] == pytest.approx(frame["effort"].mean())
+    assert sweep["effort_mean"].is_monotonic_increasing
+    assert sweep["images_with_relabel"].eq(1).all()
+    # only the relabeled image moves: Low at 2.0 s, Medium up to 5.2 s, High at 6.0 s
+    assert sweep["share_low"].tolist() == pytest.approx([2 / 3, 1 / 3, 1 / 3, 1 / 3])
+    assert sweep["share_high"].tolist() == pytest.approx([1 / 3, 1 / 3, 1 / 3, 2 / 3])
+
+    profiles = relabel_profiles(BASE, [2.0, 5.2])
+    assert [profile.relabel for profile in profiles] == [2.0, 5.2]
+    assert profiles[1].add == BASE.add and profiles[1].verify == BASE.verify
