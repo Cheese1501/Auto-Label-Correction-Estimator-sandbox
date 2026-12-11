@@ -18,6 +18,7 @@ from alce.simulator.effort import (
     effort_index,
     effort_level,
     predicted_effort_level,
+    tune_effort_level_cuts,
 )
 from alce.simulator.targets import build_image_targets
 
@@ -293,3 +294,22 @@ def test_effort_level_metrics_separate_under_and_over_estimates():
     assert metrics["quadratic_kappa"] is not None
     with pytest.raises(ValueError):
         effort_level_metrics(["Low"], ["EASY"])
+
+
+def test_decision_cuts_move_shrunk_predictions_out_of_medium():
+    parameters = EffortParameters(profile=load_cost_profile("literature_v2"))
+    # a regression squeezed the true 0.05 / 0.35 / 0.8 into 0.24 / 0.33 / 0.45
+    observed = ["Low"] * 4 + ["Medium"] * 4 + ["High"] * 4
+    predicted = [0.23, 0.24, 0.25, 0.24, 0.32, 0.33, 0.34, 0.33, 0.44, 0.45, 0.46, 0.45]
+    no_miss = np.zeros(len(observed))
+    with_definition_cuts = predicted_effort_level(predicted, no_miss, parameters, 0.1)
+    assert set(with_definition_cuts) == {"Medium"}
+    best = tune_effort_level_cuts(
+        observed, predicted, no_miss, parameters, 0.1, [0.2, 0.26, 0.3], [0.35, 0.4, 0.5]
+    )
+    assert (best["low_maximum"], best["medium_maximum"]) == (0.26, 0.35)  # ties: lowest
+    assert best["quadratic_weighted_kappa"] == pytest.approx(1.0)
+    tuned = predicted_effort_level(predicted, no_miss, parameters, 0.1, (0.26, 0.35))
+    assert tuned.tolist() == observed
+    with pytest.raises(ValueError):
+        tune_effort_level_cuts(observed, predicted, no_miss, parameters, 0.1, [0.5], [0.4])

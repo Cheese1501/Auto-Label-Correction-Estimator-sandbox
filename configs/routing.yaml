@@ -44,5 +44,11 @@ tuning:
   bad_probability_maximum_grid: [0.01, 0.02, 0.05, 0.1]
   expected_operations_maximum_grid: [2.0, 5.0, null]
   correction_margin_grid: [-5.0, 0.0, 5.0, 10.0]
+  # Decision cuts of the predicted effort level (low_maximum, medium_maximum), chosen by quadratic
+  # weighted kappa with the observed level: the regression shrinks E toward the mean, so the
+  # definition cuts 0.2 / 0.5 put nearly every image in Medium. ACCEPT then needs a predicted
+  # Low level (effort_maximum is replaced by the locked low cut).
+  effort_low_cut_grid: [0.14, 0.16, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28, 0.3]
+  effort_medium_cut_grid: [0.32, 0.35, 0.38, 0.41, 0.44, 0.47, 0.5, 0.55]
   maximum_call_rate_grid: [0.1, 0.2, 0.3, 0.5]
   call_cost_seconds: 0.0           # Jev overhead in simulated seconds; 0 = report Pareto instead

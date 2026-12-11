@@ -37,8 +37,10 @@ variants:
   B7_dinov3_dense:
     kind: operation
     feature_groups: [yolo_confidence, box_geometry, image_statistics, dinov3_global, dinov3_dense]
-proposed_variant: B7_dinov3_dense
-fallback_variant: B6_dinov3_global   # used when dense features are missing
+# Retake (2026-12-12): B5 is proposed. On estimator_val B6 / B7 add nothing over B5 (V3: same
+# regret, B7-B5 MAE interval contains 0; v4: effort MAE 0.099 vs 0.099, level QWK 0.364 vs 0.363)
+# at ~4x CPU latency and a GPU feature step. B6 / B7 stay as ablation rows of the baseline table.
+proposed_variant: B5_operation
 
 fusion:
   kind: lightgbm                 # lightgbm | linear

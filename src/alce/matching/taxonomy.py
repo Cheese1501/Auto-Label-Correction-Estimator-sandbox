@@ -152,7 +152,7 @@ def classify_operations(
     return result
 
 
-BAD_DEFINITIONS = ("any", "severe")
+BAD_DEFINITIONS = ("any", "severe", "severe_or_effort")
 
 
 @dataclass(frozen=True)

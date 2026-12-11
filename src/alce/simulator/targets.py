@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from alce.data.schema import CLASS_ID_BY_NAME, CRITICAL_CLASSES, TARGETS_SCHEMA
+from alce.data.schema import CLASS_ID_BY_NAME, CRITICAL_CLASSES, EFFORT_LOW, TARGETS_SCHEMA
 from alce.matching.taxonomy import (
     ErrorSeverityWeights,
     MatchingParameters,
@@ -31,6 +31,20 @@ from alce.simulator.effort import EffortParameters, image_effort
 
 BOX_COLUMNS = ["x1", "y1", "x2", "y2"]
 CRITICAL_CLASS_IDS = frozenset(CLASS_ID_BY_NAME[name] for name in CRITICAL_CLASSES)
+
+
+def image_is_bad(definition: str, any_error: bool, severe_error: bool, effort_level: str) -> bool:
+    """The label ACCEPT must avoid (oracle, p_bad, false acceptance bound).
+    any: any operation; severe: an error on an object that matters; severe_or_effort: a severe
+    error or correction effort above Low, so a pre-label that misses most small or hidden
+    objects is never "acceptable" just because each miss is minor."""
+    if definition == "any":
+        return bool(any_error)
+    if definition == "severe":
+        return bool(severe_error)
+    if definition == "severe_or_effort":
+        return bool(severe_error) or effort_level != EFFORT_LOW
+    raise ValueError(f"unknown bad definition {definition}")
 
 
 def build_image_targets(
@@ -87,7 +101,7 @@ def build_image_targets(
         )
     )
     cost_manual = float(manual_cost(profile, ground_truth_count))
-    bad = operations.bad if severe_parameters.bad_definition == "any" else severe.n_severe > 0
+    bad_severe = severe.n_severe > 0
     effort = image_effort(
         weighted,
         operations.n_add,
@@ -95,6 +109,9 @@ def build_image_targets(
         severe.critical_miss,
         effort_parameters,
         operations.n_relabel,
+    )
+    bad = image_is_bad(
+        severe_parameters.bad_definition, operations.bad, bad_severe, effort.effort_level
     )
     return {
         "n_pred": prediction_count,
@@ -123,6 +140,7 @@ def build_image_targets(
         "proxy_accept": 0.0,
         "bad": int(bad),
         "bad_any": int(operations.bad),
+        "bad_severe": int(bad_severe),
         "n_severe": severe.n_severe,
         "critical_miss": int(severe.critical_miss),
         "n_relabel_similar": weighted.n_relabel_similar,

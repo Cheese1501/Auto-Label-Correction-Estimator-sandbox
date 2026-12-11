@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-SCHEMA_VERSION = "3.1"
+SCHEMA_VERSION = "3.2"
 
 # class_id = position in this list (detector, predictions, CVAT labels).
 BDD_CLASSES = (
@@ -134,6 +134,7 @@ TARGETS_SCHEMA = _schema(
         pa.field("proxy_accept", pa.float32(), nullable=False),
         pa.field("bad", pa.int8(), nullable=False),  # decision definition (bad_definition)
         pa.field("bad_any", pa.int8(), nullable=False),  # any operation > 0 (strict, reports)
+        pa.field("bad_severe", pa.int8(), nullable=False),  # a severe error (reports)
         pa.field("n_severe", pa.int32(), nullable=False),  # errors on objects that matter
         # pedestrian / rider that matters not boxed as a person (missed, other class, IoU < 0.5)
         pa.field("critical_miss", pa.int8(), nullable=False),

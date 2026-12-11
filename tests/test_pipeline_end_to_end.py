@@ -114,7 +114,7 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     assert "oracle routes" in output
     targets = parquet.read_table(root / "data" / "targets" / "targets.parquet").to_pandas()
     assert len(targets) == 60
-    assert "bad (severe)" in output
+    assert "bad (severe_or_effort)" in output and "severe error:" in output
     # severe errors are a subset of all errors
     assert (targets["bad"] <= targets["bad_any"]).all()
     assert (targets["critical_miss"] <= targets["bad"]).all()

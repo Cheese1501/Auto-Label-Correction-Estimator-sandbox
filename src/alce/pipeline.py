@@ -436,6 +436,7 @@ def build_targets_command(
     )
     typer.echo(
         f"bad ({severe_parameters.bad_definition}): {frame['bad'].mean():.1%} of images; "
+        f"severe error: {frame['bad_severe'].mean():.1%}; "
         f"any error: {frame['bad_any'].mean():.1%}; "
         f"missed pedestrian / rider that matters: {frame['critical_miss'].mean():.1%}"
     )
@@ -603,7 +604,18 @@ def variant_settings(variant: str) -> tuple[str, tuple[str, ...]]:
     return variants[variant]["kind"], tuple(variants[variant]["feature_groups"])
 
 
-def effort_metrics(targets: pd.DataFrame, predicted: pd.DataFrame) -> dict:
+def locked_effort_cuts() -> tuple[float, float] | None:
+    """Effort decision cuts locked by tune-gate (None before tuning or without an effort head)."""
+    path = model_path("policy", "locked_policy.json")
+    if not path.exists():
+        return None
+    cuts = json.loads(path.read_text("utf-8")).get("effort_level_cuts")
+    return (cuts["low_maximum"], cuts["medium_maximum"]) if cuts else None
+
+
+def effort_metrics(
+    targets: pd.DataFrame, predicted: pd.DataFrame, decision_cuts: tuple[float, float] | None = None
+) -> dict:
     """Effort index E and its Low / Medium / High level (rows aligned). The predicted level uses
     p_critical_miss at the policy's safety threshold, never the observed critical miss."""
     from alce.evaluation.metrics import effort_level_metrics, regression_metrics
@@ -612,7 +624,7 @@ def effort_metrics(targets: pd.DataFrame, predicted: pd.DataFrame) -> dict:
     threshold = float(load_configuration("routing")["accept"]["critical_miss_probability_maximum"])
     levels = predicted_effort_level(
         predicted["effort"], predicted["p_critical_miss"], EffortParameters.from_configuration(),
-        threshold,
+        threshold, decision_cuts,
     )  # fmt: skip
     return {
         "effort": regression_metrics(targets["effort"], predicted["effort"]),
@@ -764,6 +776,12 @@ def retake_report_command(
         aligned_targets = aligned(estimates, targets)
         if estimates["effort"].notna().all():
             report["predicted"] = effort_metrics(aligned_targets, estimates)
+            cuts = locked_effort_cuts()
+            if cuts is not None:
+                report["predicted_with_locked_cuts"] = {
+                    "cuts": list(cuts),
+                    **effort_metrics(aligned_targets, estimates, cuts),
+                }
             estimator = ImageEstimator.load(directory / "estimator.pkl")
             accept = load_configuration("routing")["accept"]
             policy = RoutingPolicy.from_configuration(
@@ -1008,6 +1026,25 @@ def combined_estimates(
     return final_estimates(base, called, judgments, fused if len(fused) else None)
 
 
+def tune_effort_cuts(variant: str, split: str, targets: pd.DataFrame) -> dict | None:
+    """Decision cuts of the predicted effort levels on validation (None: no effort head)."""
+    from alce.simulator.effort import EffortParameters, tune_effort_level_cuts
+
+    estimates = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
+    if "effort" not in estimates or estimates["effort"].isna().any() or "effort" not in targets:
+        return None
+    routing = load_configuration("routing")
+    return tune_effort_level_cuts(
+        aligned(estimates, targets)["effort_level"],
+        estimates["effort"],
+        estimates["p_critical_miss"],
+        EffortParameters.from_configuration(),
+        float(routing["accept"]["critical_miss_probability_maximum"]),
+        routing["tuning"]["effort_low_cut_grid"],
+        routing["tuning"]["effort_medium_cut_grid"],
+    )
+
+
 @app.command("tune-gate")
 def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     """Choose policy thresholds (and the gate call rate when fusion exists) on validation by
@@ -1033,6 +1070,9 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     call_rates = tuning["maximum_call_rate_grid"] if has_fusion else [0.0]
     limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
     base_policy = RoutingPolicy.from_configuration(ood_threshold=ood_policy)
+    effort_cuts = tune_effort_cuts(variant, split, targets)
+    if effort_cuts is not None:  # ACCEPT only for a predicted Low level
+        base_policy = base_policy.with_changes(effort_accept_maximum=effort_cuts["low_maximum"])
     best = None
     for call_rate in call_rates:
         gate = RuleGate.from_configuration(ood_threshold=ood_gate)
@@ -1067,6 +1107,8 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     if best is None:
         stop("no setting meets the quality constraint on validation")
     locked = {"variant": variant, "locked_at": now(), "tuned_on": split, **best}
+    if effort_cuts is not None:
+        locked["effort_level_cuts"] = effort_cuts
     write_json(locked, model_path("policy", "locked_policy.json"))
     typer.echo(json.dumps(locked, indent=1, default=_json_default))
 

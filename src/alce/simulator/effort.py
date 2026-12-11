@@ -24,7 +24,7 @@ E <= low_maximum, Medium for E <= medium_maximum, else High; a critical miss is 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -132,18 +132,64 @@ def predicted_effort_level(
     p_critical_miss,
     parameters: EffortParameters,
     critical_miss_probability_maximum: float,
+    decision_cuts: tuple[float, float] | None = None,
 ) -> np.ndarray:
     """Level of a predicted E, without GT: the target level rule with the observed critical miss
     replaced by p_critical_miss above the policy's safety threshold. A missing probability counts
-    as a possible critical miss, as the policy blocks ACCEPT without it."""
+    as a possible critical miss, as the policy blocks ACCEPT without it.
+
+    decision_cuts (low_maximum, medium_maximum) replace the target thresholds on the predicted
+    scale: a regression shrinks its predictions toward the mean, so cuts of the definition
+    (0.2 / 0.5) put almost every image in Medium. They are chosen on estimator_val
+    (tune_effort_level_cuts) and locked with the policy; the target levels never change."""
     if not 0.0 <= critical_miss_probability_maximum <= 1.0:
         raise ValueError("critical_miss_probability_maximum must be in [0, 1]")
     predicted_effort = np.clip(np.asarray(predicted_effort, dtype=np.float64), 0.0, 1.0)
     if not np.isfinite(predicted_effort).all():
         raise ValueError("predicted effort must be finite")
+    if decision_cuts is not None:
+        low_maximum, medium_maximum = (float(cut) for cut in decision_cuts)
+        parameters = replace(parameters, low_maximum=low_maximum, medium_maximum=medium_maximum)
     probability = np.asarray(p_critical_miss, dtype=np.float64)
     possible_miss = ~(probability <= critical_miss_probability_maximum)  # NaN -> True
     return effort_level(predicted_effort, possible_miss, parameters)
+
+
+def tune_effort_level_cuts(
+    observed_levels,
+    predicted_effort,
+    p_critical_miss,
+    parameters: EffortParameters,
+    critical_miss_probability_maximum: float,
+    low_cut_grid,
+    medium_cut_grid,
+) -> dict:
+    """Decision cuts on predicted E that maximise the quadratic weighted kappa with the observed
+    levels (validation rows only). Ties keep the lowest cuts, which send fewer images to Low."""
+    from sklearn.metrics import cohen_kappa_score
+
+    order = {level: rank for rank, level in enumerate(EFFORT_LEVELS)}
+    observed = np.array([order[str(level)] for level in observed_levels])
+    best = None
+    for low_cut in sorted(float(value) for value in low_cut_grid):
+        for medium_cut in sorted(float(value) for value in medium_cut_grid):
+            if not 0.0 < low_cut < medium_cut < 1.0:
+                continue
+            levels = predicted_effort_level(
+                predicted_effort, p_critical_miss, parameters,
+                critical_miss_probability_maximum, (low_cut, medium_cut),
+            )  # fmt: skip
+            predicted = np.array([order[level] for level in levels])
+            kappa = float(cohen_kappa_score(observed, predicted, weights="quadratic"))
+            if best is None or kappa > best["quadratic_weighted_kappa"] + 1e-12:
+                best = {
+                    "low_maximum": low_cut,
+                    "medium_maximum": medium_cut,
+                    "quadratic_weighted_kappa": kappa,
+                }
+    if best is None:
+        raise ValueError("no valid pair of effort cuts in the grids")
+    return best
 
 
 @dataclass(frozen=True)

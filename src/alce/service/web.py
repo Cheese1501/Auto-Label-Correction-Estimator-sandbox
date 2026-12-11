@@ -111,10 +111,19 @@ def difficulty_fields(n_pred, n_add, n_delete) -> dict:
 
 
 @lru_cache(maxsize=1)
-def effort_level_config() -> tuple[EffortParameters, float]:
+def effort_level_config() -> tuple[EffortParameters, float, tuple[float, float] | None]:
+    """Effort parameters, the critical-miss threshold and the decision cuts that tune-gate
+    locked for predicted E (None before tuning: the definition cuts are used)."""
+    locked_path = resolve_path("models") / "policy" / "locked_policy.json"
+    cuts = None
+    if locked_path.exists():
+        locked_cuts = json.loads(locked_path.read_text("utf-8")).get("effort_level_cuts")
+        if locked_cuts:
+            cuts = (float(locked_cuts["low_maximum"]), float(locked_cuts["medium_maximum"]))
     return (
         EffortParameters.from_configuration(),
         float(load_configuration("routing")["accept"]["critical_miss_probability_maximum"]),
+        cuts,
     )
 
 
@@ -142,12 +151,13 @@ def effort_level_fields(
     flat_score = np.where(has_effort, np.clip(flat_effort, 0.0, 1.0), density_score.reshape(-1))
     flat_level = density_level.reshape(-1).copy()
     if has_effort.any():
-        parameters, critical_miss_maximum = effort_level_config()
+        parameters, critical_miss_maximum, cuts = effort_level_config()
         predicted_levels = predicted_effort_level(
             flat_score[has_effort],
             flat_miss[has_effort],
             parameters,
             critical_miss_maximum,
+            cuts,
         )
         mapped_levels = [EFFORT_LEVEL_TO_WEB_LEVEL[str(item)] for item in predicted_levels]
         flat_level[has_effort] = np.asarray(mapped_levels, dtype=object)

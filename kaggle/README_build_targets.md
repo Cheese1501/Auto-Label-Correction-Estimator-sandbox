@@ -1,6 +1,6 @@
 # Hướng dẫn chạy `build_targets.ipynb` trên Kaggle (cho người mới)
 
-Notebook này tính lại nhãn huấn luyện (`targets.parquet`, schema 3.1: effort E, mức
+Notebook này tính lại nhãn huấn luyện (`targets.parquet`, schema 3.2: effort E, mức
 Low/Medium/High, lỗi có trọng số) bằng code nhánh `sandbox`. Nó dùng lại pre-label mà bạn cùng nhóm
 đã chạy sẵn, nên **không cần GPU, không cần ảnh BDD, không cần token/secret**. Chạy mất vài phút.
 
@@ -78,6 +78,6 @@ Chạy thử ở bước 5 **không giữ lại file** khi đóng phiên. Để 
 | `expected one 'data/predictions' ... found 0` | Chưa gắn Input, hoặc gắn nhầm bản fork chưa chạy | Làm lại bước 4, chọn bản của `ngtrungh2005` |
 | `expected one ... found 2` | Gắn hai input cùng có pre-label | Ở mục Input, bấm ⋮ cạnh input thừa → Remove |
 | `failed: git clone ...` | Internet đang tắt | Bước 3: bật Internet On, rồi Run All lại |
-| `targets schema 3.0` hoặc khác `3.1` | Code cũ (nhánh khác) đã chạy | Kiểm tra ô Settings: `BRANCH = "sandbox"` |
+| `targets schema` khác `3.2` | Code cũ (nhánh khác) đã chạy | Kiểm tra ô Settings: `BRANCH = "sandbox"` |
 | Ô `alce --help` lỗi `No such file or directory` | Cài thư viện thất bại | Thêm ô mới, gõ `print(install_log)` để xem lỗi, gửi cho Claude |
 | Phiên bị ngắt giữa chừng | Mạng/Kaggle | Bấm **Run All** lại; notebook luôn làm lại từ đầu |

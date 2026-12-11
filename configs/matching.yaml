@@ -16,7 +16,10 @@ many_missing_threshold: 3       # "many missing objects" = ADD >= 3 (Jev questio
 # Which errors make an image "bad" (decision definition; plan decision 2026-12-08).
 #   any    = any ADD / DELETE / RESIZE / RELABEL (strict; always stored as bad_any for reports)
 #   severe = an error on an object that matters (below); minor errors stay reported as residual
-bad_definition: severe
+#   severe_or_effort = severe, or effort level above Low (retake 2026-12-12): a pre-label that
+#            misses most small / hidden objects (mean recall 0.33 on the 1,037 High-effort images
+#            the severe oracle accepted) is not acceptable. Always stored: bad_any, bad_severe.
+bad_definition: severe_or_effort
 severe_error:
   minimum_area_pixels: 1024          # 32 x 32 (COCO "small" boundary): smaller objects are minor
   critical_minimum_area_pixels: 256  # pedestrian / rider matter from 16 x 16

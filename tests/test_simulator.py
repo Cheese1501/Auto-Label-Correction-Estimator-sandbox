@@ -120,9 +120,11 @@ def test_targets_table_includes_images_without_predictions():
     check_table_schema(table, TARGETS_SCHEMA)
     frame = table.to_pandas().set_index("image_id")
     assert frame.loc["a", "oracle_route"] == "ACCEPT"
-    # b misses a 4 x 4 box: an error (bad_any) but not a severe one, so ACCEPT stays valid
+    # b misses its only object, a 4 x 4 box: not a severe error, but the pre-label is empty
+    # (E = 1, High), so under severe_or_effort it is not acceptable
     assert frame.loc["b", "n_add"] == 1 and frame.loc["b", "bad_any"] == 1
-    assert frame.loc["b", "bad"] == 0 and frame.loc["b", "oracle_route"] == "ACCEPT"
+    assert frame.loc["b", "bad_severe"] == 0 and frame.loc["b", "effort_level"] == "High"
+    assert frame.loc["b", "bad"] == 1 and frame.loc["b", "oracle_route"] != "ACCEPT"
     assert frame.loc["c", "quality"] == 1.0 and frame.loc["c", "bad"] == 0
     strict = build_targets_table(
         ["b"], predictions, ground_truth, MatchingParameters(), BASE,
@@ -141,3 +143,15 @@ def test_missed_objects_do_not_change_correction_versus_manual():
     # break-even with the default weights: (10 - 2) * N_pred = (10 + 1.5) * N_delete
     assert delta(23, 0, 15) > 0 > delta(23, 0, 17)
     assert delta(23, 0, 16) == pytest.approx(0.0)  # tie -> MANUAL
+
+
+def test_bad_definitions_differ_only_where_effort_is_above_low():
+    from alce.simulator.targets import image_is_bad
+
+    assert image_is_bad("severe", True, False, "High") is False
+    assert image_is_bad("severe_or_effort", True, False, "High") is True
+    assert image_is_bad("severe_or_effort", True, False, "Low") is False
+    assert image_is_bad("severe_or_effort", True, True, "Low") is True
+    assert image_is_bad("any", True, False, "Low") is True
+    with pytest.raises(ValueError):
+        image_is_bad("unknown", False, False, "Low")
