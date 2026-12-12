@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.metrics import roc_auc_score
 
 from alce.evaluation.metrics import effort_level_metrics
 from alce.evaluation.openjev_decision import (
@@ -209,3 +210,58 @@ def test_fit_effort_cut_points_recovers_target_thresholds() -> None:
     assert random_low < random_high
     assert abs(random_low - 0.2) <= 0.02
     assert abs(random_high - 0.5) <= 0.02
+
+
+def test_decision_variant_replaces_decision_columns_out_of_fold():
+    from alce.evaluation.openjev_decision import (
+        DECISION_VARIANT_REPLACED_COLUMNS,
+        decision_variant_predictions,
+    )
+
+    generator = np.random.default_rng(3)
+    frames = {}
+    openjev = {}
+    rows = []
+    for split, count in (("estimator_val", 400), ("calibration", 200)):
+        image_ids = [f"{split}_{index}" for index in range(count)]
+        signal = generator.normal(size=count)
+        effort = np.clip(0.3 + 0.15 * signal + generator.normal(0, 0.05, count), 0, 1)
+        frames[split] = pd.DataFrame(
+            {
+                "image_id": image_ids,
+                "p_bad": np.full(count, 0.3),
+                "p_critical_miss": np.full(count, 0.1),
+                "effort": np.full(count, 0.3),
+                "cost_correction": np.arange(count, dtype=float),
+            }
+        )
+        openjev[split] = pd.DataFrame(
+            {
+                "image_id": image_ids,
+                DECISION_PROBABILITY_PREFIX + "acceptable": 1 / (1 + np.exp(signal)),
+                DECISION_PROBABILITY_PREFIX + "effort_high": 1 / (1 + np.exp(-signal)),
+            }
+        )
+        levels = np.where(effort <= 0.2, "Low", np.where(effort <= 0.5, "Medium", "High"))
+        rows.append(
+            pd.DataFrame(
+                {
+                    "image_id": image_ids,
+                    "bad": (signal + generator.normal(0, 0.5, count) > 0.5).astype(int),
+                    "critical_miss": (signal > 1.2).astype(int),
+                    "effort": effort,
+                    "effort_level": levels,
+                }
+            )
+        )
+    targets = pd.concat(rows, ignore_index=True)
+    result = decision_variant_predictions(frames, openjev, targets, folds=4)
+    for split, frame in result.items():
+        assert len(frame) == len(frames[split])
+        assert set(DECISION_VARIANT_REPLACED_COLUMNS) <= set(frame.columns)
+        assert not any(c.startswith(DECISION_PROBABILITY_PREFIX) for c in frame.columns)
+        assert frame["cost_correction"].tolist() == frames[split]["cost_correction"].tolist()
+        assert frame["p_bad"].between(0, 1).all()
+        merged = frame.merge(targets, on="image_id", suffixes=("", "_target"))
+        assert roc_auc_score(merged["bad"], merged["p_bad"]) > 0.75
+        assert set(frame["effort_level"]) <= {"Low", "Medium", "High"}

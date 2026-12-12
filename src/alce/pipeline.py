@@ -1153,6 +1153,50 @@ def openjev_decision_stacking_command(
         )
 
 
+@app.command("build-openjev-decision-variant")
+def build_openjev_decision_variant_command(
+    run_name: str,
+    name: Annotated[str, typer.Option(help="estimator variant to write")] = "D_LLM",
+    feature_set: Annotated[str, typer.Option(help="openjev | base_plus_openjev")] = "openjev",
+    variant: str = "",
+) -> None:
+    """D-LLM as an estimator variant: the base variant's predictions with the decision columns
+    replaced by heads on openjev scores (fitted out-of-fold on estimator_val, applied to
+    calibration), so tune-gate / calibrate / evaluate run on it unchanged. Use a separate
+    ALCE_PATH_MODELS so the locked policy of the base model is not overwritten."""
+    import shutil
+
+    from alce.evaluation.openjev_decision import decision_variant_predictions
+    from alce.simulator.effort import EffortParameters
+
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    splits = ("estimator_val", "calibration")
+    base = {
+        s: read_table(model_path("estimator", variant, f"predictions_{s}.parquet")) for s in splits
+    }
+    scores = {
+        s: read_table(model_path("openjev_decision", run_name, f"predictions_{s}.parquet"))
+        for s in splits
+    }
+    parameters = EffortParameters.from_configuration()
+    result = decision_variant_predictions(
+        base,
+        scores,
+        read_table(data_path("targets", "targets.parquet")),
+        feature_set=feature_set,
+        low_maximum=parameters.low_maximum,
+        medium_maximum=parameters.medium_maximum,
+    )
+    for file_name in ("estimator.pkl", "metrics.json"):
+        source = model_path("estimator", variant, file_name)
+        if source.exists():
+            model_path("estimator", name).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, model_path("estimator", name, file_name))
+    for split, frame in result.items():
+        write_table(frame, model_path("estimator", name, f"predictions_{split}.parquet"))
+        typer.echo(f"{split}: {len(frame)} images -> estimator/{name}")
+
+
 @app.command("openjev-decision-report")
 def openjev_decision_report_command(
     run_name: str,

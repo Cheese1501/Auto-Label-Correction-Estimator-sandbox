@@ -405,3 +405,171 @@ def decision_stacking(
         "feature_sets": feature_set_summary,
         "gain_over_base": gain_summary,
     }
+
+
+DECISION_VARIANT_REPLACED_COLUMNS = (
+    "p_bad_raw",
+    "p_bad",
+    "p_critical_miss_raw",
+    "p_critical_miss",
+    "effort",
+    "p_effort_low",
+    "p_effort_medium",
+    "p_effort_high",
+    "effort_level",
+    "effort_level_from_effort",
+)
+
+
+def _decision_feature_matrix(frame: pd.DataFrame, feature_set: str) -> np.ndarray:
+    openjev_columns = sorted(
+        column for column in frame.columns if column.startswith(DECISION_PROBABILITY_PREFIX)
+    )
+    openjev_features = _logit(frame.loc[:, openjev_columns].to_numpy(dtype=np.float64))
+    if feature_set == "openjev":
+        return openjev_features
+    if feature_set == "base_plus_openjev":
+        base_features = np.column_stack(
+            [
+                _logit(frame["p_bad"].to_numpy(dtype=np.float64)),
+                _logit(frame["p_critical_miss"].to_numpy(dtype=np.float64)),
+                frame["effort"].to_numpy(dtype=np.float64),
+            ]
+        )
+        return np.hstack([base_features, openjev_features])
+    raise ValueError(f"unknown feature set {feature_set!r}")
+
+
+def _fit_decision_heads(features: np.ndarray, targets: pd.DataFrame):
+    scaler = StandardScaler().fit(features)
+    scaled = scaler.transform(features)
+    bad = LogisticRegression(max_iter=1000).fit(scaled, targets["bad"].to_numpy(np.int64))
+    critical = LogisticRegression(max_iter=1000).fit(
+        scaled, targets["critical_miss"].to_numpy(np.int64)
+    )
+    effort = Ridge(alpha=1.0).fit(scaled, targets["effort"].to_numpy(np.float64))
+    level_codes = np.array([_LEVEL_TO_CODE[level] for level in targets["effort_level"]])
+    level = LogisticRegression(max_iter=1000).fit(scaled, level_codes)
+    return scaler, bad, critical, effort, level
+
+
+def _apply_decision_heads(heads, features: np.ndarray, low_maximum, medium_maximum) -> dict:
+    scaler, bad, critical, effort, level = heads
+    scaled = scaler.transform(features)
+    level_probabilities = np.zeros((len(features), len(EFFORT_LEVELS)))
+    level_probabilities[:, level.classes_] = level.predict_proba(scaled)
+    predicted_effort = np.clip(effort.predict(scaled), 0.0, 1.0)
+    p_bad = bad.predict_proba(scaled)[:, 1]
+    p_critical_miss = critical.predict_proba(scaled)[:, 1]
+    return {
+        "p_bad_raw": p_bad,
+        "p_bad": p_bad,
+        "p_critical_miss_raw": p_critical_miss,
+        "p_critical_miss": p_critical_miss,
+        "effort": predicted_effort,
+        "p_effort_low": level_probabilities[:, 0],
+        "p_effort_medium": level_probabilities[:, 1],
+        "p_effort_high": level_probabilities[:, 2],
+        "effort_level": _CODE_TO_LEVEL[level_probabilities.argmax(axis=1)],
+        "effort_level_from_effort": _CODE_TO_LEVEL[
+            (predicted_effort > low_maximum).astype(int)
+            + (predicted_effort > medium_maximum).astype(int)
+        ],
+    }
+
+
+def decision_variant_predictions(
+    base_by_split: dict[str, pd.DataFrame],
+    openjev_by_split: dict[str, pd.DataFrame],
+    targets: pd.DataFrame,
+    fit_split: str = "estimator_val",
+    feature_set: str = "openjev",
+    low_maximum: float = 0.2,
+    medium_maximum: float = 0.5,
+    folds: int = 5,
+    seed: int = 13,
+) -> dict[str, pd.DataFrame]:
+    """Base predictions with the decision columns (p_bad, p_critical_miss, effort, effort level)
+    replaced by heads on the openjev scores ("D-LLM" through the same policy).
+
+    The heads are fitted on `fit_split` labels: out-of-fold there (so tuning on it is not
+    optimistic), and fitted on all of it for the other splits. Cost and Delta columns stay those
+    of the base model (openjev does not predict operation counts). Images without openjev
+    scores are dropped."""
+    if fit_split not in base_by_split:
+        raise ValueError(f"fit split {fit_split!r} missing from the base predictions")
+    output: dict[str, pd.DataFrame] = {}
+    for split, base in base_by_split.items():
+        merged = base.merge(
+            openjev_by_split[split].loc[
+                :,
+                ["image_id"]
+                + [
+                    column
+                    for column in openjev_by_split[split].columns
+                    if column.startswith(DECISION_PROBABILITY_PREFIX)
+                ],
+            ],
+            on="image_id",
+            how="inner",
+        ).reset_index(drop=True)
+        output[split] = merged
+    fit_frame = output[fit_split].merge(
+        targets.loc[:, ["image_id", "bad", "critical_miss", "effort", "effort_level"]].rename(
+            columns={"effort": "target_effort"}
+        ),
+        on="image_id",
+        how="inner",
+    )
+    if len(fit_frame) != len(output[fit_split]):
+        raise ValueError("every fit-split image needs targets")
+    fit_targets = fit_frame.loc[
+        :, ["bad", "critical_miss", "target_effort", "effort_level"]
+    ].rename(columns={"target_effort": "effort"})
+    fit_features = _decision_feature_matrix(fit_frame, feature_set)
+    replaced: dict[str, dict] = {}
+    splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
+    out_of_fold_parts: list[tuple[np.ndarray, dict]] = []
+    for train_indices, held_out_indices in splitter.split(fit_features, fit_targets["bad"]):
+        heads = _fit_decision_heads(
+            fit_features[train_indices], fit_targets.iloc[train_indices].reset_index(drop=True)
+        )
+        out_of_fold_parts.append(
+            (
+                held_out_indices,
+                _apply_decision_heads(
+                    heads, fit_features[held_out_indices], low_maximum, medium_maximum
+                ),
+            )
+        )
+    out_of_fold = {}
+    for column in DECISION_VARIANT_REPLACED_COLUMNS:
+        values = np.empty(len(fit_frame), dtype=object)
+        for indices, part in out_of_fold_parts:
+            values[indices] = part[column]
+        out_of_fold[column] = values
+    replaced[fit_split] = out_of_fold
+    full_heads = _fit_decision_heads(fit_features, fit_targets)
+    for split, frame in output.items():
+        if split == fit_split:
+            continue
+        replaced[split] = _apply_decision_heads(
+            full_heads,
+            _decision_feature_matrix(frame, feature_set),
+            low_maximum,
+            medium_maximum,
+        )
+    result: dict[str, pd.DataFrame] = {}
+    for split, frame in output.items():
+        frame = frame.drop(
+            columns=[c for c in frame.columns if c.startswith(DECISION_PROBABILITY_PREFIX)]
+        )
+        for column in DECISION_VARIANT_REPLACED_COLUMNS:
+            values = replaced[split][column]
+            frame[column] = (
+                np.asarray(values, dtype=object)
+                if column in ("effort_level", "effort_level_from_effort")
+                else np.asarray(values, dtype=np.float64)
+            )
+        result[split] = frame
+    return result
