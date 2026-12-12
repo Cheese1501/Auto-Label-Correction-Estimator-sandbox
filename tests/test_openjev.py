@@ -284,3 +284,16 @@ def test_openjev_modules_have_no_top_level_heavy_imports():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 root = node.module.split(".")[0]
                 assert root not in forbidden, f"top-level import from {root} in {module.__name__}"
+
+
+def test_letterbox_matches_the_training_canvas():
+    from PIL import Image
+
+    from alce.judges.openjev_scorer import LETTERBOX_FILL, TRAINING_IMAGE_SIZE, letterbox
+
+    tall = letterbox(Image.new("RGB", (50, 400), (255, 0, 0)))
+    assert tall.size == TRAINING_IMAGE_SIZE
+    assert tall.getpixel((0, 120)) == LETTERBOX_FILL  # padded at the sides
+    assert tall.getpixel((160, 120)) == (255, 0, 0)
+    wide = letterbox(Image.new("RGB", (1280, 720), (0, 0, 255)))
+    assert wide.size == TRAINING_IMAGE_SIZE and wide.getpixel((160, 120)) == (0, 0, 255)

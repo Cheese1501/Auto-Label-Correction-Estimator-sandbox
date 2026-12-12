@@ -24,6 +24,22 @@ VISION_START_TOKEN = "<|vision_start|>"
 IMAGE_PAD_TOKEN = "<|image_pad|>"
 VISION_END_TOKEN = "<|vision_end|>"
 PROBABILITY_SUM_TOLERANCE = 1e-3
+# openjev v2 saw every training image as 320x240 (code/train.py probes the token count on a
+# 320x240 image); inputs are letterboxed onto that canvas so the image-token count matches.
+TRAINING_IMAGE_SIZE = (320, 240)
+LETTERBOX_FILL = (128, 128, 128)
+
+
+def letterbox(image: Image.Image, size: tuple[int, int] = TRAINING_IMAGE_SIZE) -> Image.Image:
+    """Fit the image inside `size` keeping its aspect ratio, padded with grey (as in training)."""
+    image = image.convert("RGB")
+    width, height = size
+    scale = min(width / image.width, height / image.height)
+    resized_size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    resized = image.resize(resized_size, Image.Resampling.BICUBIC)
+    canvas = Image.new("RGB", size, LETTERBOX_FILL)
+    canvas.paste(resized, ((width - resized_size[0]) // 2, (height - resized_size[1]) // 2))
+    return canvas
 
 
 def validate_probabilities(array: np.ndarray, count: int) -> np.ndarray:
@@ -103,8 +119,7 @@ class TransformersOpenJevScorer:
         )
 
         tokenizer = AutoTokenizer.from_pretrained(self.repository, subfolder=self.subfolder)
-        if tokenizer.pad_token_id is None and tokenizer.eos_token is not None:
-            tokenizer.pad_token = tokenizer.eos_token
+        tokenizer.padding_side = "right"  # as in the author's eval_image_nli.py
         image_pad_token_id = tokenizer.convert_tokens_to_ids(IMAGE_PAD_TOKEN)
         if image_pad_token_id is None or image_pad_token_id == tokenizer.unk_token_id:
             raise ValueError(f"tokenizer does not define {IMAGE_PAD_TOKEN!r}")
@@ -116,6 +131,7 @@ class TransformersOpenJevScorer:
             dtype=torch.bfloat16,
         )
         model = model.to(self.device).eval()
+        model.config.get_text_config().pad_token_id = tokenizer.pad_token_id
         for parameter in model.parameters():
             parameter.requires_grad_(False)
 
@@ -133,7 +149,7 @@ class TransformersOpenJevScorer:
         import torch
 
         self._ensure_loaded()
-        rgb_image = image.convert("RGB")
+        rgb_image = letterbox(image)
         image_inputs = self._image_processor(images=[rgb_image], return_tensors="pt")
         merge_size = int(self._image_processor.merge_size)
         image_token_count = int(image_inputs["image_grid_thw"].prod()) // (merge_size**2)
@@ -160,6 +176,7 @@ class TransformersOpenJevScorer:
                 padding=True,
                 truncation=True,
                 max_length=self.maximum_length,
+                add_special_tokens=False,
             )
             input_ids = encoded["input_ids"].to(self.device)
             attention_mask = encoded["attention_mask"].to(self.device)

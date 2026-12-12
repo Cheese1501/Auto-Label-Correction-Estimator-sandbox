@@ -9,9 +9,11 @@
 #   Never send GT, targets, oracle routes, or label file names to the judge; pass only the input
 #   image (box crops or pre-label overlay) and hypotheses derived from the YOLO pre-label.
 #
-# Template note:
-#   The exact training premise template for image inputs in qwen3.5-4b-nli-v2 is not verified in
-#   the model card, so `premise_template` is configurable with `{image}` as the image-token slot.
+# Input format (checked 2026-12-12 against code/train.py and eval_image_nli.py of the model repo):
+#   text = config.nli_template ("Premise: {premise}\nHypothesis: {hypothesis}"), the premise's
+#   image slot replaced by <|vision_start|> + N x <|image_pad|> + <|vision_end|>, tokenized with
+#   add_special_tokens=False and right padding. Training images were 320x240, so every crop and
+#   overlay is letterboxed onto 320x240 before the image processor (openjev_scorer.letterbox).
 
 repository: AlexWortega/openjev
 subfolder: qwen3.5-4b-nli-v2
