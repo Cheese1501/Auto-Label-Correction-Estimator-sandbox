@@ -1153,6 +1153,13 @@ def openjev_decision_stacking_command(
         )
 
 
+def with_decision_override(predictions: pd.DataFrame, override: pd.DataFrame) -> pd.DataFrame:
+    """Base predictions restricted to the override's images, with its decision columns."""
+    columns = [column for column in override.columns if column != "image_id"]
+    kept = predictions.drop(columns=columns).merge(override, on="image_id", how="inner")
+    return kept.loc[:, list(predictions.columns)]
+
+
 @app.command("build-openjev-decision-variant")
 def build_openjev_decision_variant_command(
     run_name: str,
@@ -1187,13 +1194,23 @@ def build_openjev_decision_variant_command(
         low_maximum=parameters.low_maximum,
         medium_maximum=parameters.medium_maximum,
     )
+    from alce.evaluation.openjev_decision import DECISION_VARIANT_REPLACED_COLUMNS
+
+    model_path("estimator", name).mkdir(parents=True, exist_ok=True)
     for file_name in ("estimator.pkl", "metrics.json"):
         source = model_path("estimator", variant, file_name)
         if source.exists():
-            model_path("estimator", name).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, model_path("estimator", name, file_name))
+    write_json(
+        {"base_variant": variant, "run_name": run_name, "feature_set": feature_set},
+        model_path("estimator", name, "decision_variant.json"),
+    )
     for split, frame in result.items():
         write_table(frame, model_path("estimator", name, f"predictions_{split}.parquet"))
+        write_table(
+            frame.loc[:, ["image_id", *DECISION_VARIANT_REPLACED_COLUMNS]],
+            model_path("estimator", name, f"decision_override_{split}.parquet"),
+        )
         typer.echo(f"{split}: {len(frame)} images -> estimator/{name}")
 
 
@@ -1518,10 +1535,16 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
         )
     estimator.save(estimator_path)
     # refresh stored predictions so they carry the calibrated interval
+    decision_variant = model_path("estimator", variant, "decision_variant.json").exists()
     for split_name in ("estimator_val", "calibration", "final_test"):
+        override = model_path("estimator", variant, f"decision_override_{split_name}.parquet")
+        if decision_variant and not override.exists():
+            continue  # a D-LLM variant has no scores on this split
+        refreshed = estimator.predict(load_split_features(split_name))
+        if decision_variant:
+            refreshed = with_decision_override(refreshed, read_table(override))
         write_table(
-            estimator.predict(load_split_features(split_name)),
-            model_path("estimator", variant, f"predictions_{split_name}.parquet"),
+            refreshed, model_path("estimator", variant, f"predictions_{split_name}.parquet")
         )
     accept = load_configuration("routing")["accept"]
     policy = RoutingPolicy(**locked["policy"])  # tuned thresholds, ACCEPT not yet restricted
@@ -1633,7 +1656,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
 
     policy = locked_routing_policy(locked)
     estimate_metrics = {}
-    for variant in load_configuration("estimator")["variants"]:
+    for variant in evaluated_variants(locked["variant"]):
         path = model_path("estimator", variant, f"predictions_{split}.parquet")
         if not path.exists():
             continue
@@ -1804,7 +1827,7 @@ def acceptance_risk_scores(
     from alce.routing.gate import RuleGate
 
     scores = {"B2_confidence_threshold": 1.0 - features[CONFIDENCE_COLUMN].to_numpy(np.float64)}
-    for variant in load_configuration("estimator")["variants"]:
+    for variant in evaluated_variants(locked["variant"]):
         path = model_path("estimator", variant, f"predictions_{split}.parquet")
         if path.exists():
             scores[variant] = aligned(features, read_table(path))["p_bad"].to_numpy(np.float64)
@@ -1865,6 +1888,13 @@ def write_risk_coverage(
             output / "risk_coverage_levels.csv", index=False
         )
     return summary
+
+
+def evaluated_variants(locked_variant: str) -> list[str]:
+    """Configured estimator variants, plus the locked one when it is not configured (such as a
+    D-LLM variant built by build-openjev-decision-variant)."""
+    variants = list(load_configuration("estimator")["variants"])
+    return variants if locked_variant in variants else [*variants, locked_variant]
 
 
 def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:

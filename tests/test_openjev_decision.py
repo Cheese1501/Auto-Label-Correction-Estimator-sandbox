@@ -232,6 +232,8 @@ def test_decision_variant_replaces_decision_columns_out_of_fold():
                 "p_bad": np.full(count, 0.3),
                 "p_critical_miss": np.full(count, 0.1),
                 "effort": np.full(count, 0.3),
+                "effort_level": np.full(count, "Medium"),
+                "bad": np.zeros(count, dtype=int),
                 "cost_correction": np.arange(count, dtype=float),
             }
         )
@@ -263,5 +265,18 @@ def test_decision_variant_replaces_decision_columns_out_of_fold():
         assert frame["cost_correction"].tolist() == frames[split]["cost_correction"].tolist()
         assert frame["p_bad"].between(0, 1).all()
         merged = frame.merge(targets, on="image_id", suffixes=("", "_target"))
-        assert roc_auc_score(merged["bad"], merged["p_bad"]) > 0.75
+        assert roc_auc_score(merged["bad_target"], merged["p_bad"]) > 0.75
         assert set(frame["effort_level"]) <= {"Low", "Medium", "High"}
+
+
+def test_decision_override_keeps_base_columns_and_order():
+    from alce.pipeline import with_decision_override
+
+    predictions = pd.DataFrame(
+        {"image_id": ["a", "b", "c"], "p_bad": [0.1, 0.2, 0.3], "delta_low": [1.0, 2.0, 3.0]}
+    )
+    override = pd.DataFrame({"image_id": ["c", "a"], "p_bad": [0.9, 0.8]})
+    result = with_decision_override(predictions, override)
+    assert list(result.columns) == ["image_id", "p_bad", "delta_low"]
+    assert dict(zip(result["image_id"], result["p_bad"], strict=True)) == {"a": 0.8, "c": 0.9}
+    assert dict(zip(result["image_id"], result["delta_low"], strict=True)) == {"a": 1.0, "c": 3.0}
