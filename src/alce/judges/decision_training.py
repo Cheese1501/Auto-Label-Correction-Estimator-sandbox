@@ -181,13 +181,18 @@ class DecisionModel:
         return np.vstack(rows) if rows else np.empty((0, 3))
 
 
-def _save_adapter(model, directory: Path, state: dict) -> None:
-    """Atomic save: write to a temporary folder, then swap it in."""
+def _save_adapter(model, directory: Path, state: dict, optimizer=None) -> None:
+    """Atomic save: write to a temporary folder, then swap it in. With the optimizer state a
+    stopped run can resume where it was."""
     import shutil
+
+    import torch
 
     temporary = directory.with_name(directory.name + ".tmp")
     shutil.rmtree(temporary, ignore_errors=True)
     model.save_pretrained(str(temporary))
+    if optimizer is not None:
+        torch.save(optimizer.state_dict(), temporary / "optimizer.pt")
     (temporary / "training_state.json").write_text(json.dumps(state, indent=1), "utf-8")
     shutil.rmtree(directory, ignore_errors=True)
     temporary.replace(directory)
@@ -200,20 +205,36 @@ def fine_tune(
     device: str,
     time_limit_seconds: float | None = None,
     log=print,
+    resume: bool = False,
 ) -> dict:
     """LoRA fine-tuning on (premise, hypothesis, label) rows. Writes the adapter to
-    `output_directory/adapter` every `save_every_steps` optimizer steps and at the end."""
+    `output_directory/adapter` every `save_every_steps` optimizer steps and at the end.
+    With `resume`, continues from the saved adapter, optimizer and step (same pairs and
+    settings: the batch order is fixed by the seed)."""
     import torch
 
     torch.manual_seed(settings.seed)
     output_directory = Path(output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
-    scorer = DecisionModel(settings, device, trainable=True)
+    adapter_directory = output_directory / "adapter"
+    saved_state = None
+    if resume and (adapter_directory / "training_state.json").exists():
+        saved_state = json.loads((adapter_directory / "training_state.json").read_text("utf-8"))
+    scorer = DecisionModel(
+        settings,
+        device,
+        adapter_directory=adapter_directory if saved_state else None,
+        trainable=True,
+    )
     model = scorer.model
     trainable_parameters = [
         parameter for parameter in model.parameters() if parameter.requires_grad
     ]
     optimizer = torch.optim.AdamW(trainable_parameters, lr=settings.learning_rate, weight_decay=0.0)
+    if saved_state and (adapter_directory / "optimizer.pt").exists():
+        optimizer.load_state_dict(
+            torch.load(adapter_directory / "optimizer.pt", map_location=device)
+        )
     premises = pairs["premise"].tolist()
     hypotheses = pairs["hypothesis"].tolist()
     labels = pairs["label"].to_numpy(np.int64)
@@ -222,14 +243,18 @@ def fine_tune(
     total_steps = math.ceil(total_batches / settings.gradient_accumulation)
     warmup_steps = int(total_steps * settings.warmup_ratio)
     started = time.time()
-    step = 0
-    batch_number = 0
+    step = int(saved_state["step"]) if saved_state else 0
+    batch_number = step * settings.gradient_accumulation
+    previous_minutes = float(saved_state.get("minutes", 0.0)) if saved_state else 0.0
+    if saved_state:
+        log(f"resuming at step {step}/{total_steps}")
     running_loss = []
     stopped_early = False
     model.train()
-    epoch = 0
+    epoch = batch_number // batches_per_epoch
+    skip = batch_number - epoch * batches_per_epoch
     while batch_number < total_batches and not stopped_early:
-        for batch in batched_indices(len(pairs), settings.batch_size, settings.seed + epoch):
+        for batch in batched_indices(len(pairs), settings.batch_size, settings.seed + epoch)[skip:]:
             if batch_number >= total_batches:
                 break
             inputs = scorer.encode([premises[i] for i in batch], [hypotheses[i] for i in batch])
@@ -250,7 +275,10 @@ def fine_tune(
                 step += 1
                 elapsed = time.time() - started
                 if step % 10 == 0 or step == total_steps:
-                    pairs_per_second = batch_number * settings.batch_size / elapsed
+                    done_here = batch_number - (int(saved_state["step"]) if saved_state else 0) * (
+                        settings.gradient_accumulation
+                    )
+                    pairs_per_second = done_here * settings.batch_size / elapsed
                     log(
                         f"step {step}/{total_steps} loss {np.mean(running_loss[-50:]):.4f} "
                         f"{elapsed / 60:.1f} min, {pairs_per_second:.1f} pairs/s"
@@ -259,25 +287,26 @@ def fine_tune(
                     "step": step,
                     "total_steps": total_steps,
                     "pairs_seen": batch_number * settings.batch_size,
-                    "minutes": round(elapsed / 60, 2),
+                    "minutes": round(previous_minutes + elapsed / 60, 2),
                     "loss_last_50": float(np.mean(running_loss[-50:])),
                     "settings": asdict(settings),
                 }
                 if step % settings.save_every_steps == 0:
-                    _save_adapter(model, output_directory / "adapter", state)
+                    _save_adapter(model, adapter_directory, state, optimizer)
                 if time_limit_seconds is not None and elapsed > time_limit_seconds:
                     log(f"time limit reached after {step} steps")
                     stopped_early = True
                     break
         epoch += 1
+        skip = 0
     state = {
         "step": step,
         "total_steps": total_steps,
         "pairs_seen": batch_number * settings.batch_size,
-        "minutes": round((time.time() - started) / 60, 2),
+        "minutes": round(previous_minutes + (time.time() - started) / 60, 2),
         "loss_last_50": float(np.mean(running_loss[-50:])) if running_loss else None,
         "stopped_early": stopped_early,
         "settings": asdict(settings),
     }
-    _save_adapter(model, output_directory / "adapter", state)
+    _save_adapter(model, adapter_directory, state, optimizer)
     return state

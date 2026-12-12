@@ -14,7 +14,12 @@ import numpy as np
 import pandas as pd
 
 from alce.data.schema import EFFORT_HIGH, EFFORT_LEVELS, EFFORT_LOW, EFFORT_MEDIUM
-from alce.judges.state_card import STATE_CARD_COLUMNS, state_card
+from alce.judges.state_card import (
+    STATE_CARD_COLUMNS,
+    STATE_CARD_VERSION,
+    StateCardReference,
+    state_card,
+)
 
 CONTRADICTION = 0
 ENTAILMENT = 1
@@ -112,19 +117,38 @@ def decision_pairs(
     features: pd.DataFrame,
     targets: pd.DataFrame,
     hypotheses: Sequence[str] | Mapping[str, str] | None = None,
+    state_card_version: str = STATE_CARD_VERSION,
+    state_card_reference: StateCardReference | None = None,
 ) -> pd.DataFrame:
     """Build (premise, hypothesis, label) NLI rows by inner-joining features and targets.
 
-    State cards are built strictly from STATE_CARD_COLUMNS in `features`. Raises ValueError if
-    the inner join on `image_id` drops more than 1% of feature rows.
+    State cards are built strictly from handcrafted feature columns in `features`
+    (STATE_CARD_COLUMNS for v1, or `state_card_reference.columns` present in `features` for v2).
+    Raises ValueError if the inner join on `image_id` drops more than 1% of feature rows.
     """
     selected_hypotheses = _resolve_hypotheses(hypotheses)
 
+    if state_card_version == "v1":
+        card_columns = list(STATE_CARD_COLUMNS)
+    elif state_card_version == "v2":
+        if state_card_reference is None:
+            raise ValueError(
+                "decision_pairs with state_card_version='v2' requires state_card_reference"
+            )
+        card_columns = [
+            column for column in state_card_reference.columns if column in features.columns
+        ]
+    else:
+        raise ValueError(
+            f"unknown state card version {state_card_version!r}; expected 'v1' or 'v2'"
+        )
+
     if "image_id" not in features.columns:
         raise KeyError("image_id")
-    for column in STATE_CARD_COLUMNS:
-        if column not in features.columns:
-            raise KeyError(column)
+    if state_card_version == "v1":
+        for column in STATE_CARD_COLUMNS:
+            if column not in features.columns:
+                raise KeyError(column)
     if "image_id" not in targets.columns:
         raise KeyError("image_id")
     for column in REQUIRED_TARGET_COLUMNS:
@@ -136,7 +160,7 @@ def decision_pairs(
     if targets["image_id"].duplicated().any():
         raise ValueError("targets must have unique image_id values")
 
-    feature_subset = features.loc[:, ["image_id", *STATE_CARD_COLUMNS]]
+    feature_subset = features.loc[:, ["image_id", *card_columns]]
     target_subset = targets.loc[:, ["image_id", *REQUIRED_TARGET_COLUMNS]]
     joined = feature_subset.merge(target_subset, on="image_id", how="inner", sort=False)
 
@@ -160,7 +184,7 @@ def decision_pairs(
             }
         )
 
-    feature_records = joined.loc[:, list(STATE_CARD_COLUMNS)].to_dict(orient="records")
+    feature_records = joined.loc[:, card_columns].to_dict(orient="records")
     target_records = joined.loc[:, list(REQUIRED_TARGET_COLUMNS)].to_dict(orient="records")
     image_ids = joined["image_id"].tolist()
 
@@ -168,7 +192,11 @@ def decision_pairs(
     for image_id, feature_row, target_row in zip(
         image_ids, feature_records, target_records, strict=True
     ):
-        premise = state_card(feature_row)
+        premise = state_card(
+            feature_row,
+            version=state_card_version,
+            reference=state_card_reference,
+        )
         labels = hypothesis_labels(target_row)
         for hypothesis_name, hypothesis_text in selected_hypotheses.items():
             pair_rows.append(

@@ -1051,6 +1051,7 @@ def train_openjev_decision_command(
     epochs: float | None = None,
     learning_rate: float | None = None,
     time_limit_hours: float | None = None,
+    resume: Annotated[bool, typer.Option(help="continue from the saved adapter")] = False,
 ) -> None:
     """LoRA fine-tuning of openjev as a Jev-style decision scorer (D-LLM) on estimator_train
     state cards. Adapter in models/openjev_decision/<run>/adapter."""
@@ -1071,6 +1072,7 @@ def train_openjev_decision_command(
         device,
         None if time_limit_hours is None else time_limit_hours * 3600,
         log=typer.echo,
+        resume=resume,
     )
     write_json(state, output / "training_summary.json")
 
