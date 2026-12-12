@@ -1,0 +1,37 @@
+# Jev-style text decision scorer ("D-LLM" from the mentor report) fine-tuned on openjev
+# (AlexWortega/openjev, Qwen3.5 3-class NLI cross-encoder: 0=contradiction, 1=entailment,
+# 2=neutral).
+#
+# Purpose:
+#   Score compact text state cards (derived from handcrafted image and pre-label features) against
+#   fixed decision hypotheses to produce per-image probabilities (`openjev_decision__p_<name>`),
+#   compared directly against LightGBM under the same calibration layer.
+#
+# Leakage rule:
+#   Train on estimator_train only, choose checkpoints and settings on estimator_val, calibrate on
+#   calibration, and never tune or inspect on final_test. State cards read only inference-safe
+#   handcrafted features (yolo_confidence__, box_geometry__, image_statistics__) and never read
+#   targets, ground truth, oracle columns, DINOv3 embeddings, or human-annotated BDD metadata.
+
+state_card_version: v1
+hypotheses:
+  - acceptable
+  - effort_low
+  - effort_medium
+  - effort_high
+  - missed_person
+
+repository: AlexWortega/openjev
+base_checkpoints:
+  - qwen3.5-0.8b-nli-v2s-long
+  - qwen3.5-2b-nli-v5
+  - qwen3.5-4b-nli-v5
+maximum_length: 512
+
+training:
+  learning_rate: 2.0e-5
+  epochs: 1
+  batch_size: 16
+  gradient_accumulation: 2
+  warmup_ratio: 0.05
+  seed: 13
