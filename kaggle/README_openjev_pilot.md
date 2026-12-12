@@ -9,10 +9,14 @@ tín hiệu thì dừng hướng này.
 1. Tạo notebook mới trên Kaggle, chọn **File → Import Notebook** rồi lấy file
    `kaggle/openjev_pilot.ipynb` từ nhánh `sandbox`.
 2. **Settings:** Accelerator **GPU T4 x1** (hoặc P100), Internet **On**.
-3. **Add Input** (hai input):
-   - `solesensei/solesensei_bdd100k` (ảnh BDD),
-   - output của notebook predict-and-features. Output này có `data/manifests/manifest.parquet`
-     và `data/predictions/estimator_val/`.
+3. **Add Input** (hai input). Ở cột phải bấm **+ Add Input**, gõ tên vào ô tìm kiếm, chọn đúng
+   bộ lọc phía trên kết quả, rồi bấm dấu **+** cạnh kết quả:
+   - **Ảnh BDD:** gõ `solesensei_bdd100k`, lọc **Datasets**, chọn bản của `solesensei`.
+   - **Pre-label và manifest:** gõ `alce-predict-and-features`, lọc **Notebooks**, chọn bản của
+     **`ngtrungh2005`** (bản đã chạy xong ngày 08/12). Output của notebook này có
+     `data/manifests/manifest.parquet` và `data/predictions/estimator_val/`.
+     **Không** chọn bản fork chưa chạy (ví dụ của tài khoản bạn): bản đó không có output.
+   - Không cần gắn targets: targets chỉ dùng ở bước báo cáo trên máy.
 4. Secret `HF_TOKEN` có thể có hoặc không. Model là public, token chỉ giúp tải nhanh hơn.
    Không dán token vào chat hay vào notebook.
 
