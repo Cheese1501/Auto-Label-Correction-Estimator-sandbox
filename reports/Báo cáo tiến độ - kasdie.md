@@ -237,7 +237,7 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
 | 1 | Thử ngưỡng pre-label 0,15–0,20 (độ nhạy) | CPU |
 | 2 | Khoảng tin cậy cho E, hiệu chuẩn theo nhóm | CPU |
 | 3 | Đặc trưng bất đồng từ TTA hoặc detector thứ hai | GPU Kaggle |
-| 4 | Chạy thử openjev trên 200 ảnh (code xong, mục 7.7) | GPU Kaggle |
+| 4 | ~~Chạy thử openjev trên 200 ảnh~~ đã chạy: không có tín hiệu thêm, dừng (mục 7.7) | GPU Kaggle |
 | 5 | Dashboard dùng model v4, kịch bản demo | CPU |
 
 ### 7.6. Kết quả ưu tiên 1 và 2 (đã làm, 12/12/2026)
@@ -283,6 +283,26 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
   - Điểm 0,84 về ảnh là tác giả tự báo, không phải benchmark chính thức.
   - Định dạng đầu vào cho ảnh chưa được kiểm. Vì vậy notebook có ô sanity check: nếu model chọn đúng lớp chỉ khoảng 50% số khung thì dừng.
 - Tiêu chí đi tiếp: đặc trưng openjev phải tương quan với phần sai của B5 về E (|Spearman| từ 0,15). Không đạt thì bỏ hướng này.
+
+**Kết quả pilot (13/12/2026).** Chạy trên 200 ảnh `estimator_val` bằng Kaggle Save Version (GPU T4, 3 giờ 3 phút), không lỗi ảnh nào.
+
+- **Model đọc được ảnh.** Sanity check cho 100% trên 40 khung: so với lớp bị tráo, openjev luôn chọn đúng lớp của khung.
+- **Không thêm được gì cho B5.** Trên cùng 200 ảnh:
+
+| Đặc trưng | AUROC ảnh xấu | Spearman với E | Spearman với số vật sót | Spearman với phần sai E của B5 |
+|---|---|---|---|---|
+| `missing_vehicle_contradiction` (tốt nhất) | 0,684 | 0,29 | 0,18 | 0,14 (CI 95% −0,01…0,29; p = 0,046) |
+| `box_contradiction_mean` | 0,598 | 0,19 | 0,03 | 0,03 |
+| `missing_person_contradiction` | 0,625 | 0,07 | 0,03 | 0,01 |
+| B5 (`p_bad`, E dự đoán) | **0,814** | **0,58** | | |
+
+- Gộp đặc trưng openjev với B5 (kiểm chéo 5 fold, lặp 20 lần):
+  - AUROC ảnh xấu 0,805 → 0,810,
+  - MAE của E 0,102 → 0,107, tức là **tệ hơn**.
+- Không đặc trưng nào đạt ngưỡng đã đặt trước (|Spearman| với phần sai của B5 ≥ 0,15). Đặc trưng tốt nhất chỉ đạt 0,14 và không còn ý nghĩa khi tính tới việc thử 7 đặc trưng cùng lúc.
+- **Chi phí rất cao:** trung vị 49 giây GPU cho mỗi ảnh. Lý do là thiếu kernel tăng tốc cho Qwen3.5 trên T4.
+- **Kết luận:** dừng hướng openjev zero-shot. Code, notebook và kết quả vẫn được giữ để có thể chạy lại. Nếu muốn thử tiếp thì phải fine-tune openjev trên dữ liệu có nhãn, đây là một dự án riêng.
+- Bài học khi chạy Kaggle: phiên tương tác tự tắt sau khoảng 40 phút không thao tác và mất output. Job dài phải chạy bằng Save Version.
 
 ## 8. Việc cần trưởng nhóm quyết
 
