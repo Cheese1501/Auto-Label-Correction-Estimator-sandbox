@@ -326,3 +326,19 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
   - hiệu chuẩn trên `calibration`,
   - không chấm điểm trên `final_test`.
   - Một lần suýt chạy `evaluate` (lệnh chấm trên `final_test`) đã được dừng trước khi tới bước đó.
+
+## 10. Nhật ký thay đổi (có ngày giờ)
+
+Mỗi thay đổi được ghi một dòng ngay khi làm. Theo yêu cầu ngày 13/12, nhánh chỉ được push một lần khi xong việc.
+
+| Thời điểm | Commit | Nội dung |
+|---|---|---|
+| 2026-12-12 16:31 | `8fdbf65` | Khoảng tin cậy CQR cho E, hiệu chuẩn theo 4 nhóm sáng/tối × đông/thưa; thử độ nhạy ngưỡng pre-label 0,15–0,35 (mục 7.6) |
+| 2026-12-12 16:39 | `d9e1102` | Khung code openjev (đọc ảnh): `collect-openjev`, `openjev-pilot-report`, notebook Kaggle |
+| 2026-12-12 16:53 | `83cbe5a` | Định dạng đầu vào openjev khớp với lúc train (ảnh 320×240, không thêm token đặc biệt, pad về bên phải) |
+| 2026-12-12 17:08–17:35 | `fb51be1`, `4cdeba6`, `d797273` | Hướng dẫn lấy input trên Kaggle, tự upload dataset riêng; sửa lỗi import trong notebook |
+| 2026-12-12 19:12 | `16eaad7` | Gom nhiều ảnh cắt vào một lượt chạy model; chuyển sang chạy pilot bằng Save Version |
+| 2026-12-13 00:59 | — | Pilot openjev đọc ảnh chạy xong trên Kaggle (3 giờ 3 phút, 200/200 ảnh) |
+| 2026-12-13 01:10 | `6a37d0b` | Kết quả pilot: openjev đọc ảnh không thêm được gì cho B5, dừng hướng này (mục 7.7) |
+| 2026-12-13 01:55 | `cfcd7e4` | Hướng coach gợi ý (báo cáo mentor, phương án D-LLM): openjev làm bộ chấm quyết định kiểu Jev, đọc "thẻ trạng thái" dạng chữ. Thêm `state_card.py`, `decision_dataset.py`, `configs/openjev_decision.yaml` (Antigravity viết, Claude review) |
+| 2026-12-13 02:05 | — | Chuẩn bị train bằng LoRA trên MacBook Pro M5 qua SSH: tạo khóa riêng `~/.ssh/id_ed25519_alce` trên máy Air, máy Pro bật Remote Login |
