@@ -32,6 +32,12 @@ tín hiệu thì dừng hướng này.
 
 ## Chạy
 
+> **Nên chạy bằng Save Version** (nút góc phải trên → Save & Run All). Phiên tương tác
+> (Run All trong lúc sửa) bị Kaggle tự tắt sau khoảng 40 phút không có thao tác, và output mất
+> theo. Lần chạy thử ngày 12/12 đã bị như vậy. Save Version chạy nền, không bị tắt vì để yên,
+> và output được lưu ở tab **Output** của version.
+
+
 1. **Run All.**
 2. Xem kết quả ô **Sanity check**. Ô này in ra dòng `true class preferred on X% of 40 boxes`:
    - X khoảng 50%: model không nhìn thấy ảnh, tức là định dạng đầu vào sai. **Dừng lại** và gửi

@@ -297,3 +297,33 @@ def test_letterbox_matches_the_training_canvas():
     assert tall.getpixel((160, 120)) == (255, 0, 0)
     wide = letterbox(Image.new("RGB", (1280, 720), (0, 0, 255)))
     assert wide.size == TRAINING_IMAGE_SIZE and wide.getpixel((160, 120)) == (0, 0, 255)
+
+
+def test_judge_image_uses_batched_pairs_when_the_scorer_offers_them():
+    from PIL import Image
+
+    from alce.judges.openjev_features import OpenJevSettings, judge_image
+
+    class BatchedScorer:
+        def __init__(self):
+            self.pair_calls = []
+
+        def score_pairs(self, images, hypotheses):
+            self.pair_calls.append(len(images))
+            return np.tile([0.7, 0.2, 0.1], (len(images), 1))
+
+        def score(self, image, hypotheses):
+            return np.tile([0.1, 0.8, 0.1], (len(hypotheses), 1))
+
+    scorer = BatchedScorer()
+    settings = OpenJevSettings.from_configuration()
+    features = judge_image(
+        Image.new("RGB", (640, 360)),
+        [[10, 10, 110, 110], [200, 50, 300, 200]],
+        [2, 0],
+        scorer,
+        settings,
+    )
+    assert scorer.pair_calls == [2]
+    assert features["openjev__box_contradiction_mean"] == 0.7
+    assert features["openjev__box_share_contradicted"] == 1.0

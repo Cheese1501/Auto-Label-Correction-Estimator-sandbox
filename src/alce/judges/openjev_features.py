@@ -127,18 +127,27 @@ def judge_image(
     scored_count = len(box_claim_list)
     skipped_count = len(boxes_xyxy) - scored_count
 
-    box_rows: list[np.ndarray] = []
+    crops = []
     for claim in box_claim_list:
         if claim.box_index is None:
             raise ValueError(f"box claim {claim.claim_id!r} is missing box_index")
-        crop = box_crop(
-            image,
-            boxes_xyxy[claim.box_index - 1],
-            settings.crop_context_factor,
-            settings.crop_long_side,
+        crops.append(
+            box_crop(
+                image,
+                boxes_xyxy[claim.box_index - 1],
+                settings.crop_context_factor,
+                settings.crop_long_side,
+            )
         )
-        probabilities = validate_probabilities(scorer.score(crop, [claim.hypothesis]), 1)
-        box_rows.append(probabilities[0])
+    hypotheses = [claim.hypothesis for claim in box_claim_list]
+    score_pairs = getattr(scorer, "score_pairs", None)
+    if score_pairs is not None:  # batched backend: one pass for many crops
+        box_rows = list(validate_probabilities(score_pairs(crops, hypotheses), len(crops)))
+    else:
+        box_rows = [
+            validate_probabilities(scorer.score(crop, [hypothesis]), 1)[0]
+            for crop, hypothesis in zip(crops, hypotheses, strict=True)
+        ]
 
     if box_rows:
         box_probabilities = np.vstack(box_rows)

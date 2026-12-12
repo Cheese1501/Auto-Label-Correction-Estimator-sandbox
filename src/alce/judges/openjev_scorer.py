@@ -143,33 +143,39 @@ class TransformersOpenJevScorer:
 
     def score(self, image: Image.Image, hypotheses: Sequence[str]) -> np.ndarray:
         """Score hypotheses sharing one image, returning validated probabilities in LABEL_ORDER."""
+        return self.score_pairs([image] * len(hypotheses), hypotheses)
+
+    def score_pairs(self, images: Sequence[Image.Image], hypotheses: Sequence[str]) -> np.ndarray:
+        """Score (image, hypothesis) pairs in batches of `batch_size`: one forward pass for many
+        box crops instead of one per box. Every image is letterboxed to the training size, so all
+        rows carry the same number of image tokens."""
+        if len(images) != len(hypotheses):
+            raise ValueError(f"{len(images)} images for {len(hypotheses)} hypotheses")
         if not hypotheses:
             return np.empty((0, len(LABEL_ORDER)), dtype=np.float64)
 
         import torch
 
         self._ensure_loaded()
-        rgb_image = letterbox(image)
-        image_inputs = self._image_processor(images=[rgb_image], return_tensors="pt")
         merge_size = int(self._image_processor.merge_size)
-        image_token_count = int(image_inputs["image_grid_thw"].prod()) // (merge_size**2)
-        image_placeholder = (
-            f"{VISION_START_TOKEN}{IMAGE_PAD_TOKEN * image_token_count}{VISION_END_TOKEN}"
-        )
-        premise = self.premise_template.format(image=image_placeholder)
-
-        pixel_values = image_inputs["pixel_values"].to(self.device)
-        image_grid_thw = image_inputs["image_grid_thw"].to(self.device)
         device_type = torch.device(self.device).type
-
         probability_batches: list[np.ndarray] = []
         for start_index in range(0, len(hypotheses), self.batch_size):
-            batch_hypotheses = hypotheses[start_index : start_index + self.batch_size]
-            current_batch_size = len(batch_hypotheses)
-            texts = [
-                self._nli_template.format(premise=premise, hypothesis=hypothesis)
-                for hypothesis in batch_hypotheses
+            batch_images = [
+                letterbox(image) for image in images[start_index : start_index + self.batch_size]
             ]
+            batch_hypotheses = hypotheses[start_index : start_index + self.batch_size]
+            image_inputs = self._image_processor(images=batch_images, return_tensors="pt")
+            token_counts = image_inputs["image_grid_thw"].prod(-1) // (merge_size**2)
+            texts = []
+            for token_count, hypothesis in zip(
+                token_counts.tolist(), batch_hypotheses, strict=True
+            ):
+                placeholder = (
+                    f"{VISION_START_TOKEN}{IMAGE_PAD_TOKEN * int(token_count)}{VISION_END_TOKEN}"
+                )
+                premise = self.premise_template.format(image=placeholder)
+                texts.append(self._nli_template.format(premise=premise, hypothesis=hypothesis))
             encoded = self._tokenizer(
                 texts,
                 return_tensors="pt",
@@ -181,8 +187,8 @@ class TransformersOpenJevScorer:
             input_ids = encoded["input_ids"].to(self.device)
             attention_mask = encoded["attention_mask"].to(self.device)
             mm_token_type_ids = (input_ids == self._image_pad_token_id).long()
-            batch_pixel_values = torch.cat([pixel_values] * current_batch_size, dim=0)
-            batch_image_grid_thw = torch.cat([image_grid_thw] * current_batch_size, dim=0)
+            if int(mm_token_type_ids.sum()) != int(token_counts.sum()):
+                raise ValueError("image tokens were truncated: raise maximum_length")
             autocast_context = (
                 torch.autocast("cuda", dtype=torch.bfloat16)
                 if device_type == "cuda"
@@ -192,8 +198,8 @@ class TransformersOpenJevScorer:
                 outputs = self._model(
                     input_ids=input_ids,
                     attention_mask=attention_mask,
-                    pixel_values=batch_pixel_values,
-                    image_grid_thw=batch_image_grid_thw,
+                    pixel_values=image_inputs["pixel_values"].to(self.device),
+                    image_grid_thw=image_inputs["image_grid_thw"].to(self.device),
                     mm_token_type_ids=mm_token_type_ids,
                 )
                 probabilities = torch.softmax(outputs.logits.float(), dim=-1)
