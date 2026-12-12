@@ -17,6 +17,16 @@ tín hiệu thì dừng hướng này.
      `data/manifests/manifest.parquet` và `data/predictions/estimator_val/`.
      **Không** chọn bản fork chưa chạy (ví dụ của tài khoản bạn): bản đó không có output.
    - Không cần gắn targets: targets chỉ dùng ở bước báo cáo trên máy.
+   - **Nếu không xem được notebook của `ngtrungh2005`** (Kaggle báo 404 vì notebook để riêng tư),
+     tự tải dữ liệu lên:
+     1. Trên máy, trong thư mục repo, chạy:
+        `zip -r alce-openjev-inputs.zip data/manifests/manifest.parquet data/predictions/estimator_val`
+        File chỉ khoảng 12 MB, không chứa nhãn gốc: manifest là đường dẫn và thông tin ảnh,
+        predictions là pre-label của YOLO.
+     2. Trong notebook, bấm **Upload → New Dataset**, kéo file zip vào, đặt tên
+        `alce-openjev-inputs`, chọn **Private**, rồi bấm **Create**.
+     3. Gắn dataset đó thay cho notebook của `ngtrungh2005`. Notebook openjev tìm file theo
+        đường dẫn `data/...`, nên chạy được như cũ.
 4. Secret `HF_TOKEN` có thể có hoặc không. Model là public, token chỉ giúp tải nhanh hơn.
    Không dán token vào chat hay vào notebook.
 
