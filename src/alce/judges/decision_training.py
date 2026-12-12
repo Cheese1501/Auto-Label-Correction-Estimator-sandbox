@@ -141,7 +141,11 @@ class DecisionModel:
                     ),
                 )
         if trainable and settings.gradient_checkpointing:
-            model.gradient_checkpointing_enable()
+            # Non-reentrant checkpointing works with frozen base weights; LoRA inputs need grads.
+            model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False}
+            )
+            model.enable_input_require_grads()
         self.model = model.to(device)
         self.model.train(trainable)
         self.tokenizer = tokenizer

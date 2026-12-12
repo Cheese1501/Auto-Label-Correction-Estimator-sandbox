@@ -1114,6 +1114,43 @@ def predict_openjev_decision_command(
     )
 
 
+@app.command("openjev-decision-stacking")
+def openjev_decision_stacking_command(
+    run_name: str,
+    split: str = "estimator_val",
+    variant: str = "",
+    folds: int = 5,
+    repeats: int = 20,
+) -> None:
+    """Does openjev add to the base model? Repeated K-fold stacking inside one split
+    (base / openjev / base + openjev). Offline (targets for scoring only)."""
+    from alce.evaluation.openjev_decision import decision_stacking
+
+    if split == "final_test":
+        stop("final_test runs once with the locked protocol, not while developing")
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    report = decision_stacking(
+        read_table(model_path("openjev_decision", run_name, f"predictions_{split}.parquet")),
+        read_table(model_path("estimator", variant, f"predictions_{split}.parquet")),
+        read_table(data_path("targets", "targets.parquet")),
+        folds=folds,
+        repeats=repeats,
+    )
+    report.update({"run_name": run_name, "split": split, "variant": variant})
+    write_json(report, experiment_path(f"openjev_decision_stacking_{run_name}_{split}.json"))
+    typer.echo(f"{report['images']} images, {folds} folds x {repeats} repeats")
+    for name, metrics in report["feature_sets"].items():
+        typer.echo(
+            f"{name:18s} "
+            + "  ".join(f"{metric} {value['mean']:.3f}" for metric, value in metrics.items())
+        )
+    for metric, gain in report["gain_over_base"]["base_plus_openjev"].items():
+        typer.echo(
+            f"gain {metric:24s} {gain['mean']:+.4f} [{gain['low']:+.4f}, {gain['high']:+.4f}]"
+            f" positive {gain['share_positive']:.2f}"
+        )
+
+
 @app.command("openjev-decision-report")
 def openjev_decision_report_command(
     run_name: str,

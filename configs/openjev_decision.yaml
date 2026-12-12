@@ -31,8 +31,11 @@ maximum_length: 512
 training:
   learning_rate: 2.0e-4  # LoRA adapters need a larger step than full fine-tuning
   epochs: 1
-  batch_size: 16
-  gradient_accumulation: 2
+  # 16 x 512 ran out of MPS memory (20 GB) on a 16 GB M5: the reference gated delta rule
+  # kernel keeps large activations. Effective batch stays 32.
+  batch_size: 4
+  gradient_accumulation: 8
+  gradient_checkpointing: true
   warmup_ratio: 0.05
   seed: 13
   save_every_steps: 200
