@@ -237,7 +237,7 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
 | 1 | Thử ngưỡng pre-label 0,15–0,20 (độ nhạy) | CPU |
 | 2 | Khoảng tin cậy cho E, hiệu chuẩn theo nhóm | CPU |
 | 3 | Đặc trưng bất đồng từ TTA hoặc detector thứ hai | GPU Kaggle |
-| 4 | Chạy thử openjev trên 200 ảnh | GPU Kaggle |
+| 4 | Chạy thử openjev trên 200 ảnh (code xong, mục 7.7) | GPU Kaggle |
 | 5 | Dashboard dùng model v4, kịch bản demo | CPU |
 
 ### 7.6. Kết quả ưu tiên 1 và 2 (đã làm, 12/12/2026)
@@ -270,6 +270,19 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
 - Trên `estimator_val` (không dùng để hiệu chuẩn) kết quả tương tự: các nhóm đạt 0,89–0,91.
 - Khoảng ở ảnh thưa rộng gần gấp đôi. Đây là cách model nói thật rằng nó không chắc ở loại ảnh này.
 - Code: `GroupConformalInterval` trong `uncertainty.py`. `calibrate` lưu khoảng vào `locked_policy.json`, và `retake-report` có mục `effort_interval`. Policy chưa dùng khoảng này để định tuyến.
+
+### 7.7. openjev: đã có khung code, chờ chạy thử trên Kaggle
+
+- Trước đây openjev mới chỉ có trong kế hoạch. Giờ đã có code (Antigravity viết khung, Claude review và nối lệnh):
+  - `src/alce/judges/openjev_*.py` và `configs/openjev.yaml`,
+  - lệnh `alce collect-openjev` (GPU) và `alce openjev-pilot-report` (máy local),
+  - notebook `kaggle/openjev_pilot.ipynb`, hướng dẫn trong `kaggle/README_openjev_pilot.md`.
+- Cách chấm: mỗi khung có một mệnh đề "vật ở giữa là <lớp>", chấm trên ảnh cắt quanh khung. Mỗi ảnh có thêm mệnh đề "mọi người / xe / biển–đèn đều có khung", chấm trên ảnh có vẽ khung.
+- Chưa biết openjev có tốt không:
+  - Chỉ bản v2 4B được tác giả ghi là đọc được ảnh.
+  - Điểm 0,84 về ảnh là tác giả tự báo, không phải benchmark chính thức.
+  - Định dạng đầu vào cho ảnh chưa được kiểm. Vì vậy notebook có ô sanity check: nếu model chọn đúng lớp chỉ khoảng 50% số khung thì dừng.
+- Tiêu chí đi tiếp: đặc trưng openjev phải tương quan với phần sai của B5 về E (|Spearman| từ 0,15). Không đạt thì bỏ hướng này.
 
 ## 8. Việc cần trưởng nhóm quyết
 

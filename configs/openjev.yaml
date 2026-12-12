@@ -1,0 +1,40 @@
+# Open-weight openjev image+text NLI judge (AlexWortega/openjev, MIT license).
+#
+# Purpose:
+#   Zero-shot pilot check on ~200 estimator_val images to measure whether NLI probabilities carry
+#   useful signal for pre-label quality before spending GPU time on larger splits or LightGBM
+#   fusion; stop if the pilot shows no signal.
+#
+# Leakage rule:
+#   Never send GT, targets, oracle routes, or label file names to the judge; pass only the input
+#   image (box crops or pre-label overlay) and hypotheses derived from the YOLO pre-label.
+#
+# Template note:
+#   The exact training premise template for image inputs in qwen3.5-4b-nli-v2 is not verified in
+#   the model card, so `premise_template` is configurable with `{image}` as the image-token slot.
+
+repository: AlexWortega/openjev
+subfolder: qwen3.5-4b-nli-v2
+image_processor: Qwen/Qwen3.5-4B
+premise_template: "{image}"
+maximum_length: 4096
+batch_size: 16
+crop_context_factor: 1.5
+crop_long_side: 320
+minimum_box_side: 8
+overlay_maximum_side: 640
+class_groups:
+  person:
+    - pedestrian
+    - rider
+  vehicle:
+    - car
+    - truck
+    - bus
+    - train
+    - motorcycle
+    - bicycle
+  traffic control:
+    - traffic light
+    - traffic sign
+pilot_image_count: 200

@@ -15,7 +15,8 @@ src/alce/
   features/     handcrafted, dinov3 (global), dense_pooling, extract (theo phần, chạy tiếp được)
   estimators/   base (LightGBM, PCA trong fold, OOD), estimator (direct / operation, OOF), counts,
                 uncertainty (CQR), probability_calibration (isotonic), fusion
-  judges/       jev_adapter (HTTP, retry, fallback), questions, overlay, cache
+  judges/       jev_adapter (HTTP, retry, fallback), questions, overlay, cache;
+                openjev_claims / openjev_scorer / openjev_features (judge NLI mở, pilot)
   routing/      policy (3 nhánh + cận Clopper-Pearson), gate, budget, decide
   annotation/   cvat_adapter, formats
   evaluation/   metrics, policy_replay (B0–B11), bootstrap, sensitivity
@@ -23,6 +24,7 @@ src/alce/
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
 dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
 kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb, train_estimator.ipynb (retake, CPU;
+                openjev_pilot.ipynb (GPU);
                 hướng dẫn README_*.md) (notebook mỏng gọi `alce ...`)
 tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
 ```
@@ -43,6 +45,8 @@ alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
 alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
+alce collect-openjev --split estimator_val --device cuda   # pilot openjev (GPU, Kaggle)
+alce openjev-pilot-report           # local: openjev có tín hiệu ngoài model gốc không
 alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
 alce decide ; alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
@@ -65,6 +69,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
 - Detector chỉ thấy `detector_train`/`detector_val`. Estimator fit trên `estimator_train`; chọn tham số/gate trên `estimator_val`; CQR + cận ACCEPT trên `calibration`; `final_test` (= official val) chạy một lần theo protocol đã khóa.
 - PCA, chuẩn hóa, tham chiếu OOD fit trong từng lần fit (trong fold). Fusion dùng dự đoán OOF.
 - Jev: không gửi GT, target, oracle, tên file chứa nhãn; không tự bịa output; khóa model `jev-1.14.0`.
+- openjev (`configs/openjev.yaml`, checkpoint `qwen3.5-4b-nli-v2`, bản duy nhất đọc ảnh): cùng luật như Jev, chỉ nhận ảnh + pre-label; ảnh chọn ngẫu nhiên không đọc target; không chạy trên `final_test`. Chấm theo khung trên ảnh cắt (vật nhỏ mờ ở 320 px). Chưa vào fusion: chỉ khi `openjev-pilot-report` cho thấy tương quan với phần dư E của B5.
 - Sau lần `prepare` đầu: dán sha256 chia tập vào `configs/dataset.yaml` (`expected_split_sha256`). Đổi chia tập, ngưỡng matching, bảng chi phí gốc hay ngưỡng pre-label = phải tạo lại target và báo trưởng nhóm.
 
 - Plan v2.1 (mục 13.3), các điểm phải giữ trong code:
