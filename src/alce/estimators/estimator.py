@@ -10,6 +10,7 @@ kind = "operation" (B5-B7, proposed): separate LightGBM models for
   Costs are computed from the counts for any cost profile (no retraining).
   Retake heads (both kinds, when the targets hold `effort` / `effort_level`):
     effort           cross-entropy objective, E in [0, 1] (simulator/effort.py)
+    effort quantiles quantile objective on effort (group-conditional CQR-calibrated later)
     effort_level     multiclass Low / Medium / High, class-balanced weights by default;
                      `effort_level` = most likely class, `effort_level_from_effort` = the
                      predicted E cut at the configured Low / Medium maxima (both reported)
@@ -41,7 +42,12 @@ from alce.estimators.probability_calibration import (
     IsotonicCalibration,
     fit_isotonic_calibration,
 )
-from alce.estimators.uncertainty import ConformalInterval
+from alce.estimators.uncertainty import (
+    ConformalInterval,
+    GroupConformalInterval,
+    effort_interval_configuration,
+    groups_from_features,
+)
 from alce.simulator.cost import (
     CostProfile,
     correction_cost,
@@ -87,6 +93,7 @@ class ImageEstimator:
     bad_calibration: IsotonicCalibration | None = None
     critical_miss_calibration: IsotonicCalibration | None = None
     delta_interval: ConformalInterval | None = None
+    effort_interval: GroupConformalInterval | None = None
     feature_version: str = ""
 
     def __post_init__(self):
@@ -113,7 +120,10 @@ class ImageEstimator:
                 specification[column] = ("regression", targets[column].to_numpy(np.float64), {})
         if has_effort_targets(targets):
             effort = targets["effort"].to_numpy(np.float64)
+            effort_low, effort_high = getattr(self.settings, "effort_quantiles", (0.05, 0.95))
             specification["effort"] = ("cross_entropy", effort, {})
+            specification["effort_low"] = ("quantile", effort, {"alpha": effort_low})
+            specification["effort_high"] = ("quantile", effort, {"alpha": effort_high})
             specification["effort_level"] = (
                 "multiclass",
                 effort_level_codes(targets["effort_level"]).astype(np.float64),
@@ -200,7 +210,7 @@ class ImageEstimator:
         return output
 
     def predict(self, features: pd.DataFrame, profile: CostProfile | None = None) -> pd.DataFrame:
-        """Q, p_bad, consistent expected counts, costs, delta and its interval."""
+        """Q, p_bad, effort and its interval, consistent expected counts, costs and delta."""
         profile = profile or self.training_profile
         raw = self.predict_raw(features)
         output = raw[["image_id", "n_pred", "ood_score"]].copy()
@@ -216,6 +226,7 @@ class ImageEstimator:
         else:  # estimator saved before the safety head existed
             output["p_critical_miss_raw"] = output["p_critical_miss"] = np.nan
         self._predict_effort(raw, output)
+        self._predict_effort_interval(features, raw, output)
         n_pred = output["n_pred"].to_numpy()
         if self.kind == "operation":
             counts = enforce_count_consistency(
@@ -275,6 +286,38 @@ class ImageEstimator:
         output["effort_level_from_effort"] = effort_level_from_effort(
             output["effort"], parameters.low_maximum, parameters.medium_maximum
         )
+
+    def _predict_effort_interval(
+        self, features: pd.DataFrame, raw: pd.DataFrame, output: pd.DataFrame
+    ) -> None:
+        if "raw_effort_low" not in raw or "raw_effort_high" not in raw:
+            output["effort_low_raw"] = np.nan
+            output["effort_high_raw"] = np.nan
+            output["effort_low"] = np.nan
+            output["effort_high"] = np.nan
+            output["uncertainty_group"] = None
+            return
+        raw_low = raw["raw_effort_low"].to_numpy(np.float64)
+        raw_high = raw["raw_effort_high"].to_numpy(np.float64)
+        low = np.clip(np.minimum(raw_low, raw_high), 0.0, 1.0)
+        high = np.clip(np.maximum(raw_low, raw_high), 0.0, 1.0)
+        output["effort_low_raw"] = low
+        output["effort_high_raw"] = high
+        interval = getattr(self, "effort_interval", None)
+        if interval is not None:
+            groups = interval.groups(features)
+            calibrated_low, calibrated_high = interval(low, high, groups, clip=(0.0, 1.0))
+        else:
+            thresholds = effort_interval_configuration()
+            groups = groups_from_features(
+                features,
+                thresholds["dark_brightness_maximum"],
+                thresholds["sparse_prelabel_maximum"],
+            )
+            calibrated_low, calibrated_high = low, high
+        output["effort_low"] = calibrated_low
+        output["effort_high"] = calibrated_high
+        output["uncertainty_group"] = groups
 
     # --- persistence ----------------------------------------------------------------------------
 

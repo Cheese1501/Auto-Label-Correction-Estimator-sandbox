@@ -792,6 +792,26 @@ def retake_report_command(
                 ood_threshold=estimator.preprocessor.ood_threshold(float(accept["ood_quantile"]))
             )
             report["manual_rule"] = manual_rule_cost(policy, estimates, aligned_targets)
+            if "effort_low" in estimates and estimates["effort_low"].notna().all():
+                from alce.estimators.uncertainty import grouped_interval_coverage
+
+                report["effort_interval"] = {
+                    "raw_quantiles": grouped_interval_coverage(
+                        estimates["effort_low_raw"], estimates["effort_high_raw"],
+                        aligned_targets["effort"], estimates["uncertainty_group"],
+                    ),
+                    "calibrated_per_group": grouped_interval_coverage(
+                        estimates["effort_low"], estimates["effort_high"],
+                        aligned_targets["effort"], estimates["uncertainty_group"],
+                    ),
+                }  # fmt: skip
+                interval = getattr(estimator, "effort_interval", None)
+                if interval is not None:  # one offset for every image, for comparison
+                    report["effort_interval"]["calibrated_pooled"] = grouped_interval_coverage(
+                        np.clip(estimates["effort_low_raw"] - interval.pooled_offset, 0, 1),
+                        np.clip(estimates["effort_high_raw"] + interval.pooled_offset, 0, 1),
+                        aligned_targets["effort"], estimates["uncertainty_group"],
+                    )  # fmt: skip
         else:
             typer.echo(f"{variant} has no effort head: retrain it on the new targets")
     write_json(report, experiment_path(f"retake_report_{split}_{variant}.json"))
@@ -1117,6 +1137,26 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     typer.echo(json.dumps(locked, indent=1, default=_json_default))
 
 
+def calibrated_effort_interval(base: pd.DataFrame, observed_effort, features, coverage: float):
+    """Group-conditional CQR of E on the calibration rows (groups from features, never GT)."""
+    from alce.estimators.uncertainty import (
+        effort_interval_configuration,
+        fit_group_conformal_interval,
+        groups_from_features,
+    )
+
+    settings = effort_interval_configuration()
+    features = aligned(base, features)
+    groups = groups_from_features(
+        features, settings["dark_brightness_maximum"], settings["sparse_prelabel_maximum"]
+    )
+    return fit_group_conformal_interval(
+        base["effort_low_raw"], base["effort_high_raw"], observed_effort, groups, coverage,
+        settings["minimum_group_size"], settings["dark_brightness_maximum"],
+        settings["sparse_prelabel_maximum"],
+    )  # fmt: skip
+
+
 @app.command()
 def calibrate(variant: str = "", split: str = "calibration") -> None:
     """After locking: CQR interval of Delta on the calibration split, and the one-sided false
@@ -1140,6 +1180,11 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
     estimator.delta_interval = fit_conformal_interval(
         base["delta_low_raw"], base["delta_high_raw"], observed, coverage
     )
+    has_effort_interval = "effort_low_raw" in base and base["effort_low_raw"].notna().all()
+    if has_effort_interval:
+        estimator.effort_interval = calibrated_effort_interval(
+            base, aligned(base, targets)["effort"], load_split_features(split), coverage
+        )
     estimator.save(estimator_path)
     # refresh stored predictions so they carry the calibrated interval
     for split_name in ("estimator_val", "calibration", "final_test"):
@@ -1178,6 +1223,8 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
     locked["accept_checks"] = checks
     locked.pop("accept_check", None)
     locked["delta_interval"] = estimator.delta_interval.to_dict()
+    if getattr(estimator, "effort_interval", None) is not None:
+        locked["effort_interval"] = estimator.effort_interval.to_dict()
     locked["calibrated_at"] = now()
     write_json(locked, locked_path)
     typer.echo(json.dumps({"delta_interval": locked["delta_interval"], **checks}, indent=1))

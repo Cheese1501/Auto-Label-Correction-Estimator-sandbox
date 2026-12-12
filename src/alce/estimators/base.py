@@ -38,10 +38,16 @@ class LightGBMSettings:
     interval_coverage: float
     dinov3_pca_components: int
     effort_level_class_weight: str = "balanced"
+    effort_quantiles: tuple[float, float] = (0.05, 0.95)
 
     def __post_init__(self):
         if self.effort_level_class_weight not in ("balanced", "none"):
             raise ValueError("effort_level_class_weight must be 'balanced' or 'none'")
+        if (
+            len(self.effort_quantiles) != 2
+            or not 0.0 < self.effort_quantiles[0] < self.effort_quantiles[1] < 1.0
+        ):
+            raise ValueError("effort_quantiles must be two increasing quantiles in (0, 1)")
 
     @classmethod
     def from_configuration(cls) -> LightGBMSettings:
@@ -65,6 +71,9 @@ class LightGBMSettings:
             interval_coverage=float(values["interval_coverage"]),
             dinov3_pca_components=int(values["dinov3_pca_components"]),
             effort_level_class_weight=str(values.get("effort_level_class_weight", "balanced")),
+            effort_quantiles=tuple(
+                float(value) for value in values.get("effort_quantiles", (0.05, 0.95))
+            ),
         )
 
     def parameters(self, objective: str, **extra) -> dict:

@@ -240,6 +240,37 @@ Trên Kaggle: notebook `build_targets` rồi `train_estimator`. Cả hai đã ki
 | 4 | Chạy thử openjev trên 200 ảnh | GPU Kaggle |
 | 5 | Dashboard dùng model v4, kịch bản demo | CPU |
 
+### 7.6. Kết quả ưu tiên 1 và 2 (đã làm, 12/12/2026)
+
+**Ưu tiên 1, ngưỡng pre-label.** Mỗi ngưỡng được làm lại đủ chuỗi: gắn cờ lại pre-label, tính lại đặc trưng khung, target, model B5, tune-gate, calibrate. Số liệu trên `estimator_val`. Dữ liệu nằm ở `data/sensitivity/prelabel_<t>/` (không có trong git).
+
+| Ngưỡng | MAE của E | QWK mức | Đoán thấp mức | Chi phí TB/ảnh (s) | ACCEPT qua kiểm tra |
+|---|---|---|---|---|---|
+| 0,15 | 0,088 | 0,452 | 15,0% | 105,3 | không |
+| 0,20 | 0,095 | 0,451 | 13,0% | 105,1 | không |
+| **0,25** (đang dùng) | 0,099 | 0,494 | 11,9% | 106,9 | không |
+| 0,30 | 0,102 | 0,508 | 13,2% | 110,5 | không |
+| 0,35 | 0,105 | 0,550 | 14,1% | 115,4 | không |
+
+- Ngưỡng 0,20 rẻ hơn 0,25 khoảng 1,8 giây mỗi ảnh (1,7%). Phần lợi này đến từ pre-label tốt hơn. Policy gần như vẫn gửi mọi ảnh đi CORRECTION.
+- Ở mọi ngưỡng, ACCEPT đều không qua cận an toàn. Hạ ngưỡng không giải quyết được vấn đề ACCEPT.
+- QWK cao hơn ở ngưỡng cao vì target có nhiều ảnh High hơn, dễ tách hơn. Không nên đọc đây là model tốt hơn.
+- **Đề xuất:** giữ 0,25. Chỉ đổi sang 0,20 nếu trưởng nhóm thấy 1,7% đáng để tạo lại toàn bộ target.
+
+**Ưu tiên 2, khoảng tin cậy 90% cho E.** Model học thêm hai quantile của E (5% và 95%). Khoảng này được nới cho đủ độ phủ trên `calibration` (CQR), tách theo 4 nhóm sáng/tối × đông/thưa. Ngưỡng thưa là ≤ 5 pre-label, ngưỡng tối là độ sáng ≤ 0,22.
+
+| Nhóm (`calibration`) | Số ảnh | Hiệu chuẩn chung: độ phủ | Hiệu chuẩn theo nhóm: độ phủ | Độ rộng theo nhóm |
+|---|---|---|---|---|
+| sáng / đông | 2.230 | 0,909 | 0,900 | 0,39 |
+| sáng / thưa | 184 | 0,853 | 0,908 | 0,66 |
+| tối / đông | 1.302 | 0,909 | 0,901 | 0,39 |
+| tối / thưa | 210 | **0,790** | 0,905 | 0,68 |
+
+- Nếu hiệu chuẩn chung, ảnh tối và thưa chỉ được phủ 79%. Hiệu chuẩn theo nhóm đưa mọi nhóm về khoảng 90%.
+- Trên `estimator_val` (không dùng để hiệu chuẩn) kết quả tương tự: các nhóm đạt 0,89–0,91.
+- Khoảng ở ảnh thưa rộng gần gấp đôi. Đây là cách model nói thật rằng nó không chắc ở loại ảnh này.
+- Code: `GroupConformalInterval` trong `uncertainty.py`. `calibrate` lưu khoảng vào `locked_policy.json`, và `retake-report` có mục `effort_interval`. Policy chưa dùng khoảng này để định tuyến.
+
 ## 8. Việc cần trưởng nhóm quyết
 
 1. **Duyệt các thay đổi** về định nghĩa "bad" (`severe_or_effort`), targets schema 3.2 và `proposed_variant: B5`. CLAUDE.md yêu cầu báo trưởng nhóm khi đổi các thứ này.
