@@ -351,7 +351,7 @@ def test_openjev_decision_yaml_configuration():
 
     training = configuration["training"]
     assert isinstance(training["learning_rate"], float)
-    assert training["learning_rate"] == pytest.approx(2e-5)
+    assert training["learning_rate"] == pytest.approx(2e-4)
     assert training["epochs"] == 1
     assert training["batch_size"] == 16
     assert training["gradient_accumulation"] == 2

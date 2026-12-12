@@ -1026,6 +1026,149 @@ def openjev_pilot_report_command(
     typer.echo(json.dumps(report, indent=1, default=_json_default))
 
 
+def openjev_decision_pairs(split: str, max_images: int | None, seed: int) -> pd.DataFrame:
+    """Decision pairs of a split (state card premise; labels from targets for training and
+    offline scoring only). A fixed random image subset when `max_images` is given."""
+    from alce.evaluation.openjev_pilot import pilot_image_selection
+    from alce.judges.decision_dataset import decision_pairs
+
+    features = load_split_features(split)
+    if max_images is not None:
+        keep = set(pilot_image_selection(features["image_id"], max_images, seed))
+        features = features[features["image_id"].isin(keep)]
+    targets = read_table(data_path("targets", "targets.parquet"))
+    return decision_pairs(features, targets).reset_index(drop=True)
+
+
+@app.command("train-openjev-decision")
+def train_openjev_decision_command(
+    checkpoint: Annotated[str, typer.Option(help="subfolder of the openjev repository")] = (
+        "qwen3.5-0.8b-nli-v2s-long"
+    ),
+    run_name: str = "",
+    device: str = "mps",
+    max_images: Annotated[int | None, typer.Option(help="estimator_train subset")] = None,
+    epochs: float | None = None,
+    learning_rate: float | None = None,
+    time_limit_hours: float | None = None,
+) -> None:
+    """LoRA fine-tuning of openjev as a Jev-style decision scorer (D-LLM) on estimator_train
+    state cards. Adapter in models/openjev_decision/<run>/adapter."""
+    from alce.judges.decision_training import DecisionTrainingSettings, fine_tune
+
+    configuration = load_configuration("openjev_decision")
+    settings = DecisionTrainingSettings.from_configuration(
+        configuration, checkpoint, epochs=epochs, learning_rate=learning_rate
+    )
+    pairs = openjev_decision_pairs("estimator_train", max_images, settings.seed)
+    run_name = run_name or f"{checkpoint}-lora"
+    output = model_path("openjev_decision", run_name)
+    typer.echo(f"{len(pairs)} pairs from {pairs['image_id'].nunique()} images -> {output}")
+    state = fine_tune(
+        pairs,
+        settings,
+        output,
+        device,
+        None if time_limit_hours is None else time_limit_hours * 3600,
+        log=typer.echo,
+    )
+    write_json(state, output / "training_summary.json")
+
+
+@app.command("predict-openjev-decision")
+def predict_openjev_decision_command(
+    split: str = "estimator_val",
+    checkpoint: str = "qwen3.5-0.8b-nli-v2s-long",
+    run_name: Annotated[str, typer.Option(help="trained run; empty = zero-shot")] = "",
+    device: str = "mps",
+    max_images: int | None = None,
+    batch_size: int = 32,
+) -> None:
+    """Entailment probability of every decision hypothesis per image (no targets are read
+    for scoring; the pairs helper reads them only to build labels, which are dropped)."""
+    import time
+
+    from alce.judges.decision_dataset import decision_probabilities_frame
+    from alce.judges.decision_training import DecisionModel, DecisionTrainingSettings
+
+    if split == "final_test":
+        stop("final_test runs once with the locked protocol, not while developing")
+    configuration = load_configuration("openjev_decision")
+    settings = DecisionTrainingSettings.from_configuration(configuration, checkpoint)
+    adapter = model_path("openjev_decision", run_name, "adapter") if run_name else None
+    pairs = openjev_decision_pairs(split, max_images, settings.seed)
+    scorer = DecisionModel(settings, device, adapter_directory=adapter)
+    started = time.perf_counter()
+    probabilities = scorer.probabilities(
+        pairs["premise"].tolist(), pairs["hypothesis"].tolist(), batch_size=batch_size
+    )
+    seconds = time.perf_counter() - started
+    frame = decision_probabilities_frame(
+        pairs["image_id"].tolist(), pairs["hypothesis_name"].tolist(), probabilities[:, 1]
+    )
+    name = run_name or f"{checkpoint}-zero-shot"
+    write_table(frame, model_path("openjev_decision", name, f"predictions_{split}.parquet"))
+    typer.echo(
+        f"{len(frame)} images, {len(pairs)} pairs in {seconds / 60:.1f} min "
+        f"({len(pairs) / seconds:.1f} pairs/s) -> {name}"
+    )
+
+
+@app.command("openjev-decision-report")
+def openjev_decision_report_command(
+    run_name: str,
+    split: str = "estimator_val",
+    variant: str = "",
+) -> None:
+    """D-LLM (openjev decision scores) against D-GBM (LightGBM) on the same images.
+    Offline (targets for scoring only)."""
+    from alce.evaluation.metrics import classification_metrics, effort_level_metrics
+    from alce.judges.decision_dataset import DECISION_PROBABILITY_PREFIX
+
+    variant = variant or load_configuration("estimator")["proposed_variant"]
+    scores = read_table(model_path("openjev_decision", run_name, f"predictions_{split}.parquet"))
+    targets = read_table(data_path("targets", "targets.parquet"))
+    base = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
+    frame = scores.merge(targets, on="image_id").merge(
+        base[["image_id", "p_bad", "p_critical_miss", "effort", "effort_level"]].rename(
+            columns=lambda name: name if name == "image_id" else f"base_{name}"
+        ),
+        on="image_id",
+    )
+    column = lambda name: DECISION_PROBABILITY_PREFIX + name  # noqa: E731
+    levels = np.array(["Low", "Medium", "High"])
+    level_scores = frame[[column("effort_low"), column("effort_medium"), column("effort_high")]]
+    predicted_levels = levels[level_scores.to_numpy().argmax(axis=1)]
+    observed_bad = frame["bad"].astype(int)
+    report = {
+        "run": run_name,
+        "split": split,
+        "images": int(len(frame)),
+        "openjev": {
+            "bad": classification_metrics(observed_bad, 1 - frame[column("acceptable")]),
+            "critical_miss": classification_metrics(
+                frame["critical_miss"].astype(int), frame[column("missed_person")]
+            ),
+            "effort_level": effort_level_metrics(frame["effort_level"], predicted_levels),
+        },
+        "lightgbm": {
+            "bad": classification_metrics(observed_bad, frame["base_p_bad"]),
+            "critical_miss": classification_metrics(
+                frame["critical_miss"].astype(int), frame["base_p_critical_miss"]
+            ),
+            "effort_level": effort_level_metrics(frame["effort_level"], frame["base_effort_level"]),
+        },
+    }
+    write_json(report, experiment_path(f"openjev_decision_{run_name}_{split}.json"))
+    for model_name in ("openjev", "lightgbm"):
+        part = report[model_name]
+        typer.echo(
+            f"{model_name:9s} bad AUROC {part['bad']['auroc']:.3f}  "
+            f"critical_miss AUROC {part['critical_miss']['auroc']:.3f}  "
+            f"effort QWK {part['effort_level']['quadratic_kappa']:.3f}"
+        )
+
+
 def jev_setting(
     send_image: bool | None = None, include_base_scores: bool | None = None
 ) -> tuple[bool, bool, str]:

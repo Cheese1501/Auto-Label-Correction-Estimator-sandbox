@@ -29,9 +29,15 @@ base_checkpoints:
 maximum_length: 512
 
 training:
-  learning_rate: 2.0e-5
+  learning_rate: 2.0e-4  # LoRA adapters need a larger step than full fine-tuning
   epochs: 1
   batch_size: 16
   gradient_accumulation: 2
   warmup_ratio: 0.05
   seed: 13
+  save_every_steps: 200
+
+lora:
+  rank: 16
+  alpha: 32
+  dropout: 0.05
