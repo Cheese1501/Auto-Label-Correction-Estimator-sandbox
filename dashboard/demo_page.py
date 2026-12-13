@@ -1797,6 +1797,11 @@ def show_retake_page(root: Path) -> None:
     if isinstance(judge, dict):
         if judge.get("title"):
             st.subheader(str(judge["title"]))
+        if judge.get("purpose"):
+            st.markdown(
+                f'<div class="alce-note-card">{html.escape(str(judge["purpose"]))}</div>',
+                unsafe_allow_html=True,
+            )
         judge_rows = judge.get("rows")
         if isinstance(judge_rows, list) and judge_rows:
             table_rows = [

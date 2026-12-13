@@ -846,6 +846,428 @@ def retake_report_command(
     typer.echo(json.dumps(report, indent=1, default=_json_default))
 
 
+@app.command("controlled-set-report")
+def controlled_set_report_command(
+    splits: str = "estimator_val,calibration",
+    variant: str = "B5c_context",
+) -> None:
+    """Retake good / bad sets pooled over splits (build-controlled-sets on each first): AUROC of
+    old seconds, true and predicted E; level and route shares of the locked policy. Offline."""
+    from alce.evaluation.retake_report import controlled_set_summary
+    from alce.routing.decide import build_decisions, final_estimates
+    from alce.routing.policy import locked_routing_policy
+    from alce.simulator.effort import EffortParameters, predicted_effort_level
+
+    split_names = parse_splits(splits)
+    if "final_test" in split_names:
+        stop("final_test: run once, with the locked protocol")
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text("utf-8"))
+    policy = locked_routing_policy(locked)
+    profile = str(load_configuration("cost_profiles")["default_profile"])
+    critical_maximum = float(
+        load_configuration("routing")["accept"]["critical_miss_probability_maximum"]
+    )
+    targets = read_table(data_path("targets", "targets.parquet"))
+    frames = []
+    for split_name in split_names:
+        selected = read_table(data_path("controlled", split_name, "controlled_images.parquet"))
+        estimates = read_table(
+            model_path("estimator", variant, f"predictions_{split_name}.parquet")
+        )
+        estimates = estimates[estimates["image_id"].isin(selected["image_id"])].reset_index(
+            drop=True
+        )
+        decisions = build_decisions(
+            final_estimates(estimates, np.zeros(len(estimates), dtype=bool)),
+            policy,
+            variant,
+            profile,
+        )
+        predicted = estimates[["image_id", "effort", "p_critical_miss"]].rename(
+            columns={"effort": "effort_predicted"}
+        )
+        predicted["effort_level_predicted"] = predicted_effort_level(
+            predicted["effort_predicted"],
+            predicted["p_critical_miss"],
+            EffortParameters.from_configuration(),
+            critical_maximum,
+            locked_effort_cuts(),
+        )
+        frames.append(
+            selected[["image_id", "controlled_set"]]
+            .assign(split=split_name)
+            .merge(
+                targets[["image_id", "proxy_corr", "effort", "effort_level", "oracle_route"]],
+                on="image_id",
+            )
+            .merge(predicted, on="image_id")
+            .merge(decisions[["image_id", "route"]], on="image_id")
+        )
+    rows = pd.concat(frames, ignore_index=True)
+    report = {
+        "variant": variant,
+        "pooled": controlled_set_summary(rows),
+        **{
+            split_name: controlled_set_summary(group) for split_name, group in rows.groupby("split")
+        },
+    }
+    write_table(rows, experiment_path("controlled_set_report.parquet"))
+    write_json(report, experiment_path("controlled_set_report.json"))
+    typer.echo(json.dumps(report, indent=1, default=_json_default))
+
+
+@app.command("weak-detector-check")
+def weak_detector_check_command(
+    split: str = "estimator_val",
+    weights: Annotated[str, typer.Option(help="COCO weights; default pretrained yolo26s.pt")] = "",
+    device: DeviceOption = "cuda",
+    limit: Annotated[int | None, typer.Option(help="images per controlled set")] = None,
+) -> None:
+    """Retake (proposal section 3): label the controlled good / bad images with a YOLO not
+    fine-tuned on BDD (COCO classes mapped) and with the fine-tuned one, through the locked
+    pipeline; compare E, true and predicted. Needs build-controlled-sets. Offline only."""
+    from alce.detectors.infer import PredictionSettings, YoloDetector, prelabels_only
+    from alce.evaluation.controlled_sets import build_corrupted_targets
+    from alce.evaluation.weak_detector import (
+        CocoMappedDetector,
+        RecordingDetector,
+        summarize_weak_detector,
+    )
+    from alce.matching.taxonomy import MatchingParameters
+    from alce.service.inference import InferenceEngine, yolo_device_of
+    from alce.simulator.cost import load_cost_profile
+    from alce.simulator.effort import EffortParameters, predicted_effort_level
+
+    (split,) = parse_splits(split)
+    if split == "final_test":
+        stop("final_test: run once, with the locked protocol")
+    selected = read_table(data_path("controlled", split, "controlled_images.parquet"))
+    if limit is not None:
+        selected = selected.groupby("controlled_set", sort=False).head(limit)
+    paths = load_manifest().set_index("image_id")["path"]
+    weights_path = Path(weights) if weights else resolve_path("pretrained_weights") / "yolo26s.pt"
+    settings = PredictionSettings.from_configuration()
+    yolo_device = yolo_device_of(device)
+    detectors = {
+        "fine_tuned": RecordingDetector(
+            YoloDetector(resolve_path("detector_weights"), settings, yolo_device)
+        ),
+        "coco_untuned": RecordingDetector(CocoMappedDetector(weights_path, settings, yolo_device)),
+    }
+    effort_parameters = EffortParameters.from_configuration()
+    critical_maximum = float(
+        load_configuration("routing")["accept"]["critical_miss_probability_maximum"]
+    )
+    cuts = locked_effort_cuts()
+    rows, dinov3_runner = [], None
+    for detector_name, detector in detectors.items():
+        engine = InferenceEngine.from_artifacts(
+            device=device, detector=detector, dinov3_runner=dinov3_runner, legacy=True
+        )
+        dinov3_runner = engine.dinov3_runner
+        for position, image in enumerate(selected.itertuples(index=False), start=1):
+            answer = engine.predict(Path(paths[image.image_id]), image.image_id)
+            rows.append(
+                {
+                    "image_id": image.image_id,
+                    "controlled_set": image.controlled_set,
+                    "detector": detector_name,
+                    "n_prelabels": answer["n_predictions"],
+                    "effort_predicted": answer["effort_index"],
+                    "p_bad": answer["p_bad"],
+                    "p_critical_miss": answer["p_critical_miss"],
+                    "route": answer["route"],
+                }
+            )
+            if position % 50 == 0 or position == len(selected):
+                typer.echo(f"{detector_name}: {position}/{len(selected)}")
+    frame = pd.DataFrame(rows)
+    frame["effort_level_predicted"] = predicted_effort_level(
+        frame["effort_predicted"],
+        frame["p_critical_miss"],
+        effort_parameters,
+        critical_maximum,
+        cuts,
+    )
+    variants, boxes = [], []
+    for detector_name, detector in detectors.items():
+        prelabels = prelabels_only(pd.concat(detector.frames, ignore_index=True))
+        boxes.append(prelabels.assign(variant_id=detector_name + "|" + prelabels["image_id"]))
+        variants.append(
+            pd.DataFrame(
+                {
+                    "variant_id": detector_name + "|" + selected["image_id"],
+                    "image_id": selected["image_id"].to_numpy(),
+                    "corruption_kind": detector_name,
+                    "corruption_level": 0.0,
+                }
+            )
+        )
+    scored = build_corrupted_targets(
+        pd.concat(boxes, ignore_index=True),
+        pd.concat(variants, ignore_index=True),
+        read_table(data_path("targets", "ground_truth.parquet")),
+        MatchingParameters.from_configuration(),
+        load_cost_profile(),
+    )
+    scored = scored.rename(
+        columns={
+            "corruption_kind": "detector",
+            "effort": "effort_true",
+            "effort_level": "effort_level_true",
+        }
+    )[["image_id", "detector", "effort_true", "effort_level_true", "bad", "critical_miss"]]
+    frame = frame.merge(scored, on=["image_id", "detector"], validate="one_to_one")
+    summary = {
+        "split": split,
+        "weights": str(weights_path),
+        "effort_level_cuts": list(cuts) if cuts else None,
+        "sets": summarize_weak_detector(frame, "fine_tuned", "coco_untuned"),
+    }
+    write_table(frame, experiment_path(f"weak_detector_{split}.parquet"))
+    write_json(summary, experiment_path(f"weak_detector_{split}.json"))
+    typer.echo(json.dumps(summary, indent=1, default=_json_default))
+
+
+@app.command("build-vlm-judge-dataset")
+def build_vlm_judge_dataset_command(
+    splits: str = "estimator_train,estimator_val,calibration",
+    corrupted_variants: Annotated[
+        int | None,
+        typer.Option(
+            help="corrupted samples per image; default: config for estimator_train, 0 else"
+        ),
+    ] = None,
+) -> None:
+    """Prompts (image + shown boxes, never GT) and six-line targets for the fine-tuned VLM judge
+    (retake proposal 2(c)). Train on estimator_train; score real pre-labels of the other splits."""
+    from copy import deepcopy
+
+    from alce.judges.vlm_judge_data import build_vlm_judge_samples
+
+    configuration = load_configuration("vlm_judge")
+    targets = read_table(data_path("targets", "targets.parquet"))
+    if "effort" not in targets.columns:
+        stop("targets.parquet predates the effort index: run `alce build-targets` again")
+    ground_truth = read_table(data_path("targets", "ground_truth.parquet"))
+    manifest = load_manifest()
+    for split in parse_splits(splits):
+        if split == "final_test":
+            stop("the VLM judge never sees final_test")
+        split_configuration = deepcopy(configuration)
+        variants = corrupted_variants
+        if variants is None and split != "estimator_train":
+            variants = 0
+        if variants is not None:
+            split_configuration["dataset"]["corrupted_variants_per_image"] = int(variants)
+        image_sizes = manifest.loc[manifest["split"] == split, ["image_id", "width", "height"]]
+        image_sizes = image_sizes[image_sizes["image_id"].isin(targets["image_id"])]
+        samples = build_vlm_judge_samples(
+            split,
+            load_predictions(split),
+            ground_truth[ground_truth["image_id"].isin(image_sizes["image_id"])],
+            targets[targets["image_id"].isin(image_sizes["image_id"])],
+            image_sizes.reset_index(drop=True),
+            split_configuration,
+        )
+        output_path = data_path("vlm_judge", split) / "samples.parquet"
+        write_table(samples, output_path)
+        typer.echo(
+            f"{split}: {len(samples)} samples from {len(image_sizes)} images "
+            f"(skipped, too many boxes: {samples.attrs.get('skipped_too_many_boxes', 0)}) "
+            f"-> {output_path}"
+        )
+        if not samples.empty:
+            typer.echo(samples.groupby("source")["effort_level"].value_counts().to_string())
+
+
+def vision_judge_image_paths(samples: pd.DataFrame) -> dict[str, str]:
+    manifest = load_manifest()
+    paths = manifest.set_index("image_id")["path"].astype(str)
+    missing = [image_id for image_id in samples["image_id"].unique() if image_id not in paths.index]
+    if missing:
+        stop(f"{len(missing)} images are not in the manifest, e.g. {missing[:3]}")
+    paths = paths.loc[samples["image_id"].unique()]
+    absent = [path for path in paths if not Path(path).exists()]
+    if absent:
+        stop(
+            f"{len(absent)} image files are missing here, e.g. {absent[:2]}; set "
+            "ALCE_PATH_BDD_IMAGES_TRAIN to the folder that holds them"
+        )
+    return paths.to_dict()
+
+
+@app.command("train-vlm-judge")
+def train_vlm_judge_command(
+    run_name: str,
+    device: str = "mps",
+    repository: Annotated[str, typer.Option(help="empty = configs/vlm_judge.yaml")] = "",
+    max_samples: Annotated[int | None, typer.Option(help="seeded estimator_train subset")] = None,
+    epochs: float | None = None,
+    learning_rate: float | None = None,
+    load_in_4bit: Annotated[bool | None, typer.Option(help="QLoRA on a small CUDA card")] = None,
+    time_limit_hours: float | None = None,
+    resume: Annotated[bool, typer.Option(help="continue from the saved adapter")] = False,
+) -> None:
+    """LoRA fine-tuning of the vision-language judge on estimator_train samples
+    (build-vlm-judge-dataset). Adapter in models/vlm_judge/<run>/adapter."""
+    from alce.judges.vlm_judge_model import (
+        VisionJudgeSettings,
+        fine_tune_vision_judge,
+        select_training_samples,
+    )
+
+    configuration = load_configuration("vlm_judge")
+    settings = VisionJudgeSettings.from_configuration(
+        configuration,
+        repository=repository or None,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        load_in_4bit=load_in_4bit,
+    )
+    maximum_samples = (
+        max_samples if max_samples is not None else configuration["training"].get("maximum_samples")
+    )
+    samples = read_table(data_path("vlm_judge", "estimator_train", "samples.parquet"))
+    samples = select_training_samples(samples, maximum_samples, settings.seed)
+    output = model_path("vlm_judge", run_name)
+    write_json(
+        {
+            "repository": settings.repository,
+            "load_in_4bit": settings.load_in_4bit,
+            "image_maximum_side": settings.image_maximum_side,
+            "model_dtype": settings.model_dtype,
+            "samples": len(samples),
+        },
+        output / "run.json",
+    )
+    typer.echo(
+        f"{len(samples)} samples from {samples['image_id'].nunique()} images, "
+        f"{settings.repository} -> {output}"
+    )
+    state = fine_tune_vision_judge(
+        samples,
+        vision_judge_image_paths(samples),
+        settings,
+        output,
+        device,
+        None if time_limit_hours is None else time_limit_hours * 3600,
+        log=typer.echo,
+        resume=resume,
+    )
+    write_json(state, output / "training_summary.json")
+
+
+@app.command("score-vlm-judge")
+def score_vlm_judge_command(
+    split: str = "estimator_val",
+    run_name: Annotated[str, typer.Option(help="trained run; empty = zero-shot base model")] = "",
+    repository: Annotated[str, typer.Option(help="zero-shot model; empty = config")] = "",
+    device: str = "mps",
+    shard: ShardOption = "1/1",
+    limit: int | None = None,
+    load_in_4bit: Annotated[
+        bool | None, typer.Option(help="zero-shot on a small CUDA card")
+    ] = None,
+    time_limit_hours: float | None = None,
+) -> None:
+    """Judge scores (p_significant_error, p_person_missed, p_effort_*) for the real pre-labels of
+    a split. Parts in models/vlm_judge/<run or base-...>/scores_<split>/; reruns continue."""
+    from alce.judges.vlm_judge_model import VisionJudgeSettings, score_vision_judge
+
+    (split,) = parse_splits(split)
+    if split == "final_test":
+        stop("the VLM judge never sees final_test")
+    configuration = load_configuration("vlm_judge")
+    adapter = None
+    overrides = {"repository": repository or None, "load_in_4bit": load_in_4bit}
+    if run_name:
+        run_directory = model_path("vlm_judge", run_name)
+        adapter = run_directory / "adapter"
+        if not (adapter / "training_state.json").exists():
+            stop(f"{adapter} has no trained adapter")
+        # the model is scored as it was trained (same base, quantization and image size)
+        trained = json.loads((run_directory / "run.json").read_text("utf-8"))
+        overrides = {
+            key: trained.get(key)
+            for key in ("repository", "load_in_4bit", "image_maximum_side", "model_dtype")
+        }
+    settings = VisionJudgeSettings.from_configuration(configuration, **overrides)
+    run_name = run_name or "base-" + settings.repository.split("/")[-1]
+    samples = read_table(data_path("vlm_judge", split, "samples.parquet"))
+    samples = shard_rows(samples[samples["source"] == "prelabel"], shard)
+    if limit is not None:
+        samples = samples.head(limit)
+    written = score_vision_judge(
+        samples,
+        vision_judge_image_paths(samples),
+        settings,
+        model_path("vlm_judge", run_name, f"scores_{split}"),
+        device,
+        adapter_directory=adapter,
+        part_size=int(configuration.get("scoring", {}).get("part_size", 100)),
+        time_limit_seconds=None if time_limit_hours is None else time_limit_hours * 3600,
+        log=typer.echo,
+    )
+    typer.echo(f"{written} images scored ({run_name}, {split}, shard {shard})")
+
+
+@app.command("vlm-judge-report")
+def vlm_judge_report_command(
+    runs: Annotated[str, typer.Option(help="comma list of models/vlm_judge/<run> folders")],
+    split: str = "estimator_val",
+    variant: str = "",
+    base_models: Annotated[
+        str, typer.Option(help="folder holding estimator/<variant>; empty = the models path")
+    ] = "",
+    folds: int = 5,
+    repeats: int = 20,
+) -> None:
+    """Judge runs side by side on the same images: raw metrics and stacking with the base
+    estimator (base / judge / base + judge, paired gain). Offline; targets for scoring only."""
+    from alce.evaluation.vlm_judge_report import vlm_judge_report
+    from alce.judges.vlm_judge_model import read_vision_judge_scores
+
+    (split,) = parse_splits(split)
+    if split == "final_test":
+        stop("final_test runs once with the locked protocol, not while developing")
+    variant = variant or "B5c_context"
+    run_names = [name.strip() for name in runs.split(",") if name.strip()]
+    run_scores = {
+        name: read_vision_judge_scores(model_path("vlm_judge", name, f"scores_{split}"))
+        for name in run_names
+    }
+    for name, scores in run_scores.items():
+        if scores.empty:
+            stop(f"{name} has no scores for {split}: run score-vlm-judge first")
+    report = vlm_judge_report(
+        run_scores,
+        read_table(
+            (Path(base_models) if base_models else model_path())
+            / "estimator"
+            / variant
+            / f"predictions_{split}.parquet"
+        ),
+        read_table(data_path("targets", "targets.parquet")),
+        folds=folds,
+        repeats=repeats,
+    )
+    report.update({"split": split, "variant": variant})
+    output = experiment_path(f"vlm_judge_report_{split}.json")
+    write_json(report, output)
+    typer.echo(f"{report['images']} images in common, base model {variant} -> {output}")
+    for name, result in report["runs"].items():
+        raw = result["raw"]
+        typer.echo(
+            f"{name}: AUROC bad {raw['bad']['auroc']}, critical {raw['critical_miss']['auroc']}, "
+            f"effort Spearman {raw['effort_spearman']:.3f}"
+        )
+        for metric, gain in result["stacking"]["gain_over_base"]["base_plus_openjev"].items():
+            typer.echo(
+                f"  gain {metric:24s} {gain['mean']:+.4f} [{gain['low']:+.4f}, {gain['high']:+.4f}]"
+            )
+
+
 # --- 6. Jev and fusion ---------------------------------------------------------------------------
 
 

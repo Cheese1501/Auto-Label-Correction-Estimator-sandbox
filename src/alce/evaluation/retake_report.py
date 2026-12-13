@@ -142,3 +142,42 @@ def crowding_at_fixed_damage(
         }
         result[f"{kind}@{level:g}"] = entry
     return result
+
+
+def controlled_set_summary(rows: pd.DataFrame) -> dict:
+    """Controlled good / bad images (one row each, any number of splits): AUROC of the old
+    seconds, the true E and the predicted E for telling bad from good, and per set the shares of
+    true / predicted effort levels and of the routes of the locked policy."""
+    from sklearn.metrics import roc_auc_score
+
+    bad = (rows["controlled_set"] == "bad").to_numpy()
+    scores = {
+        OLD_SECONDS: rows["proxy_corr"],
+        "effort_true": rows["effort"],
+        "effort_predicted": rows["effort_predicted"],
+    }
+    result: dict = {
+        "images": rows["controlled_set"].value_counts().to_dict(),
+        "auroc_bad_vs_good": {
+            name: float(roc_auc_score(bad, score)) if 0 < bad.sum() < len(bad) else None
+            for name, score in scores.items()
+        },
+        "sets": {},
+    }
+    for set_name, members in rows.groupby("controlled_set"):
+        result["sets"][str(set_name)] = {
+            "level_true_shares": members["effort_level"]
+            .value_counts(normalize=True)
+            .round(3)
+            .to_dict(),
+            "level_predicted_shares": members["effort_level_predicted"]
+            .value_counts(normalize=True)
+            .round(3)
+            .to_dict(),
+            "route_shares": members["route"].value_counts(normalize=True).round(3).to_dict(),
+            "oracle_route_shares": members["oracle_route"]
+            .value_counts(normalize=True)
+            .round(3)
+            .to_dict(),
+        }
+    return result
