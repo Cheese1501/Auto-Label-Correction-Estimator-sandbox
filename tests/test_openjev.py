@@ -362,3 +362,25 @@ def test_collect_openjev_rejects_unknown_class_groups():
     )
     assert result.exit_code != 0
     assert "spaceship" in result.output
+
+
+def test_openjev_image_scores_keeps_probability_features_of_successful_images():
+    import pandas as pd
+
+    from alce.pipeline import openjev_image_scores
+
+    judgments = pd.DataFrame(
+        [
+            {
+                "image_id": "a",
+                "status": "ok",
+                "openjev__missing_vehicle_contradiction": 0.7,
+                "openjev__box_count_scored": 3,
+                "seconds": 9.0,
+            },
+            {"image_id": "b", "status": "error", "error": "OSError"},
+        ]
+    )
+    scores = openjev_image_scores(judgments)
+    assert list(scores.columns) == ["image_id", "openjev_decision__p_missing_vehicle_contradiction"]
+    assert scores["image_id"].tolist() == ["a"]

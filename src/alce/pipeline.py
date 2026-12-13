@@ -1033,6 +1033,65 @@ def collect_openjev_command(
                 typer.echo(f"{position}/{len(remaining)}")
 
 
+def openjev_image_scores(judgments: pd.DataFrame) -> pd.DataFrame:
+    """openjev image judgments (one row per image) as decision scores: every probability-like
+    `openjev__*` feature (contradiction / entailment / share) becomes an
+    `openjev_decision__p_*` column, so stacking and build-openjev-decision-variant use it."""
+    from alce.judges.decision_dataset import DECISION_PROBABILITY_PREFIX
+
+    successful = judgments[judgments["status"] == "ok"].drop_duplicates("image_id", keep="last")
+    columns = [
+        column
+        for column in successful.columns
+        if column.startswith("openjev__")
+        and any(word in column for word in ("contradiction", "entailment", "share"))
+    ]
+    if not columns:
+        raise ValueError("no openjev probability features in the judgments")
+    scores = successful[["image_id", *columns]].rename(
+        columns={
+            column: DECISION_PROBABILITY_PREFIX + column[len("openjev__") :] for column in columns
+        }
+    )
+    return scores.reset_index(drop=True)
+
+
+@app.command("import-openjev-judgments")
+def import_openjev_judgments_command(
+    run_name: str,
+    split: str = "estimator_val",
+    claims: Annotated[str, typer.Option(help="all | missing: which collect-openjev file")] = (
+        "missing"
+    ),
+) -> None:
+    """Turn collect-openjev image judgments into decision scores of run RUN_NAME
+    (models/openjev_decision/<run>/predictions_<split>.parquet) for openjev-decision-stacking
+    and build-openjev-decision-variant. Images without a judgment get the column median."""
+    if claims not in OPENJEV_CLAIM_MODES:
+        stop(f"--claims must be one of {sorted(OPENJEV_CLAIM_MODES)}")
+    if split == "final_test":
+        stop("openjev is not run on final_test")
+    path = data_path("openjev", openjev_judgment_file_name(split, claims))
+    if not path.exists():
+        stop(f"{path} is missing: download it from the Kaggle output")
+    records = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    scores = openjev_image_scores(pd.DataFrame(records))
+    image_ids = load_manifest().query("split == @split")["image_id"]
+    missing_count = int((~image_ids.isin(scores["image_id"])).sum())
+    scores = pd.DataFrame({"image_id": image_ids.to_numpy()}).merge(
+        scores, on="image_id", how="left"
+    )
+    score_columns = [column for column in scores.columns if column != "image_id"]
+    scores[score_columns] = scores[score_columns].fillna(scores[score_columns].median())
+    output = model_path("openjev_decision", run_name, f"predictions_{split}.parquet")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    scores.to_parquet(output, index=False)
+    typer.echo(
+        f"{len(scores)} images ({missing_count} without a judgment, median-filled), "
+        f"{len(score_columns)} scores -> {output}"
+    )
+
+
 @app.command("openjev-pilot-report")
 def openjev_pilot_report_command(
     split: str = "estimator_val",
