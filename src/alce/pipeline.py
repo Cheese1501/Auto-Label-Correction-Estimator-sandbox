@@ -14,6 +14,7 @@ reports under paths.experiments.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -942,6 +943,9 @@ def collect_openjev_command(
     time_limit_hours: Annotated[
         float | None, typer.Option(help="stop cleanly after this long (rerun to resume)")
     ] = None,
+    groups: Annotated[
+        str, typer.Option(help="comma list of openjev.yaml class_groups to claim; default all")
+    ] = "",
 ) -> None:
     """Score the pre-label with the open openjev NLI judge (GPU). Only the image and the
     pre-label reach the model. Resumable: images already in the output file are skipped.
@@ -961,6 +965,14 @@ def collect_openjev_command(
     if claims not in OPENJEV_CLAIM_MODES:
         stop(f"--claims must be one of {sorted(OPENJEV_CLAIM_MODES)}")
     settings = OpenJevSettings.from_configuration()
+    if groups:
+        chosen = [name.strip() for name in groups.split(",") if name.strip()]
+        unknown = sorted(set(chosen) - set(settings.class_groups))
+        if unknown:
+            stop(f"unknown class groups {unknown}; known: {sorted(settings.class_groups)}")
+        settings = dataclasses.replace(
+            settings, class_groups={name: settings.class_groups[name] for name in chosen}
+        )
     manifest = load_manifest()
     rows = manifest[manifest["split"] == split].set_index("image_id")
     image_ids = pilot_image_selection(

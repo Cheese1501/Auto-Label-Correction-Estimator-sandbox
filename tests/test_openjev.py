@@ -350,3 +350,15 @@ def test_openjev_judgment_file_name_keeps_the_pilot_name():
     assert openjev_judgment_file_name("calibration", "missing") == (
         "openjev_calibration_missing.jsonl"
     )
+
+
+def test_collect_openjev_rejects_unknown_class_groups():
+    from typer.testing import CliRunner
+
+    from alce.pipeline import app
+
+    result = CliRunner().invoke(
+        app, ["collect-openjev", "--claims", "missing", "--groups", "vehicle,spaceship"]
+    )
+    assert result.exit_code != 0
+    assert "spaceship" in result.output
