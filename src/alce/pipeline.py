@@ -2567,8 +2567,10 @@ def decide(split: str = "final_test", limit: int | None = None) -> None:
     path = data_path("decisions", f"decisions_{split}.parquet")
     path.parent.mkdir(parents=True, exist_ok=True)
     parquet.write_table(decisions_table(frame), path)
-    policy = locked_routing_policy(locked)
-    queue = review_queue(frame, policy.critical_miss_probability_maximum)
+    warning = float(
+        load_configuration("routing")["review_priority"]["missed_person_warning_threshold"]
+    )
+    queue = review_queue(frame, warning)
     queue_columns = [
         "review_rank", "image_id", "route", "missed_person_warning", "p_critical_miss", "p_bad",
         "quality", "n_pred", "cost_correction", "cost_manual", "reason",
