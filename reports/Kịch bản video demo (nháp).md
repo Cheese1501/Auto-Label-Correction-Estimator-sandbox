@@ -35,14 +35,13 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 
 ### Phần 0 · Mở đầu (≈ 1:30)
 
-**0.1 · Ảnh đúng hết mà bị chấm "khó" (0:00–0:25)**
+**0.1 · Ảnh đông thì sửa nhanh, ảnh vắng lại sửa lâu (0:00–0:25)**
 
-- Trái: 8:15 sáng Thứ Hai, buổi gặp mentor ở phòng lab. Minh và anh Kiên ở hai góc, giữa là laptop đang mở bản demo cũ.
-- Phải: web ALCE bản V3, hai ảnh đặt cạnh nhau:
-  - Ảnh 30 xe, nhãn máy đúng hết → "Độ khó: **Khó**", tag đỏ "[lỗi]".
-  - Ảnh 4 xe, máy bỏ sót cả 4 → "Độ khó: **Dễ**", tag đỏ "[lỗi]".
-  - Dòng cuối terminal: `final_test: 9.991 / 10.000 ảnh → "AI hỗ trợ"`.
-- Thoại **anh Kiên**: "Minh xem này. Hệ thống đang chấm ảnh 30 xe đúng hết là khó, còn ảnh 4 xe bị bỏ sót sạch lại là dễ. Mười nghìn ảnh thì chín nghìn chín trăm chín mốt ảnh ra cùng một đáp án."
+- Trái: 8:15 sáng Thứ Hai, buổi gặp mentor ở phòng lab. Minh và anh Kiên ở hai góc, giữa là laptop đang mở bài thực hành sửa nhãn máy.
+- Phải: bảng ghi lại thời gian Minh tự sửa nhãn máy, kèm "độ khó" tính theo số vật trong ảnh:
+  - Ảnh 30 xe, nhãn máy đúng hết → Minh sửa hết **1 phút**, nhưng độ khó ghi "**Khó**", tag đỏ "[lỗi]".
+  - Ảnh 4 xe, máy bỏ sót cả 4 → Minh sửa hết **5 phút**, nhưng độ khó ghi "**Dễ**", tag đỏ "[lỗi]".
+- Thoại **anh Kiên**: "Minh xem này. Em mất một phút cho ảnh 30 xe, mà mất năm phút cho ảnh chỉ có 4 xe. Vậy mà cách đếm số vật lại bảo ảnh 30 xe mới là khó."
 - Chữ trên màn: "Chưa từng thấy: ảnh nào nhãn máy **sai**, chỉ thấy ảnh nào **đông**."
 
 **0.2 · Khởi động: ảnh nào tốn công sửa hơn? (0:25–0:50)**
@@ -54,7 +53,7 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 - Đồng hồ "Dừng lại nghĩ · 5 giây" → lộ đáp án B. Giải thích:
   - Ảnh A chỉ cần lướt qua xác nhận, gần như không phải sửa.
   - Ảnh B phải vẽ lại cả 4 khung, tốn công như gán từ đầu.
-- Câu móc: "Vì sao hệ thống cũ chọn A? Cùng xem trong video này."
+- Câu móc: "Vì sao đếm số vật lại chọn A? Cùng xem trong video này."
 
 **0.3 · Anh Kiên giao việc (0:50–1:10)**
 
@@ -210,6 +209,6 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 
 - [x] Viết 1 câu mô tả dự án và 1 "sự cố mở màn" cụ thể.
 - [ ] Chuẩn bị 1 file dữ liệu mẫu nhỏ để demo: chọn 5 ảnh trên estimator_val (ảnh 30 xe đúng hết, ảnh 4 xe sót hết, ảnh sót người đi bộ, ảnh E ≥ 0,7, một ảnh dễ). Không lấy từ final_test.
-- [ ] Quay màn hình demo thật (2–3 lần, chọn bản mượt nhất). Trước đó cần kiểm web dùng mô hình mới, không còn nhãn "AI hỗ trợ" của V3.
+- [ ] Quay màn hình demo thật (2–3 lần, chọn bản mượt nhất). Trước đó cần kiểm web hiển thị mức theo E và đề xuất Giữ nguyên / Sửa / Gán lại.
 - [x] Có ít nhất 3 con số kết quả để điền vào hồ sơ.
 - [ ] Viết lời thoại đầy đủ rồi mới tạo giọng đọc.
