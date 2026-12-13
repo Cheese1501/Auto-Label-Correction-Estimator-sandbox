@@ -58,3 +58,13 @@ tuning:
   effort_medium_cut_grid: [0.32, 0.35, 0.38, 0.41, 0.44, 0.47, 0.5, 0.55]
   maximum_call_rate_grid: [0.1, 0.2, 0.3, 0.5]
   call_cost_seconds: 0.0           # Jev overhead in simulated seconds; 0 = report Pareto instead
+
+# Review queue (evaluate -> review_priority.csv): share of the batch a reviewer checks, riskiest
+# first; recall = share of problem images found. A random queue finds `budget` of them.
+review_priority:
+  budgets: [0.05, 0.1, 0.2, 0.3, 0.5]
+
+# Slices where the detector fails (slice-report): density = pre-label boxes per image.
+slices:
+  density_edges: [0, 5, 10, 20, 40]
+  minimum_images: 30
