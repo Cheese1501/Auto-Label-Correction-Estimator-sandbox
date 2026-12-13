@@ -24,7 +24,7 @@ src/alce/
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
 dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
 kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb, train_estimator.ipynb (retake, CPU;
-                second_opinion.ipynb (GPU);
+                second_opinion.ipynb (GPU); tune_calibrate.ipynb (CPU, B5 vs B8, không đụng final_test);
                 openjev_pilot.ipynb (GPU);
                 hướng dẫn README_*.md) (notebook mỏng gọi `alce ...`)
 tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
