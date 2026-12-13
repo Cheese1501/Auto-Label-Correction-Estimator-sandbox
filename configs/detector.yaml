@@ -26,3 +26,15 @@ predict:
   rows_per_part: 2000                  # parquet part size = resume unit
 
 confidence_thresholds_to_compare: [0.15, 0.25, 0.4, 0.5]
+
+# Retake "second opinion" (features/second_opinion.py): the same best.pt at a larger input size,
+# compared with the 640 px pre-label. Boxes it finds that no pre-label box overlaps are signs of
+# missed (mostly small) objects. Detector outputs only; never GT.
+second_opinion:
+  image_size: 1280
+  batch_size: 8
+  store_confidence_threshold: 0.10
+  rows_per_part: 2000
+  match_iou: 0.3                  # a 1280 px box overlapping a pre-label box this much is "seen"
+  confidence_levels: [0.25, 0.5]  # counts of unseen boxes at each confidence
+  small_box_side_maximum: 32      # pixels (original image): short side at most -> "small"

@@ -382,6 +382,68 @@ def predict_detector_command(
         typer.echo(f"{split_name}: {len(rows)} images predicted")
 
 
+@app.command("predict-second-opinion")
+def predict_second_opinion_command(
+    splits: str = ",".join(ESTIMATOR_SPLITS),
+    shard: ShardOption = "1/1",
+    device: DeviceOption = "0",
+) -> None:
+    """The same detector at the second-opinion input size (1280 px) -> resumable parts in
+    data/predictions_second_opinion/<split>/ (features only, never a pre-label)."""
+    from dataclasses import replace
+
+    from alce.detectors.infer import PredictionSettings, run_detector
+    from alce.features.second_opinion import SecondOpinionSettings
+
+    second = SecondOpinionSettings.from_configuration()
+    settings = replace(
+        PredictionSettings.from_configuration(),
+        image_size=second.image_size,
+        batch_size=second.batch_size,
+        store_confidence_threshold=second.store_confidence_threshold,
+        rows_per_part=second.rows_per_part,
+    )
+    manifest = load_manifest()
+    shard_index, shard_count = parse_shard(shard)
+    for split_name in parse_splits(splits):
+        rows = shard_rows(manifest[manifest["split"] == split_name], shard)
+        run_detector(
+            resolve_path("detector_weights"),
+            [Path(path) for path in rows["path"]],
+            settings,
+            data_path("predictions_second_opinion", split_name),
+            device=device,
+            part_prefix=f"shard{shard_index}of{shard_count}",
+            show_progress=True,
+        )
+        typer.echo(f"{split_name}: {len(rows)} images at {second.image_size} px")
+
+
+@app.command("extract-second-opinion-features")
+def extract_second_opinion_features_command(splits: str = ",".join(ESTIMATOR_SPLITS)) -> None:
+    """Second-opinion features (1280 px run vs the 640 px pre-label) -> resumable parts in
+    data/features_second_opinion/<split>/; merged into the split features when present."""
+    from alce.detectors.infer import read_parts
+    from alce.features.extract import extract_second_opinion_features
+    from alce.features.second_opinion import SecondOpinionSettings
+
+    settings = SecondOpinionSettings.from_configuration()
+    threshold = float(load_configuration("detector")["predict"]["prelabel_confidence_threshold"])
+    manifest = load_manifest()
+    for split_name in parse_splits(splits):
+        image_ids = manifest.loc[manifest["split"] == split_name, "image_id"]
+        extract_second_opinion_features(
+            image_ids,
+            load_predictions(split_name),
+            read_parts(data_path("predictions_second_opinion", split_name)),
+            threshold,
+            settings,
+            data_path("features_second_opinion", split_name),
+            show_progress=True,
+        )
+        typer.echo(f"{split_name}: second-opinion features for {len(image_ids)} images")
+
+
 # --- 3. targets ----------------------------------------------------------------------------------
 
 
@@ -591,6 +653,12 @@ def load_split_features(split_name: str) -> pd.DataFrame:
         # caches extracted before the prelabel_context group: columns from extract-context-features
         context = read_table(context_path)
         frame = frame.merge(context, on="image_id", how="left", validate="one_to_one")
+    second_opinion = data_path("features_second_opinion", split_name)
+    if second_opinion.is_dir() and any(second_opinion.glob("part-*.parquet")):
+        extra = read_features(second_opinion).drop(columns=["feature_version"])
+        if set(extra["image_id"]) != set(frame["image_id"]):
+            raise ValueError(f"second-opinion features of {split_name} do not match its images")
+        frame = frame.merge(extra, on="image_id", how="left", validate="one_to_one")
     return frame
 
 
@@ -1385,6 +1453,42 @@ def vlm_judge_report_command(
             typer.echo(
                 f"  gain {metric:24s} {gain['mean']:+.4f} [{gain['low']:+.4f}, {gain['high']:+.4f}]"
             )
+
+
+@app.command("compare-variants")
+def compare_variants_command(
+    candidate: str = "B8_second_opinion",
+    baseline: str = "B5_operation",
+    rows: Annotated[
+        str, typer.Option(help="out_of_fold (estimator_train, default) | estimator_val")
+    ] = "out_of_fold",
+    resamples: int = 1000,
+) -> None:
+    """Paired group-bootstrap comparison of two trained variants with the decision rule fixed
+    in evaluation/variant_comparison.py. Never on final_test."""
+    from alce.evaluation.variant_comparison import compare_variants
+
+    if rows not in ("out_of_fold", "estimator_val"):
+        raise typer.BadParameter("rows must be out_of_fold or estimator_val")
+    file_name = (
+        "out_of_fold_estimator_train.parquet"
+        if rows == "out_of_fold"
+        else "predictions_estimator_val.parquet"
+    )
+    first = read_table(model_path("estimator", baseline, file_name))
+    second = read_table(model_path("estimator", candidate, file_name))
+    if set(first["image_id"]) != set(second["image_id"]):
+        stop(f"{baseline} and {candidate} predicted different images: train both again")
+    first = first.sort_values("image_id").reset_index(drop=True)
+    second = second.sort_values("image_id").reset_index(drop=True)
+    targets = aligned(first, read_table(data_path("targets", "targets.parquet")))
+    groups = aligned(first, load_manifest())["group_id"]
+    result = compare_variants(
+        targets, first, second, groups, resamples, int(load_configuration("estimator")["seed"])
+    )
+    result |= {"baseline_variant": baseline, "candidate_variant": candidate, "rows": rows}
+    write_json(result, experiment_path(f"compare_{candidate}_vs_{baseline}_{rows}.json"))
+    typer.echo(json.dumps(result, indent=1, default=_json_default))
 
 
 # --- 6. Jev and fusion ---------------------------------------------------------------------------
