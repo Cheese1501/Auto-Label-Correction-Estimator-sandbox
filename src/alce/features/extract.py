@@ -22,11 +22,13 @@ from PIL import Image
 from alce.features.dense_pooling import dense_column_names, dense_features
 from alce.features.dinov3 import global_column_names, global_features
 from alce.features.handcrafted import HANDCRAFTED_FEATURE_VERSION, build_handcrafted_features
+from alce.features.prelabel_context import build_prelabel_context_frame
 
 FEATURE_GROUPS = (
     "yolo_confidence",
     "box_geometry",
     "image_statistics",
+    "prelabel_context",
     "dinov3_global",
     "dinov3_dense",
     "metadata",
@@ -104,6 +106,8 @@ def build_feature_frame(
     frame = build_handcrafted_features(
         manifest_rows, predictions, prelabel_threshold, include_metadata
     )
+    context_frame = build_prelabel_context_frame(manifest_rows, predictions, prelabel_threshold)
+    frame = frame.merge(context_frame, on="image_id", how="left", validate="one_to_one")
     if dinov3_runner is not None:
         prelabels = predictions[predictions["confidence"] >= prelabel_threshold]
         dinov3_frame = dinov3_feature_frame(

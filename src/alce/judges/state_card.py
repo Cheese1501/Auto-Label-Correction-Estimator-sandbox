@@ -17,7 +17,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from alce.data.schema import BDD_CLASSES
+from alce.data.schema import BDD_CLASSES, bdd_class_name
+from alce.matching.iou import pairwise_iou
 
 STATE_CARD_VERSION = "v1"
 HANDCRAFTED_PREFIXES: tuple[str, ...] = (
@@ -37,6 +38,10 @@ SHARPNESS_TWO_DECIMAL_THRESHOLD = 1.0
 V2_SMALL_MAGNITUDE_THRESHOLD = 0.1
 V2_LARGE_MAGNITUDE_THRESHOLD = 100.0
 INTEGER_TOLERANCE = 1e-9
+TINY_BOX_SIDE_UPPER_BOUND = 16.0
+SMALL_BOX_SIDE_UPPER_BOUND = 32.0
+MEDIUM_BOX_SIDE_UPPER_BOUND = 96.0
+BOX_OVERLAP_IOU_THRESHOLD = 0.5
 
 CLASS_COUNT_COLUMNS: tuple[tuple[str, str], ...] = tuple(
     (class_name, f"box_geometry__class_count_{class_name.replace(' ', '_')}")
@@ -307,10 +312,270 @@ def _state_card_v1(row: Mapping[str, float]) -> str:
     return " ".join(sentences)
 
 
+def _box_size_word(x1: float, y1: float, x2: float, y2: float) -> str:
+    short_side = min(max(0.0, x2 - x1), max(0.0, y2 - y1))
+    if short_side < TINY_BOX_SIDE_UPPER_BOUND:
+        return "tiny"
+    if short_side < SMALL_BOX_SIDE_UPPER_BOUND:
+        return "small"
+    if short_side < MEDIUM_BOX_SIDE_UPPER_BOUND:
+        return "medium"
+    return "large"
+
+
+def _box_position_word(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    width: int,
+    height: int,
+) -> str:
+    center_x = 0.5 * (x1 + x2)
+    center_y = 0.5 * (y1 + y2)
+
+    if height <= 0:
+        vertical = "middle"
+    elif center_y < height / 3.0:
+        vertical = "top"
+    elif center_y < 2.0 * height / 3.0:
+        vertical = "middle"
+    else:
+        vertical = "bottom"
+
+    if width <= 0:
+        horizontal = "center"
+    elif center_x < width / 3.0:
+        horizontal = "left"
+    elif center_x < 2.0 * width / 3.0:
+        horizontal = "center"
+    else:
+        horizontal = "right"
+
+    return f"{vertical}-{horizontal}"
+
+
+def _format_box_item(
+    class_id: int,
+    confidence: float,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    width: int,
+    height: int,
+) -> str:
+    class_name = bdd_class_name(class_id)
+    size_word = _box_size_word(x1, y1, x2, y2)
+    position_word = _box_position_word(x1, y1, x2, y2, width, height)
+    return f"{class_name} {confidence:.2f} {size_word} {position_word}"
+
+
+def box_list_text(
+    image_predictions: pd.DataFrame,
+    width: int,
+    height: int,
+    prelabel_threshold: float,
+    maximum_boxes: int = 12,
+    maximum_candidates: int = 6,
+) -> str:
+    """Render deterministic per-box summaries of suspicious pre-labels and uncovered candidates."""
+    if maximum_boxes < 0:
+        raise ValueError(f"maximum_boxes must be non-negative, got {maximum_boxes}")
+    if maximum_candidates < 0:
+        raise ValueError(f"maximum_candidates must be non-negative, got {maximum_candidates}")
+
+    if image_predictions.empty:
+        return "Least confident boxes: none.\nUncovered candidates: none."
+
+    confidences = image_predictions["confidence"].to_numpy(dtype=np.float64, copy=False)
+    x1_values = image_predictions["x1"].to_numpy(dtype=np.float64, copy=False)
+    y1_values = image_predictions["y1"].to_numpy(dtype=np.float64, copy=False)
+    x2_values = image_predictions["x2"].to_numpy(dtype=np.float64, copy=False)
+    y2_values = image_predictions["y2"].to_numpy(dtype=np.float64, copy=False)
+    class_ids = image_predictions["class_id"].to_numpy(dtype=np.int64, copy=False)
+    pred_ids = (
+        image_predictions["pred_id"].to_numpy(copy=False)
+        if "pred_id" in image_predictions.columns
+        else None
+    )
+
+    prelabel_indices: list[int] = []
+    candidate_indices: list[int] = []
+    for row_index, confidence in enumerate(confidences.tolist()):
+        if not math.isfinite(confidence):
+            continue
+        if confidence >= prelabel_threshold:
+            prelabel_indices.append(row_index)
+        else:
+            candidate_indices.append(row_index)
+
+    def _tie_breaker(row_index: int) -> int:
+        if pred_ids is None:
+            return 0
+        raw_value = pred_ids[row_index]
+        return 0 if pd.isna(raw_value) else int(raw_value)
+
+    prelabel_indices.sort(
+        key=lambda row_index: (
+            float(confidences[row_index]),
+            _tie_breaker(row_index),
+            float(x1_values[row_index]),
+            float(y1_values[row_index]),
+            float(x2_values[row_index]),
+            float(y2_values[row_index]),
+            int(class_ids[row_index]),
+        )
+    )
+
+    if not prelabel_indices:
+        prelabel_boxes = np.empty((0, 4), dtype=np.float64)
+        prelabel_sentence = "Least confident boxes: none."
+    else:
+        prelabel_boxes = np.column_stack(
+            (
+                x1_values[prelabel_indices],
+                y1_values[prelabel_indices],
+                x2_values[prelabel_indices],
+                y2_values[prelabel_indices],
+            )
+        )
+        overlap_iou_matrix = pairwise_iou(prelabel_boxes, prelabel_boxes)
+        prelabel_class_ids = [int(class_ids[row_index]) for row_index in prelabel_indices]
+
+        kept_prelabel_count = min(len(prelabel_indices), maximum_boxes)
+        box_items: list[str] = []
+        for position in range(kept_prelabel_count):
+            row_index = prelabel_indices[position]
+            current_class_id = prelabel_class_ids[position]
+            item = _format_box_item(
+                class_id=current_class_id,
+                confidence=float(confidences[row_index]),
+                x1=float(x1_values[row_index]),
+                y1=float(y1_values[row_index]),
+                x2=float(x2_values[row_index]),
+                y2=float(y2_values[row_index]),
+                width=width,
+                height=height,
+            )
+
+            best_overlap_iou = -1.0
+            best_other_class_id: int | None = None
+            iou_row = overlap_iou_matrix[position]
+            for other_position, other_class_id in enumerate(prelabel_class_ids):
+                if other_class_id == current_class_id:
+                    continue
+                overlap_iou = float(iou_row[other_position])
+                if overlap_iou > best_overlap_iou:
+                    best_overlap_iou = overlap_iou
+                    best_other_class_id = other_class_id
+            if best_other_class_id is not None and best_overlap_iou >= BOX_OVERLAP_IOU_THRESHOLD:
+                item = f"{item} overlaps {bdd_class_name(best_other_class_id)}"
+            box_items.append(item)
+
+        remaining_boxes = len(prelabel_indices) - kept_prelabel_count
+        if remaining_boxes > 0:
+            if box_items:
+                prelabel_sentence = (
+                    f"Least confident boxes: {'; '.join(box_items)} "
+                    f"({remaining_boxes} more boxes not listed)."
+                )
+            else:
+                prelabel_sentence = (
+                    f"Least confident boxes: ({remaining_boxes} more boxes not listed)."
+                )
+        else:
+            prelabel_sentence = f"Least confident boxes: {'; '.join(box_items)}."
+
+    if not candidate_indices:
+        uncovered_indices: list[int] = []
+    elif prelabel_boxes.shape[0] == 0:
+        uncovered_indices = list(candidate_indices)
+    else:
+        candidate_boxes = np.column_stack(
+            (
+                x1_values[candidate_indices],
+                y1_values[candidate_indices],
+                x2_values[candidate_indices],
+                y2_values[candidate_indices],
+            )
+        )
+        candidate_iou_matrix = pairwise_iou(candidate_boxes, prelabel_boxes)
+        maximum_candidate_ious = candidate_iou_matrix.max(axis=1)
+        uncovered_indices = [
+            row_index
+            for row_index, maximum_iou in zip(
+                candidate_indices, maximum_candidate_ious.tolist(), strict=True
+            )
+            if maximum_iou < BOX_OVERLAP_IOU_THRESHOLD
+        ]
+
+    uncovered_indices.sort(
+        key=lambda row_index: (
+            -float(confidences[row_index]),
+            _tie_breaker(row_index),
+            float(x1_values[row_index]),
+            float(y1_values[row_index]),
+            float(x2_values[row_index]),
+            float(y2_values[row_index]),
+            int(class_ids[row_index]),
+        )
+    )
+
+    if not uncovered_indices:
+        candidate_sentence = "Uncovered candidates: none."
+    else:
+        kept_candidate_count = min(len(uncovered_indices), maximum_candidates)
+        candidate_items = [
+            _format_box_item(
+                class_id=int(class_ids[row_index]),
+                confidence=float(confidences[row_index]),
+                x1=float(x1_values[row_index]),
+                y1=float(y1_values[row_index]),
+                x2=float(x2_values[row_index]),
+                y2=float(y2_values[row_index]),
+                width=width,
+                height=height,
+            )
+            for row_index in uncovered_indices[:kept_candidate_count]
+        ]
+        remaining_candidates = len(uncovered_indices) - kept_candidate_count
+        if remaining_candidates > 0:
+            if candidate_items:
+                candidate_sentence = (
+                    f"Uncovered candidates: {'; '.join(candidate_items)} "
+                    f"({remaining_candidates} more)."
+                )
+            else:
+                candidate_sentence = f"Uncovered candidates: ({remaining_candidates} more)."
+        else:
+            candidate_sentence = f"Uncovered candidates: {'; '.join(candidate_items)}."
+
+    return f"{prelabel_sentence}\n{candidate_sentence}"
+
+
+def base_prediction_text(
+    p_bad: float | None,
+    p_critical_miss: float | None,
+    effort: float | None,
+) -> str:
+    """Render base LightGBM out-of-fold predictions into one deterministic English sentence."""
+    bad_probability_text = _format_decimal(_finite_float(p_bad))
+    missed_person_probability_text = _format_decimal(_finite_float(p_critical_miss))
+    effort_text = _format_decimal(_finite_float(effort))
+    return (
+        f"Base model: bad probability {bad_probability_text}, "
+        f"missed-person probability {missed_person_probability_text}, "
+        f"effort {effort_text}."
+    )
+
+
 def state_card(
     row: Mapping[str, float],
     version: str = STATE_CARD_VERSION,
     reference: StateCardReference | None = None,
+    box_text: str | None = None,
+    base_text: str | None = None,
 ) -> str:
     """Render one image's handcrafted feature row into a compact deterministic state card."""
     if version == "v1":
@@ -319,4 +584,11 @@ def state_card(
         if reference is None:
             raise ValueError("state_card version 'v2' requires a StateCardReference")
         return state_card_v2(row, reference)
-    raise ValueError(f"unknown state card version {version!r}; expected 'v1' or 'v2'")
+    if version == "v3":
+        if box_text is None:
+            raise ValueError("state_card version 'v3' requires box_text")
+        parts = [_state_card_v1(row), box_text]
+        if base_text:
+            parts.append(base_text)
+        return "\n".join(parts)
+    raise ValueError(f"unknown state card version {version!r}; expected 'v1', 'v2', or 'v3'")

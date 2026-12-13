@@ -43,6 +43,7 @@ alce build-controlled-sets --split estimator_val   # retake: ảnh tốt/tệ + 
 alce retake-report --variant B5_operation          # retake: AUROC tốt/tệ, độ đông, mức effort dự đoán, giá của τ_manual
 alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
+alce extract-context-features --splits estimator_train,estimator_val,calibration   # nhóm prelabel_context (B5c)
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
 alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
 alce collect-openjev --split estimator_val --device cuda   # pilot openjev (GPU, Kaggle)
@@ -94,6 +95,9 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - `p_bad`/`p_critical_miss` hiệu chuẩn bằng logistic (`probability_calibration`, 13/12/2026): isotonic gom p_bad thành khoảng 55 bậc, các ảnh trùng điểm làm giảm chất lượng xếp hạng (AURC 0,655 so với 0,643).
   - D-LLM (openjev 0.8B LoRA trên state card chữ): không thêm gì so với B5 khi so với đối chứng `--feature-set base` (13/12/2026); card dựng từ chính đặc trưng của B5.
+  - B5c (`B5c_context`, 13/12/2026): B5 + nhóm `prelabel_context` (chỉ từ detection đã lưu: pre-label conf ≥ 0,25 và ứng viên 0,05–0,25; dùng chung `build_feature_frame`). Trên calibration: AUROC critical 0,861 → 0,896, AUPRC 0,725 → 0,783, AUROC bad 0,829 → 0,837 (bootstrap ghép cặp, khoảng không chứa 0). Chưa đổi `proposed_variant`: cần trưởng nhóm duyệt.
+  - D-LLM card v3 (danh sách khung kém chắc + ứng viên sót, tùy chọn kèm dự đoán OOF của base): không thêm gì so với B5c (gain ≈ 0 hoặc âm nhẹ). Chấm card v3 cần `--batch-size 8` (lô 32 tràn bộ nhớ MPS).
+  - Trang demo `dashboard/demo_page.py` (Phân tích ảnh + CVAT, và các trang Số liệu) đọc `data/demo/*.json` (không commit; thiếu thì hiện "Chưa có số liệu"). Gửi CVAT dùng lại `send_batch_to_cvat` (lô một ảnh, không gửi GT).
   - openjev 4B đọc ảnh (zero-shot, 3 claim overlay, toàn bộ estimator_val + calibration, 13/12/2026): tương quan với phần sai của B5 chỉ 0,03–0,05; end-to-end so với đối chứng ≈ 0. Không đưa vào fusion. Mac M5 (MPS) chấm khoảng 0,25 s/cặp, nhanh hơn T4 Kaggle khoảng 10 lần (T4 không có bf16); ảnh lấy về bằng notebook CPU xuất tar, chạy với `ALCE_PATH_BDD_IMAGES_TRAIN`.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 

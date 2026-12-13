@@ -14,6 +14,11 @@
 #   targets, ground truth, oracle columns, DINOv3 embeddings, or human-annotated BDD metadata.
 
 state_card_version: v1
+# v3 cards: how many least-confident boxes and uncovered candidates are listed. Shorter cards
+# train faster (8 / 4 is about 25% fewer tokens than 12 / 6).
+state_card_v3:
+  maximum_boxes: 8
+  maximum_candidates: 4
 hypotheses:
   - acceptable
   - effort_low

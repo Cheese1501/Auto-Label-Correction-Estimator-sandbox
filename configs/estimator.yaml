@@ -41,6 +41,9 @@ variants:
   B5_operation:
     kind: operation
     feature_groups: [yolo_confidence, box_geometry, image_statistics]
+  B5c_context:
+    kind: operation
+    feature_groups: [yolo_confidence, box_geometry, image_statistics, prelabel_context]
   B6_dinov3_global:
     kind: operation
     feature_groups: [yolo_confidence, box_geometry, image_statistics, dinov3_global]

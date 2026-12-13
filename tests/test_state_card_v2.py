@@ -214,7 +214,7 @@ def test_state_card_v2_requires_reference_and_rejects_unknown_version() -> None:
         state_card(row, version="v2")
 
     with pytest.raises(ValueError, match="unknown state card version"):
-        state_card(row, version="v3")
+        state_card(row, version="v9")
 
     features = synthetic_training_features(row_count=3)
     targets = pd.DataFrame(

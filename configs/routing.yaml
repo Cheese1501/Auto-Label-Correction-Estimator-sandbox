@@ -21,7 +21,9 @@ accept:
   minimum_accepted_for_bound: 30
   # Risk-coverage report (evaluate): tolerated false acceptance rates; for each, a threshold is
   # chosen on calibration (SGR) and its coverage / risk reported on the test split.
-  risk_coverage_levels: [0.01, 0.02, 0.05, 0.10]
+  # Report only (does not change the policy). 0.15-0.30 added 2026-12-13: on calibration even the
+  # 2% lowest-p_bad images are 23% bad, so no threshold certifies 1-10%.
+  risk_coverage_levels: [0.01, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30]
 # Retake tau_manual: MANUAL whenever the predicted effort E is at least this, even when the
 # predicted correction is cheaper (keeping a correct box always saves seconds, so a mostly-missed
 # image is never cheaper to redo on cost alone). A declared workflow rule, not tuned for cost:

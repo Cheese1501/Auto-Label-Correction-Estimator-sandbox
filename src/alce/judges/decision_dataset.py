@@ -7,7 +7,7 @@ NLI label ordering (0 = contradiction, 1 = entailment, 2 = neutral).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -18,6 +18,8 @@ from alce.judges.state_card import (
     STATE_CARD_COLUMNS,
     STATE_CARD_VERSION,
     StateCardReference,
+    base_prediction_text,
+    box_list_text,
     state_card,
 )
 
@@ -28,7 +30,10 @@ NEUTRAL = 2
 DECISION_PROBABILITY_PREFIX = "openjev_decision__p_"
 MAXIMUM_JOIN_LOSS_FRACTION = 0.01
 REQUIRED_TARGET_COLUMNS = ("bad", "effort_level", "critical_miss")
+REQUIRED_MANIFEST_SIZE_COLUMNS = ("image_id", "width", "height")
+REQUIRED_BASE_PREDICTION_COLUMNS = ("image_id", "p_bad", "p_critical_miss", "effort")
 PAIR_COLUMNS = ("image_id", "premise", "hypothesis_name", "hypothesis", "label")
+MAXIMUM_REPORTED_MISSING_IDS = 5
 
 DECISION_HYPOTHESES: dict[str, str] = {
     "acceptable": "The pre-label can be accepted without any correction.",
@@ -113,17 +118,113 @@ def hypothesis_labels(target_row: Mapping[str, Any]) -> dict[str, int]:
     }
 
 
+def _require_image_coverage(
+    image_ids: Sequence[Any],
+    mapping: Mapping[str, Any],
+    parameter_name: str,
+) -> None:
+    missing_ids = [str(image_id) for image_id in image_ids if str(image_id) not in mapping]
+    if not missing_ids:
+        return
+    sample = ", ".join(repr(image_id) for image_id in missing_ids[:MAXIMUM_REPORTED_MISSING_IDS])
+    extra_count = len(missing_ids) - MAXIMUM_REPORTED_MISSING_IDS
+    suffix = f" (and {extra_count} more)" if extra_count > 0 else ""
+    raise ValueError(
+        f"{parameter_name} is missing {len(missing_ids)} image_id(s): {sample}{suffix}"
+    )
+
+
+def build_box_texts(
+    features_image_ids: Iterable[str],
+    predictions: pd.DataFrame,
+    manifest_sizes: pd.DataFrame,
+    prelabel_threshold: float,
+    maximum_boxes: int = 12,
+    maximum_candidates: int = 6,
+) -> dict[str, str]:
+    """Build per-image box list text for every image id using predictions and manifest sizes."""
+    for column in REQUIRED_MANIFEST_SIZE_COLUMNS:
+        if column not in manifest_sizes.columns:
+            raise KeyError(column)
+    if manifest_sizes["image_id"].duplicated().any():
+        raise ValueError("manifest_sizes must have unique image_id values")
+
+    size_by_image_id: dict[str, tuple[int, int]] = {
+        str(image_id): (int(width), int(height))
+        for image_id, width, height in zip(
+            manifest_sizes["image_id"],
+            manifest_sizes["width"],
+            manifest_sizes["height"],
+            strict=True,
+        )
+    }
+
+    ordered_image_ids = [str(image_id) for image_id in features_image_ids]
+    _require_image_coverage(ordered_image_ids, size_by_image_id, "manifest_sizes")
+
+    if predictions.empty:
+        grouped_predictions: dict[str, pd.DataFrame] = {}
+        empty_predictions = predictions
+    else:
+        if "image_id" not in predictions.columns:
+            raise KeyError("image_id")
+        grouped_predictions = {
+            str(image_id): group for image_id, group in predictions.groupby("image_id", sort=False)
+        }
+        empty_predictions = predictions.iloc[0:0]
+
+    box_texts: dict[str, str] = {}
+    for image_id in ordered_image_ids:
+        width, height = size_by_image_id[image_id]
+        image_predictions = grouped_predictions.get(image_id, empty_predictions)
+        box_texts[image_id] = box_list_text(
+            image_predictions,
+            width=width,
+            height=height,
+            prelabel_threshold=prelabel_threshold,
+            maximum_boxes=maximum_boxes,
+            maximum_candidates=maximum_candidates,
+        )
+    return box_texts
+
+
+def build_base_texts(base_predictions: pd.DataFrame) -> dict[str, str]:
+    """Build per-image base LightGBM prediction text keyed by image_id."""
+    for column in REQUIRED_BASE_PREDICTION_COLUMNS:
+        if column not in base_predictions.columns:
+            raise KeyError(column)
+    if base_predictions["image_id"].duplicated().any():
+        raise ValueError("base_predictions must have unique image_id values")
+
+    return {
+        str(image_id): base_prediction_text(
+            p_bad=bad_probability,
+            p_critical_miss=critical_miss_probability,
+            effort=effort_value,
+        )
+        for image_id, bad_probability, critical_miss_probability, effort_value in zip(
+            base_predictions["image_id"],
+            base_predictions["p_bad"],
+            base_predictions["p_critical_miss"],
+            base_predictions["effort"],
+            strict=True,
+        )
+    }
+
+
 def decision_pairs(
     features: pd.DataFrame,
     targets: pd.DataFrame,
     hypotheses: Sequence[str] | Mapping[str, str] | None = None,
     state_card_version: str = STATE_CARD_VERSION,
     state_card_reference: StateCardReference | None = None,
+    box_texts: Mapping[str, str] | None = None,
+    base_texts: Mapping[str, str] | None = None,
 ) -> pd.DataFrame:
     """Build (premise, hypothesis, label) NLI rows by inner-joining features and targets.
 
     State cards are built strictly from handcrafted feature columns in `features`
-    (STATE_CARD_COLUMNS for v1, or `state_card_reference.columns` present in `features` for v2).
+    (STATE_CARD_COLUMNS for v1/v3, or `state_card_reference.columns` present in `features` for v2).
     Raises ValueError if the inner join on `image_id` drops more than 1% of feature rows.
     """
     selected_hypotheses = _resolve_hypotheses(hypotheses)
@@ -138,14 +239,18 @@ def decision_pairs(
         card_columns = [
             column for column in state_card_reference.columns if column in features.columns
         ]
+    elif state_card_version == "v3":
+        if box_texts is None:
+            raise ValueError("decision_pairs with state_card_version='v3' requires box_texts")
+        card_columns = list(STATE_CARD_COLUMNS)
     else:
         raise ValueError(
-            f"unknown state card version {state_card_version!r}; expected 'v1' or 'v2'"
+            f"unknown state card version {state_card_version!r}; expected 'v1', 'v2', or 'v3'"
         )
 
     if "image_id" not in features.columns:
         raise KeyError("image_id")
-    if state_card_version == "v1":
+    if state_card_version in ("v1", "v3"):
         for column in STATE_CARD_COLUMNS:
             if column not in features.columns:
                 raise KeyError(column)
@@ -188,14 +293,31 @@ def decision_pairs(
     target_records = joined.loc[:, list(REQUIRED_TARGET_COLUMNS)].to_dict(orient="records")
     image_ids = joined["image_id"].tolist()
 
+    if state_card_version == "v3":
+        assert box_texts is not None
+        _require_image_coverage(image_ids, box_texts, "box_texts")
+        if base_texts is not None:
+            _require_image_coverage(image_ids, base_texts, "base_texts")
+
     pair_rows: list[tuple[Any, str, str, str, int]] = []
     for image_id, feature_row, target_row in zip(
         image_ids, feature_records, target_records, strict=True
     ):
+        image_key = str(image_id)
         premise = state_card(
             feature_row,
             version=state_card_version,
             reference=state_card_reference,
+            box_text=(
+                box_texts[image_key]
+                if state_card_version == "v3" and box_texts is not None
+                else None
+            ),
+            base_text=(
+                base_texts[image_key]
+                if state_card_version == "v3" and base_texts is not None
+                else None
+            ),
         )
         labels = hypothesis_labels(target_row)
         for hypothesis_name, hypothesis_text in selected_hypotheses.items():

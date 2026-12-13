@@ -584,7 +584,34 @@ def load_split_features(split_name: str) -> pd.DataFrame:
     frame = pd.concat(frames, ignore_index=True).sort_values("image_id").reset_index(drop=True)
     if frame["image_id"].duplicated().any():
         raise ValueError(f"duplicated images across feature shards of {split_name}")
+    context_path = data_path("features_context", f"{split_name}.parquet")
+    has_context = any(str(column).startswith("prelabel_context__") for column in frame.columns)
+    if not has_context and context_path.exists():
+        # caches extracted before the prelabel_context group: columns from extract-context-features
+        context = read_table(context_path)
+        frame = frame.merge(context, on="image_id", how="left", validate="one_to_one")
     return frame
+
+
+@app.command("extract-context-features")
+def extract_context_features_command(
+    splits: str = "estimator_train,estimator_val,calibration,final_test",
+) -> None:
+    """prelabel_context columns (per-class and per-box summaries of the stored detections, no
+    image reading) for feature caches extracted before that group existed. Same function as
+    build_feature_frame, so offline and API columns match."""
+    from alce.features.prelabel_context import build_prelabel_context_frame
+
+    detector = load_configuration("detector")["predict"]
+    manifest = load_manifest()
+    for split_name in parse_splits(splits):
+        rows = manifest[manifest["split"] == split_name].sort_values("image_id")
+        frame = build_prelabel_context_frame(
+            rows, load_predictions(split_name), float(detector["prelabel_confidence_threshold"])
+        )
+        output = data_path("features_context", f"{split_name}.parquet")
+        write_table(frame, output)
+        typer.echo(f"{split_name}: {len(frame)} images, {frame.shape[1] - 1} columns -> {output}")
 
 
 # --- 5. estimators -------------------------------------------------------------------------------
@@ -1133,18 +1160,75 @@ def openjev_pilot_report_command(
     typer.echo(json.dumps(report, indent=1, default=_json_default))
 
 
-def openjev_decision_pairs(split: str, max_images: int | None, seed: int) -> pd.DataFrame:
-    """Decision pairs of a split (state card premise; labels from targets for training and
-    offline scoring only). A fixed random image subset when `max_images` is given."""
-    from alce.evaluation.openjev_pilot import pilot_image_selection
-    from alce.judges.decision_dataset import decision_pairs
+STATE_CARD_VERSIONS = ("v1", "v2", "v3")
 
+
+def base_predictions_for_cards(split: str, variant: str) -> pd.DataFrame:
+    """Base-model predictions written into v3 "second checker" cards: out-of-fold on
+    estimator_train (the LLM never sees in-sample predictions), frozen predictions elsewhere."""
+    file_name = (
+        "out_of_fold_estimator_train.parquet"
+        if split == "estimator_train"
+        else f"predictions_{split}.parquet"
+    )
+    path = model_path("estimator", variant, file_name)
+    if not path.exists():
+        stop(f"{path} is missing: run `alce train-estimator` first")
+    return read_table(path)
+
+
+def openjev_decision_pairs(
+    split: str,
+    max_images: int | None,
+    seed: int,
+    card_version: str = "v1",
+    with_base_predictions: bool = False,
+    variant: str = "",
+) -> pd.DataFrame:
+    """Decision pairs of a split (state card premise; labels from targets for training and
+    offline scoring only). A fixed random image subset when `max_images` is given. v3 cards add
+    the least confident boxes and uncovered candidates (from stored detections) and, with
+    `with_base_predictions`, the base model's p_bad / p_critical_miss / effort."""
+    from alce.evaluation.openjev_pilot import pilot_image_selection
+    from alce.judges.decision_dataset import build_base_texts, build_box_texts, decision_pairs
+
+    if card_version not in STATE_CARD_VERSIONS:
+        stop(f"--card-version must be one of {list(STATE_CARD_VERSIONS)}")
+    if with_base_predictions and card_version != "v3":
+        stop("--with-base-predictions needs --card-version v3")
     features = load_split_features(split)
     if max_images is not None:
         keep = set(pilot_image_selection(features["image_id"], max_images, seed))
         features = features[features["image_id"].isin(keep)]
     targets = read_table(data_path("targets", "targets.parquet"))
-    return decision_pairs(features, targets).reset_index(drop=True)
+    if card_version != "v3":
+        return decision_pairs(features, targets, state_card_version=card_version).reset_index(
+            drop=True
+        )
+    detector = load_configuration("detector")["predict"]
+    manifest = load_manifest()
+    sizes = manifest.loc[manifest["split"] == split, ["image_id", "width", "height"]]
+    card_lengths = load_configuration("openjev_decision").get("state_card_v3", {})
+    box_texts = build_box_texts(
+        features["image_id"].tolist(),
+        load_predictions(split),
+        sizes,
+        float(detector["prelabel_confidence_threshold"]),
+        maximum_boxes=int(card_lengths.get("maximum_boxes", 12)),
+        maximum_candidates=int(card_lengths.get("maximum_candidates", 6)),
+    )
+    base_texts = None
+    if with_base_predictions:
+        variant = variant or load_configuration("estimator")["proposed_variant"]
+        base = base_predictions_for_cards(split, variant)
+        base_texts = build_base_texts(base[base["image_id"].isin(set(features["image_id"]))])
+    return decision_pairs(
+        features,
+        targets,
+        state_card_version="v3",
+        box_texts=box_texts,
+        base_texts=base_texts,
+    ).reset_index(drop=True)
 
 
 @app.command("train-openjev-decision")
@@ -1159,6 +1243,11 @@ def train_openjev_decision_command(
     learning_rate: float | None = None,
     time_limit_hours: float | None = None,
     resume: Annotated[bool, typer.Option(help="continue from the saved adapter")] = False,
+    card_version: Annotated[str, typer.Option(help="v1 | v2 | v3; empty = config")] = "",
+    with_base_predictions: Annotated[
+        bool, typer.Option(help="v3: add the base model's out-of-fold predictions to the card")
+    ] = False,
+    variant: Annotated[str, typer.Option(help="base model for --with-base-predictions")] = "",
 ) -> None:
     """LoRA fine-tuning of openjev as a Jev-style decision scorer (D-LLM) on estimator_train
     state cards. Adapter in models/openjev_decision/<run>/adapter."""
@@ -1168,9 +1257,25 @@ def train_openjev_decision_command(
     settings = DecisionTrainingSettings.from_configuration(
         configuration, checkpoint, epochs=epochs, learning_rate=learning_rate
     )
-    pairs = openjev_decision_pairs("estimator_train", max_images, settings.seed)
+    card_version = card_version or str(configuration.get("state_card_version", "v1"))
+    pairs = openjev_decision_pairs(
+        "estimator_train",
+        max_images,
+        settings.seed,
+        card_version,
+        with_base_predictions,
+        variant,
+    )
     run_name = run_name or f"{checkpoint}-lora"
     output = model_path("openjev_decision", run_name)
+    write_json(
+        {
+            "card_version": card_version,
+            "with_base_predictions": with_base_predictions,
+            "variant": variant,
+        },
+        output / "card_settings.json",
+    )
     typer.echo(f"{len(pairs)} pairs from {pairs['image_id'].nunique()} images -> {output}")
     state = fine_tune(
         pairs,
@@ -1192,6 +1297,11 @@ def predict_openjev_decision_command(
     device: str = "mps",
     max_images: int | None = None,
     batch_size: int = 32,
+    card_version: Annotated[str, typer.Option(help="empty = the run's card_settings.json")] = "",
+    with_base_predictions: Annotated[
+        bool | None, typer.Option(help="empty = the run's card_settings.json")
+    ] = None,
+    variant: str = "",
 ) -> None:
     """Entailment probability of every decision hypothesis per image (no targets are read
     for scoring; the pairs helper reads them only to build labels, which are dropped)."""
@@ -1205,7 +1315,21 @@ def predict_openjev_decision_command(
     configuration = load_configuration("openjev_decision")
     settings = DecisionTrainingSettings.from_configuration(configuration, checkpoint)
     adapter = model_path("openjev_decision", run_name, "adapter") if run_name else None
-    pairs = openjev_decision_pairs(split, max_images, settings.seed)
+    card_settings_path = model_path("openjev_decision", run_name, "card_settings.json")
+    card_settings = (
+        json.loads(card_settings_path.read_text("utf-8"))
+        if run_name and card_settings_path.exists()
+        else {}
+    )
+    card_version = card_version or str(
+        card_settings.get("card_version", configuration.get("state_card_version", "v1"))
+    )
+    if with_base_predictions is None:
+        with_base_predictions = bool(card_settings.get("with_base_predictions", False))
+    variant = variant or str(card_settings.get("variant", ""))
+    pairs = openjev_decision_pairs(
+        split, max_images, settings.seed, card_version, with_base_predictions, variant
+    )
     scorer = DecisionModel(settings, device, adapter_directory=adapter)
     started = time.perf_counter()
     probabilities = scorer.probabilities(
@@ -1973,8 +2097,11 @@ def write_risk_coverage(
     test_bad = split_targets["bad"].to_numpy(bool)
     test_scores = acceptance_risk_scores(locked, split, features)
     test_scores.update((extra_scores or {}).get(split, {}))
-    # reference: a perfect ranking that knows the GT (not deployable)
-    test_scores["B11_oracle_ranking"] = test_bad.astype(np.float64)
+    # reference: a perfect ranking that knows the GT (not deployable). Distinct scores inside
+    # each class, so ties do not pool every bad image into one step (AURC 0.68 instead of 0.52).
+    test_scores["B11_oracle_ranking"] = test_bad.astype(np.float64) + np.arange(len(test_bad)) / (
+        2.0 * max(len(test_bad), 1)
+    )
     curves, levels, summary = [], [], {}
     for method, score in test_scores.items():
         curves.append(risk_coverage_curve(score, test_bad).assign(method=method))
