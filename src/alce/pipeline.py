@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -1118,6 +1119,13 @@ def train_vlm_judge_command(
     ] = "",
     worker_name: Annotated[str, typer.Option(help="this machine's name in --workers")] = "",
     round_minutes: Annotated[float, typer.Option(help="training time between averages")] = 20.0,
+    takeover: Annotated[
+        str,
+        typer.Option(
+            help="train what other workers leave after the step they stop at "
+            "(their stop_at_step file), e.g. air:1480,zephyrus:1040; --worker-name is a new name"
+        ),
+    ] = "",
     time_limit_hours: float | None = None,
     resume: Annotated[bool, typer.Option(help="continue from the saved adapter")] = False,
 ) -> None:
@@ -1129,7 +1137,9 @@ def train_vlm_judge_command(
         RoundSynchronizer,
         VisionJudgeSettings,
         fine_tune_vision_judge,
+        parse_takeover,
         parse_worker_weights,
+        remaining_shard_samples,
         select_training_samples,
         shard_samples,
     )
@@ -1157,7 +1167,31 @@ def train_vlm_judge_command(
         if not worker_name:
             stop("--worker-name is required with --workers")
         weights = parse_worker_weights(workers)
-        samples = shard_samples(samples, weights, worker_name, settings.seed)
+        if takeover:
+            if worker_name in weights:
+                stop("a takeover worker needs a new --worker-name (not one of --workers)")
+            pieces, done_steps, share_steps = [], 0, 0
+            for taken_worker, stop_step in parse_takeover(takeover).items():
+                rest, share = remaining_shard_samples(
+                    samples, weights, taken_worker, stop_step, settings
+                )
+                pieces.append(rest)
+                done_steps += stop_step
+                share_steps += math.ceil(share / settings.gradient_accumulation)
+            samples = pd.concat(pieces, ignore_index=True)
+            # continue the taken workers' learning-rate decay where they stopped
+            remaining_steps = max(share_steps - done_steps, 1)
+            settings = dataclasses.replace(
+                settings,
+                schedule_offset_steps=round(
+                    math.ceil(len(samples) / settings.gradient_accumulation)
+                    * done_steps
+                    / remaining_steps
+                ),
+            )
+            typer.echo(f"takeover of {takeover}: offset {settings.schedule_offset_steps} steps")
+        else:
+            samples = shard_samples(samples, weights, worker_name, settings.seed)
         output = run_directory / f"worker_{worker_name}"
         synchronizer = RoundSynchronizer(
             run_directory / "sync", worker_name, round_minutes, log=typer.echo
@@ -1170,6 +1204,7 @@ def train_vlm_judge_command(
             "model_dtype": settings.model_dtype,
             "samples": len(samples),
             "workers": workers,
+            "takeover": takeover,
         },
         output / "run.json",
     )

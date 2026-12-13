@@ -265,3 +265,51 @@ def test_round_synchronizer_reports_when_merged_weights_are_loaded(tmp_path) -> 
     assert synchronizer.round_index == 1
     assert synchronizer.after_step(model, finished=True) is False
     assert (tmp_path / "round_00001" / "worker_air.json").exists()
+
+
+def test_remaining_shard_samples_are_what_the_worker_has_not_trained() -> None:
+    from alce.judges.decision_training import batched_indices
+    from alce.judges.vlm_judge_model import (
+        VisionJudgeSettings,
+        remaining_shard_samples,
+        shard_samples,
+    )
+
+    samples = pd.DataFrame({"sample_id": [f"s{index}" for index in range(300)]})
+    weights = {"air": 0.4, "pro": 0.6}
+    settings = VisionJudgeSettings(repository="x", gradient_accumulation=8, seed=13)
+    rest, share = remaining_shard_samples(samples, weights, "air", 5, settings)
+    shard = shard_samples(samples, weights, "air", 13)
+    order = [index for batch in batched_indices(len(shard), 1, 13) for index in batch]
+    assert share == len(shard) == 120
+    assert rest["sample_id"].tolist() == shard["sample_id"].iloc[order[40:]].tolist()
+    trained = set(shard["sample_id"].iloc[order[:40]])
+    assert trained.isdisjoint(rest["sample_id"]) and len(trained) + len(rest) == share
+
+
+def test_takeover_learning_rate_continues_the_decay() -> None:
+    from alce.judges.decision_training import learning_rate_factor
+    from alce.judges.vlm_judge_model import (
+        TAKEOVER_RAMP_STEPS,
+        parse_takeover,
+        step_learning_rate_factor,
+    )
+
+    assert step_learning_rate_factor(3, 100, 10) == learning_rate_factor(3, 100, 10)
+    late = TAKEOVER_RAMP_STEPS + 5
+    assert step_learning_rate_factor(late, 100, 10, 300) == pytest.approx(1 - (late + 300) / 400)
+    assert step_learning_rate_factor(0, 100, 10, 300) == pytest.approx(
+        (1 - 300 / 400) / TAKEOVER_RAMP_STEPS
+    )
+    assert step_learning_rate_factor(99, 100, 10, 300) > 0
+    assert parse_takeover("air:1480, zephyrus:1040") == {"air": 1480, "zephyrus": 1040}
+
+
+def test_read_stop_step(tmp_path) -> None:
+    from alce.judges.vlm_judge_model import STOP_FILE, read_stop_step
+
+    assert read_stop_step(tmp_path) is None
+    (tmp_path / STOP_FILE).write_text("1480\n")
+    assert read_stop_step(tmp_path) == 1480
+    (tmp_path / STOP_FILE).write_text("soon")
+    assert read_stop_step(tmp_path) is None

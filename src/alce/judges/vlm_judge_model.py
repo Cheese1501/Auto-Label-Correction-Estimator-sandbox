@@ -66,6 +66,9 @@ class VisionJudgeSettings:
     seed: int = 13
     gradient_checkpointing: bool = True
     save_every_steps: int = 50
+    # >0 for a takeover worker: its learning rate continues the original worker's linear decay
+    # as if this many steps had been done before (no warmup, a short ramp for the new optimizer).
+    schedule_offset_steps: int = 0
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -420,6 +423,62 @@ def average_adapter_states(
 
 
 ROUND_DIRECTORY_FORMAT = "round_{:05d}"
+STOP_FILE = "stop_at_step"
+TAKEOVER_RAMP_STEPS = 10
+
+
+def read_stop_step(output_directory: Path) -> int | None:
+    """Step at which a worker hands the rest of its share to another machine: the integer in
+    `<output_directory>/stop_at_step`, written while it runs; None when there is no such file."""
+    path = Path(output_directory) / STOP_FILE
+    try:
+        return int(path.read_text("utf-8").strip())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def step_learning_rate_factor(
+    step: int, total_steps: int, warmup_steps: int, schedule_offset_steps: int = 0
+) -> float:
+    """Warmup then linear decay; with an offset, the decay of the worker being taken over, with
+    a ramp over the first TAKEOVER_RAMP_STEPS steps for the fresh optimizer moments."""
+    if schedule_offset_steps <= 0:
+        return learning_rate_factor(step, total_steps, warmup_steps)
+    continued = learning_rate_factor(
+        step + schedule_offset_steps, total_steps + schedule_offset_steps, 0
+    )
+    return continued * min(1.0, (step + 1) / TAKEOVER_RAMP_STEPS)
+
+
+def parse_takeover(text: str) -> dict[str, int]:
+    """'air:1480,zephyrus:1040' -> {'air': 1480, 'zephyrus': 1040} (worker: step it stops at)."""
+    takeover: dict[str, int] = {}
+    for item in text.split(","):
+        if not item.strip():
+            continue
+        name, _, step = item.partition(":")
+        takeover[name.strip()] = int(step)
+    return takeover
+
+
+def remaining_shard_samples(
+    samples: pd.DataFrame,
+    worker_weights: Mapping[str, float],
+    worker_name: str,
+    stop_step: int,
+    settings: VisionJudgeSettings,
+) -> tuple[pd.DataFrame, int]:
+    """The samples a worker would have trained after `stop_step` (one epoch, its seeded order),
+    and the size of its share. Another machine trains them when the worker stops early."""
+    if settings.epochs != 1.0:
+        raise ValueError("takeover needs epochs = 1")
+    shard = shard_samples(samples, worker_weights, worker_name, settings.seed)
+    batches = batched_indices(len(shard), max(1, int(settings.batch_size)), settings.seed)
+    done_batches = int(stop_step) * settings.gradient_accumulation
+    rows = [index for batch in batches[done_batches:] for index in batch]
+    return shard.iloc[rows].reset_index(drop=True), len(shard)
+
+
 MERGED_FILE = "merged.safetensors"
 FINAL_MERGED_FILE = "final_merged.safetensors"
 
@@ -674,6 +733,7 @@ def fine_tune_vision_judge(
     first_batch_number = batch_number
     running_loss: list[float] = []
     stopped_early = False
+    handed_over = False
     model.train()
 
     def state_now() -> dict:
@@ -684,13 +744,14 @@ def fine_tune_vision_judge(
             "minutes": round(previous_minutes + (time.time() - started) / 60, 2),
             "loss_last_50": float(np.mean(running_loss[-50:])) if running_loss else None,
             "stopped_early": stopped_early,
+            "handed_over": handed_over,
             "settings": asdict(settings),
         }
 
     batches_per_epoch = math.ceil(count / batch_size)
     epoch = batch_number // batches_per_epoch
     skip = batch_number - epoch * batches_per_epoch
-    while batch_number < total_batches and not stopped_early:
+    while batch_number < total_batches and not stopped_early and not handed_over:
         for batch in batched_indices(count, batch_size, settings.seed + epoch)[skip:]:
             if batch_number >= total_batches:
                 break
@@ -711,8 +772,8 @@ def fine_tune_vision_judge(
             last_batch = batch_number == total_batches
             if batch_number % settings.gradient_accumulation == 0 or last_batch:
                 for group in optimizer.param_groups:
-                    group["lr"] = settings.learning_rate * learning_rate_factor(
-                        step, total_steps, warmup_steps
+                    group["lr"] = settings.learning_rate * step_learning_rate_factor(
+                        step, total_steps, warmup_steps, settings.schedule_offset_steps
                     )
                 torch.nn.utils.clip_grad_norm_(trainable_parameters, 1.0)
                 optimizer.step()
@@ -722,6 +783,8 @@ def fine_tune_vision_judge(
                     # process grows to about 20 GB on a 16 GB Mac and swaps.
                     torch.mps.empty_cache()
                 step += 1
+                stop_step = read_stop_step(output_directory)
+                handing_over = not last_batch and stop_step is not None and step >= stop_step
                 elapsed = time.time() - started
                 if step % 10 == 0 or step == total_steps:
                     rate = (batch_number - first_batch_number) * batch_size / max(elapsed, 1e-9)
@@ -730,10 +793,14 @@ def fine_tune_vision_judge(
                         f"{elapsed / 60:.1f} min, {rate:.2f} samples/s"
                     )
                 synchronized = synchronizer is not None and synchronizer.after_step(
-                    model, finished=last_batch
+                    model, finished=last_batch or handing_over
                 )
                 if synchronized or step % settings.save_every_steps == 0:
                     _save_adapter(model, adapter_directory, state_now(), optimizer)
+                if handing_over:
+                    log(f"stopping at step {step}: the rest of this share goes to another machine")
+                    handed_over = True
+                    break
                 if time_limit_seconds is not None and elapsed > time_limit_seconds:
                     log(f"time limit reached after {step} steps")
                     stopped_early = True
