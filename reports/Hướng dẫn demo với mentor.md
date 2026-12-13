@@ -44,3 +44,23 @@ Trang demo: `https://alce.34.21.145.113.sslip.io` (trang Công việc ở `/work
 - **Nút Gửi sang CVAT bị mờ:** di chuột lên nút để xem lý do ("CVAT chưa kết nối" hoặc "chỉ đọc"). Chuyển sang cho xem task đã tạo sẵn ở trang **Công việc** (#95, #96) rồi mở trong CVAT.
 - **Phân tích lâu:** dùng **Dùng 10 ảnh mẫu** thay vì ảnh tự tải.
 - **CVAT không mở:** dùng ảnh chụp trong slide 5 (trang phân tích ảnh, kế hoạch lô, công việc).
+
+## 4. Kết quả kiểm tra trang demo thật (13/12/2026, 10:30 UTC)
+
+- **Máy chủ:** chạy bình thường trên CPU, đúng protocol `v5-qc-protocol-1`, 24 file mô hình đã kiểm hash.
+- **CVAT:** đã kết nối, **có quyền ghi** (CVAT 2.74.1, project `alce-sandbox-SIMULATED`, id 1). Hiện có 1 task (#2, Chỉnh sửa, từ "Lô 1 ảnh").
+- **Ảnh mẫu BDD trên máy chủ bị lỗi:** mở các ảnh mẫu (ví dụ `c4528c24-144b8340`) trả lỗi 500, nên nút **Dùng 10 ảnh mẫu** và mục ảnh tiêu biểu nhiều khả năng không chạy. **Đừng dùng khi demo**; hãy tải ảnh lên.
+- **Hai lô "Lô 1 ảnh" cũ** dùng ảnh 960 × 640 (có cảnh báo sai kích thước, 58 khung, 605 s). Không nên demo bằng lô này.
+- **Đã tạo sẵn lô "Lô demo 5 ảnh BDD"** (5 ảnh 1280 × 720 trong `tests/fixtures/bdd/images` của repo, chưa gửi sang CVAT):
+
+| Ảnh (thứ tự trong lô) | Tệp | Quyết định | Cách kiểm | Thời gian · lỗi dự đoán |
+|---|---|---|---|---|
+| 1 · đường đông 43 vật (ảnh A của slide 2) | `b7a8e795-06d17ead.jpg` | Chỉnh sửa | **dẫn hướng 10 vùng**, 8 vùng nghi sót | 374 s · 4,9% |
+| 2 · 4 xe gần (ảnh B của slide 2) | `bfef4a55-c2edf3fa.jpg` | Chỉnh sửa | duyệt đều, 2 s/khung | 179 s · 2,1% |
+| 3 · ban đêm | `ba087e53-ef362be0.jpg` | **Gán từ đầu** | quét 90 s, vẽ mọi vật | 206 s · 2,5% |
+| 4 · trời mưa | `bf2fac72-133aa7bd.jpg` | Chỉnh sửa | duyệt đều | 140 s · 5,1% |
+| 5 · ban đêm | `c64d742b-b58c8bc3.jpg` | Chỉnh sửa | dẫn hướng 3 vùng | 123 s · 3,9% |
+
+Cả lô ở mục tiêu 5%: lỗi **33,0% → 3,9%**, tổng **1.022 s** (204 s/ảnh). So với một cách kiểm cho mọi ảnh: 1.040 s, lỗi 5,2%. Gán từ đầu toàn bộ: 1.583 s, lỗi 2,0%.
+
+**Gợi ý luồng demo với lô này:** mở lô → đọc "33% → 3,9%, rẻ hơn mà lỗi ít hơn cách cố định" → mở **ảnh 1** (bật Vùng nghi thiếu, thấy 8 vùng đánh số) → mở **ảnh 3** (Gán từ đầu: ảnh đêm, nhãn máy sót nhiều) → bấm **Gửi sang CVAT** (tạo 2 task: Chỉnh sửa 4 ảnh, Gán từ đầu 1 ảnh) → **Công việc** → **Mở trong CVAT**.
