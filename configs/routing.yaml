@@ -43,7 +43,11 @@ gate:
 # Tuning grids searched on estimator_val (tune-gate).
 tuning:
   quality_minimum_grid: [0.0, 0.7, 0.8, 0.85]
-  bad_probability_maximum_grid: [0.01, 0.02, 0.05, 0.1]
+  # Calibrated p_bad: with ~82% bad images (the 2% lowest scores are still 23% bad) the lowest
+  # scores can sit above 0.1, and a grid ending there leaves the accept mask empty at every
+  # point. The quality constraint (bound <= limit on >= minimum_accepted_for_bound images)
+  # still decides what is kept, so a wider grid never loosens the risk limit.
+  bad_probability_maximum_grid: [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4]
   expected_operations_maximum_grid: [2.0, 5.0, null]
   correction_margin_grid: [-5.0, 0.0, 5.0, 10.0]
   # Decision cuts of the predicted effort level (low_maximum, medium_maximum), chosen by quadratic

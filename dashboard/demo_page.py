@@ -28,7 +28,8 @@ DEFAULT_TIME_PROFILE_SECONDS: dict[str, float] = {
     "relabel": 2.5,
 }
 
-# Locked thresholds from tune-gate
+# Fallbacks only: the page reads the thresholds tune-gate / calibrate locked in
+# models/policy/locked_policy.json (see locked_accept_settings) and uses these when it is missing.
 EFFORT_LOW_MAXIMUM = 0.26
 EFFORT_MEDIUM_MAXIMUM = 0.41
 CRITICAL_MISS_THRESHOLD = 0.10
@@ -732,32 +733,119 @@ def build_work_summary_text(expected_errors: dict) -> str:
     return " · ".join(items)
 
 
-def effort_level_details(effort_index: float | None) -> tuple[str, str, str]:
+def locked_policy_path(root: Path | None) -> Path | None:
+    """models/policy/locked_policy.json: the configured models path, else <root>/models."""
+    try:
+        from alce.configuration import resolve_path
+
+        return resolve_path("models") / "policy" / "locked_policy.json"
+    except Exception:  # dashboard run without the package or paths.yaml
+        return None if root is None else root / "models" / "policy" / "locked_policy.json"
+
+
+def locked_accept_settings(root: Path | None = None) -> dict:
+    """Thresholds the page explains ACCEPT with, read from locked_policy.json on every call
+    (a newly locked policy shows without a restart). Keys: effort_low_maximum,
+    effort_medium_maximum, bad_probability_maximum, critical_miss_maximum, accept_kept
+    (None before calibrate) and accept_check (the calibrate record of the base model)."""
+    settings = {
+        "effort_low_maximum": EFFORT_LOW_MAXIMUM,
+        "effort_medium_maximum": EFFORT_MEDIUM_MAXIMUM,
+        "bad_probability_maximum": BAD_PROBABILITY_THRESHOLD,
+        "critical_miss_maximum": CRITICAL_MISS_THRESHOLD,
+        "accept_kept": None,
+        "accept_check": {},
+        "source": "default",
+    }
+    path = locked_policy_path(root)
+    if path is None or not path.is_file():
+        return settings
+    try:
+        locked = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return settings
+    policy = locked.get("policy") or {}
+    cuts = locked.get("effort_level_cuts") or {}
+    for key, value in (
+        ("effort_low_maximum", cuts.get("low_maximum")),
+        ("effort_medium_maximum", cuts.get("medium_maximum")),
+        ("bad_probability_maximum", policy.get("bad_probability_maximum")),
+        ("critical_miss_maximum", policy.get("critical_miss_probability_maximum")),
+    ):
+        number = safe_float(value)
+        if number is not None:
+            settings[key] = number
+    check = (locked.get("accept_checks") or {}).get("base") or {}
+    settings["accept_check"] = check
+    settings["accept_kept"] = bool(check["accept_kept"]) if "accept_kept" in check else None
+    if "policy" in locked and not policy.get("accept_enabled", True):
+        settings["accept_kept"] = False
+    settings["source"] = "locked_policy"
+    return settings
+
+
+def percent_text(value: float) -> str:
+    return f"{value * 100:.1f}".rstrip("0").rstrip(".") + "%"
+
+
+def effort_level_details(
+    effort_index: float | None, settings: dict | None = None
+) -> tuple[str, str, str]:
     """Return (level_label, bar_color, plain_sentence) for effort_index."""
+    settings = settings or locked_accept_settings()
     if effort_index is None:
         return "Chưa rõ", "#6B7280", "Chưa ước tính được khối lượng chỉnh sửa."
-    if effort_index <= EFFORT_LOW_MAXIMUM:
+    if effort_index <= settings["effort_low_maximum"]:
         return "Ít", "#16A34A", "Chỉ cần chỉnh nhẹ một vài khung."
-    if effort_index <= EFFORT_MEDIUM_MAXIMUM:
+    if effort_index <= settings["effort_medium_maximum"]:
         return "Vừa", "#D97706", "Cần sửa một số khung nhưng vẫn tận dụng được phần lớn."
     return "Nhiều", "#DC2626", "Cần chỉnh sửa rất nhiều khung trên ảnh."
+
+
+def accept_switched_off_reason(settings: dict) -> str | None:
+    """Plain sentence when ACCEPT is off for every image (calibrate check failed or not run)."""
+    accept_kept = settings.get("accept_kept")
+    if settings.get("source") != "locked_policy" or accept_kept is True:
+        return None
+    check = settings.get("accept_check") or {}
+    if accept_kept is None:
+        return (
+            "Chế độ giữ nguyên chưa được bật: chính sách chưa qua bước kiểm tra trên tập "
+            "hiệu chuẩn (calibrate), nên hệ thống không giữ nguyên ảnh nào."
+        )
+    accepted = check.get("accepted_count")
+    upper, limit = safe_float(check.get("upper_bound")), safe_float(check.get("limit"))
+    if not accepted:
+        detail = "trên tập hiệu chuẩn, ngưỡng đã chọn không giữ nguyên được ảnh nào"
+    elif upper is not None and limit is not None and upper > limit:
+        detail = (
+            f"trên tập hiệu chuẩn, tỉ lệ giữ nhầm ảnh có lỗi có thể lên tới "
+            f"{percent_text(upper)}, vượt giới hạn {percent_text(limit)}"
+        )
+    else:
+        detail = f"trên tập hiệu chuẩn chỉ có {accepted} ảnh được giữ, chưa đủ để kiểm chứng"
+    return f"Chế độ giữ nguyên đang tắt cho mọi ảnh: {detail}."
 
 
 def blocking_accept_reasons(
     bad_probability: float | None,
     critical_miss_probability: float | None,
     effort_index: float | None,
+    settings: dict | None = None,
 ) -> list[str]:
     """Return plain Vietnamese reasons explaining why ACCEPT was blocked."""
+    settings = settings or locked_accept_settings()
     reasons: list[str] = []
-    if (
-        critical_miss_probability is not None
-        and critical_miss_probability > CRITICAL_MISS_THRESHOLD
-    ):
-        reasons.append("Nguy cơ sót người trên 10%")
-    if bad_probability is not None and bad_probability > BAD_PROBABILITY_THRESHOLD:
-        reasons.append("Khả năng có lỗi trên 1%")
-    if effort_index is not None and effort_index > EFFORT_LOW_MAXIMUM:
+    switched_off = accept_switched_off_reason(settings)
+    if switched_off:
+        reasons.append(switched_off)
+    critical_maximum = settings["critical_miss_maximum"]
+    bad_maximum = settings["bad_probability_maximum"]
+    if critical_miss_probability is not None and critical_miss_probability > critical_maximum:
+        reasons.append(f"Nguy cơ sót người trên {percent_text(critical_maximum)}")
+    if bad_probability is not None and bad_probability > bad_maximum:
+        reasons.append(f"Khả năng có lỗi trên {percent_text(bad_maximum)}")
+    if effort_index is not None and effort_index > settings["effort_low_maximum"]:
         reasons.append("Khối lượng sửa không ở mức Ít")
     if not reasons:
         reasons.append("Chưa đủ điều kiện an toàn để giữ nguyên ảnh này.")
@@ -988,6 +1076,7 @@ def render_analysis_result(
         )
 
     route = str(answer.get("route", ""))
+    accept_settings = locked_accept_settings(root)
     bad_probability = safe_float(answer.get("p_bad"))
     critical_miss_probability = safe_float(answer.get("p_critical_miss"))
     effort_index = safe_float(answer.get("effort_index"))
@@ -1004,7 +1093,7 @@ def render_analysis_result(
 
     critical_miss_above_limit = (
         critical_miss_probability is not None
-        and critical_miss_probability > CRITICAL_MISS_THRESHOLD
+        and critical_miss_probability > accept_settings["critical_miss_maximum"]
     )
     critical_miss_sentence = (
         "Cần người kiểm tra kỹ các khung quanh người đi bộ."
@@ -1016,7 +1105,9 @@ def render_analysis_result(
     )
     critical_miss_color = "#DC2626" if critical_miss_above_limit else "#16A34A"
 
-    effort_label, effort_color, effort_sentence = effort_level_details(effort_index)
+    effort_label, effort_color, effort_sentence = effort_level_details(
+        effort_index, accept_settings
+    )
 
     expected_errors = answer.get("expected_errors")
     work_summary = build_work_summary_text(
@@ -1119,6 +1210,7 @@ def render_analysis_result(
                     bad_probability,
                     critical_miss_probability,
                     effort_index,
+                    accept_settings,
                 ):
                     st.markdown(f"- {reason_text}")
 
