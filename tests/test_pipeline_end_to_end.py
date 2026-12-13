@@ -197,6 +197,20 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
     decisions = parquet.read_table(root / "data" / "decisions" / "decisions_final_test.parquet")
     assert decisions.num_rows == 8
     assert "ACCEPT" not in set(decisions.column("route").to_pylist())
+    queue = pd.read_csv(root / "data" / "decisions" / "review_queue_final_test.csv")
+    assert sorted(queue["review_rank"]) == list(range(1, 9))
+    assert (root / "experiments" / "final_test" / "review_priority.csv").exists()
+
+    output = run(["slice-report", "--split", "calibration", "--minimum-images", "2"], root,
+                 monkeypatch)  # fmt: skip
+    assert "p_bad: overall" in output
+    assert (root / "experiments" / "calibration" / "slices_predictions_p_bad.csv").exists()
+    output = run(
+        ["workload", "--split", "final_test", "--check-batch-size", "4"], root, monkeypatch
+    )
+    workload = json.loads((root / "experiments" / "final_test" / "workload.json").read_text())
+    assert workload["total"]["images"] == 8 and workload["total"]["predicted_seconds"] > 0
+    assert "held-out batches of 4" in output
 
 
 def fake_jev_transport(url, headers, body, timeout):

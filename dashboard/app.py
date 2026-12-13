@@ -1608,8 +1608,46 @@ def show_slices(directory: Path) -> None:
     )
 
 
+def show_batch_workload(directory: Path, split: str) -> None:
+    path = existing(directory / "workload.json")
+    st.subheader("Cả lô tốn bao nhiêu công?")
+    if path is None:
+        st.info(f"Chưa có ước lượng. Chạy `alce workload --split {split}`.")
+        return
+    workload = json.loads(path.read_text(encoding="utf-8"))
+    total = workload["total"]
+    columns = st.columns(3)
+    columns[0].metric("Số ảnh", f"{total['images']:,}")
+    columns[1].metric("Dự đoán", f"{total['predicted_seconds'] / 3600:.1f} giờ")
+    if total.get("lower") is not None and total.get("upper") is not None:
+        columns[2].metric(
+            f"Khoảng {total.get('confidence', 0.9):.0%}",
+            f"{total['lower'] / 3600:.1f}–{total['upper'] / 3600:.1f} giờ",
+        )
+    by_route = pd.DataFrame(workload["by_route"])
+    if not by_route.empty:
+        by_route["route"] = by_route["route"].map(route_label)
+        by_route["predicted_seconds"] = by_route["predicted_seconds"] / 3600
+        st.dataframe(
+            by_route.rename(
+                columns={"route": "Hướng xử lý", "images": "Số ảnh",
+                         "predicted_seconds": "Giờ dự đoán"}
+            ),
+            hide_index=True,
+        )  # fmt: skip
+    check = workload.get("held_out_batch_check")
+    if check:
+        st.caption(
+            f"Kiểm tra trên các lô {check['batch_size']} ảnh của tập hiệu chỉnh: khoảng chứa "
+            f"tổng thật {check['coverage']:.0%} số lần (mục tiêu {check['confidence']:.0%}), "
+            f"sai số trung vị {check['median_relative_error']:.1%}. Giây mô phỏng, chưa phải "
+            "thời gian đo trên người."
+        )
+
+
 def show_review_page(data_directory: Path, experiments_directory: Path, split: str) -> None:
     st.title(PAGES["review"])
+    show_batch_workload(experiments_directory / split, split)
     show_review_queue(data_directory, split)
     show_review_priority_evidence(experiments_directory / split)
     show_slices(experiments_directory / split)

@@ -2882,6 +2882,88 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
 # --- 9. decisions and CVAT -----------------------------------------------------------------------
 
 
+def routed_estimates(locked: dict, split: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """Estimates of a split with the locked policy's routes (no GT)."""
+    from alce.routing.gate import RuleGate
+    from alce.routing.policy import locked_routing_policy
+
+    gate = RuleGate(**locked["gate"]) if locked.get("fusion_enabled") else None
+    estimates = combined_estimates(locked["variant"], split, gate).reset_index(drop=True)
+    routes = locked_routing_policy(locked).decide(estimates)["route"].to_numpy(object)
+    return estimates, routes
+
+
+@app.command("workload")
+def workload_command(
+    split: str = "final_test",
+    calibration_split: str = "calibration",
+    confidence: float = 0.9,
+    check_batch_size: int = typer.Option(
+        100, help="batch size of the held-out coverage check on the calibration split"
+    ),
+) -> None:
+    """Predicted annotation seconds of a batch (a split), per route, with an interval from
+    calibration residuals. GT is read only on the calibration split."""
+    from alce.evaluation.metrics import per_image_route_costs
+    from alce.evaluation.workload import (
+        batch_coverage_check,
+        batch_total_interval,
+        predicted_route_seconds,
+    )
+    from alce.simulator.cost import load_false_acceptance_penalty, load_quick_review
+
+    if calibration_split == "final_test":
+        stop("residuals must come from a calibration split, not final_test")
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    quick_review, penalty = load_quick_review(), load_false_acceptance_penalty()
+    calibration, calibration_routes = routed_estimates(locked, calibration_split)
+    calibration_targets = aligned(calibration, read_table(data_path("targets", "targets.parquet")))
+    calibration_predicted = predicted_route_seconds(
+        calibration, calibration_routes, quick_review, penalty
+    )
+    calibration_actual = per_image_route_costs(calibration_routes, calibration_targets)
+    residuals = calibration_actual - calibration_predicted
+    check = None
+    if check_batch_size < len(calibration):
+        check = batch_coverage_check(
+            calibration_predicted, calibration_actual, check_batch_size, confidence
+        )
+    estimates, routes = routed_estimates(locked, split)
+    predicted = predicted_route_seconds(estimates, routes, quick_review, penalty)
+    total = batch_total_interval(predicted, residuals, confidence)
+    by_route = (
+        pd.DataFrame({"route": routes, "seconds": predicted})
+        .groupby("route")["seconds"]
+        .agg(images="size", predicted_seconds="sum")
+        .reset_index()
+    )
+    summary = {
+        "split": split,
+        "variant": locked["variant"],
+        "calibration_split": calibration_split,
+        "total": total,
+        "by_route": json.loads(by_route.to_json(orient="records")),
+        "calibration_bias_seconds_per_image": float(residuals.mean()),
+        "held_out_batch_check": check,
+        "disclaimer": "Simulated seconds from GT-derived operations, not human annotation time",
+    }
+    output = experiment_path(split)
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(summary, output / "workload.json")
+    hours = {key: total[key] / 3600 for key in ("predicted_seconds", "lower", "upper")}
+    typer.echo(
+        f"{split}: {total['images']} images, predicted {hours['predicted_seconds']:.1f} h "
+        f"({confidence:.0%} interval {hours['lower']:.1f}-{hours['upper']:.1f} h)"
+    )
+    typer.echo(by_route.to_string(index=False))
+    if check is not None:
+        typer.echo(
+            f"held-out batches of {check_batch_size}: interval covers the simulated total "
+            f"{check['coverage']:.0%} of the time (target {confidence:.0%}), median error "
+            f"{check['median_relative_error']:.1%}"
+        )
+
+
 @app.command("slice-report")
 def slice_report_command(
     split: str = "calibration",
