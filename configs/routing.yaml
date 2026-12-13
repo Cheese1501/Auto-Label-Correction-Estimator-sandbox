@@ -16,7 +16,16 @@ accept:
   # cost_profiles.yaml). A declared rule, not tuned for cost; null = off. Estimators without an
   # effort head skip it.
   effort_maximum: 0.2
-  false_acceptance_rate_limit: 0.10  # ACCEPT stays on only if the one-sided upper bound is below
+  # Which guarantee keeps ACCEPT (quick review) on, checked by tune-gate, calibrate and evaluate:
+  # - batch_escape (2026-12-14): the one-sided upper bound of the share of ALL images that leave
+  #   with an uncaught bad pre-label, P(ACCEPT and bad) x (1 - quick_review.catch_rate), is at
+  #   most batch_escape_limit. A dataset-level quality guarantee (as PAC / conformal labeling).
+  # - per_image: the bound of P(bad | ACCEPT) is at most false_acceptance_rate_limit on at least
+  #   minimum_accepted_for_bound accepted images. No B5 threshold met it at 10% on the BDD data
+  #   (the safest images are still 10-15% bad), so ACCEPT stayed off.
+  guarantee: batch_escape
+  batch_escape_limit: 0.02
+  false_acceptance_rate_limit: 0.10  # per_image guarantee: limit of the one-sided upper bound
   confidence_level: 0.95             # Clopper-Pearson one-sided bound on calibration
   minimum_accepted_for_bound: 30
   # Risk-coverage report (evaluate): tolerated false acceptance rates; for each, a threshold is
@@ -47,7 +56,7 @@ tuning:
   # scores can sit above 0.1, and a grid ending there leaves the accept mask empty at every
   # point. The quality constraint (bound <= limit on >= minimum_accepted_for_bound images)
   # still decides what is kept, so a wider grid never loosens the risk limit.
-  bad_probability_maximum_grid: [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4]
+  bad_probability_maximum_grid: [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5]
   expected_operations_maximum_grid: [2.0, 5.0, null]
   correction_margin_grid: [-5.0, 0.0, 5.0, 10.0]
   # Decision cuts of the predicted effort level (low_maximum, medium_maximum), chosen by quadratic

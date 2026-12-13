@@ -80,3 +80,26 @@ Tập `estimator_val`: 3.972 ảnh. Phần dư lấy từ tập calibration.
 3. Chạy pilot để đo 3 tham số duyệt nhanh và số giây từng thao tác.
 4. Trưởng nhóm duyệt việc chuyển sang B5c, vì B5c phát hiện sót người tốt hơn B5.
 5. Nới khoảng ước lượng công cho lô lớn.
+
+## 9. Bổ sung: luật giới hạn lỗi theo lô (`batch_escape`, 2%)
+- **Luật:** cận trên 95% của tỉ lệ ảnh **trong cả lô** còn lỗi nặng hoặc sót người mà người duyệt nhanh không bắt được phải ≤ 2%.
+- **Cách chọn và kiểm:** ngưỡng chọn trên `estimator_val`, kiểm và đánh giá trên `calibration`.
+- **Kết quả trên tập calibration (3.926 ảnh):**
+
+| | Duyệt nhanh | Ảnh lọt lỗi / cả lô (cận 95%) | Vật nặng lọt / tổng vật | Tiết kiệm so với luôn sửa (khoảng 95%) | So với B2b |
+|---|---|---|---|---|---|
+| B5 | 10,6% | 1,4% (1,7%) | 0,11% | **2,6%** [2,1; 3,1] | 2,0% [1,5; 2,5] |
+| B5c | 12,8% | 1,4% (1,7%) | 0,12% | **3,9%** [3,3; 4,6] | 3,3% [2,7; 4,0] |
+| Oracle | 46% | 0 | 0 | 33,8% | |
+
+- **Luật "effort dự đoán phải Low" (đang bật) làm giảm mức tiết kiệm:**
+  - Bỏ luật này: B5c tiết kiệm **5,7%**, B5 tiết kiệm 4,7%, vẫn đạt ngân sách 2%.
+  - Nới ngưỡng effort lên 0,35: B5c 5,2%, B5 3,6%.
+  - Chưa áp dụng, vì đây là luật thiết kế của retake và cần trưởng nhóm duyệt.
+- **Lưu ý khi đọc số:**
+  - Đây vẫn là số trên `calibration`, cũng là tập dùng để kiểm luật bảo đảm. Con số báo cáo cuối phải lấy từ `final_test`, chạy đúng một lần.
+  - Tỉ lệ người duyệt bắt được lỗi (30%) vẫn là giả định, chờ pilot đo lại.
+- **Mô hình phân biệt tốt hơn:** B8 "second opinion" (YOLO chạy lại ở 1280 px, notebook `alce-second-opinion`, nhánh `sandbox-cheese`) đã có kết quả out-of-fold trên `estimator_train`:
+  - AUROC lỗi tăng 0,011, AUROC sót người tăng 0,038;
+  - trong 50 ảnh an toàn nhất, tỉ lệ ảnh lỗi giảm từ 20% xuống 10% (theo định nghĩa lỗi cũ).
+  - Chưa ghép với B5c, và chưa chạy theo luật mới.
