@@ -91,10 +91,3 @@ Không dán token/khóa API vào chat.
 | `skip B7_dinov3_dense: missing feature groups` | Lần trích đặc trưng không có phần dense | Bình thường; B4–B6 vẫn chạy |
 | Ô `alce config paths` lỗi | Cài thư viện thất bại | Thêm ô `print(install_log)`, gửi lỗi cho Claude |
 | Phiên dừng ở 12 giờ | Quá giới hạn Kaggle | Chạy từng biến thể: `VARIANTS = "B6_dinov3_global"` rồi lần sau biến thể khác |
-
-## Thêm: biến thể B8 (ý kiến thứ hai 1280 px)
-
-Nếu đã chạy `alce-second-opinion` (xem `README_second_opinion.md`), gắn output của nó làm **input thứ
-ba** và đặt `VARIANTS = "B5_operation,B8_second_opinion"`. Notebook tự nối đặc trưng mới và ô "B8 vs
-B5" in kết luận so sánh (`decision`). Không gắn input này thì B8 được bỏ qua, các biến thể khác chạy
-như cũ.

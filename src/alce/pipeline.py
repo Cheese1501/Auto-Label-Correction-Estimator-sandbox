@@ -78,34 +78,6 @@ def experiment_path(*parts: str) -> Path:
     return resolve_path("experiments").joinpath(*parts)
 
 
-def read_targets() -> pd.DataFrame:
-    """targets.parquet, stopping when it was built with another cost profile than the default."""
-    from alce.simulator.cost import cost_profile_mismatch
-
-    targets = read_table(data_path("targets", "targets.parquet"))
-    if "cost_profile" in targets:
-        expected = str(load_configuration("cost_profiles")["default_profile"])
-        message = cost_profile_mismatch(targets["cost_profile"].unique(), expected, "targets")
-        if message:
-            stop(message)
-    return targets
-
-
-def load_estimator(path: Path):
-    """A fitted ImageEstimator, stopping when it was trained with another cost profile."""
-    from alce.estimators.estimator import ImageEstimator
-    from alce.simulator.cost import cost_profile_mismatch
-
-    estimator = ImageEstimator.load(path)
-    expected = str(load_configuration("cost_profiles")["default_profile"])
-    message = cost_profile_mismatch(
-        [estimator.training_profile.name], expected, f"estimator {Path(path).parent.name}"
-    )
-    if message:
-        stop(message)
-    return estimator
-
-
 def read_table(path: Path) -> pd.DataFrame:
     if not Path(path).exists():
         raise typer.BadParameter(f"{path} is missing: run the earlier stage first")
@@ -409,68 +381,6 @@ def predict_detector_command(
         typer.echo(f"{split_name}: {len(rows)} images predicted")
 
 
-@app.command("predict-second-opinion")
-def predict_second_opinion_command(
-    splits: str = ",".join(ESTIMATOR_SPLITS),
-    shard: ShardOption = "1/1",
-    device: DeviceOption = "0",
-) -> None:
-    """The same detector at the second-opinion input size (1280 px) -> resumable parts in
-    data/predictions_second_opinion/<split>/ (features only, never a pre-label)."""
-    from dataclasses import replace
-
-    from alce.detectors.infer import PredictionSettings, run_detector
-    from alce.features.second_opinion import SecondOpinionSettings
-
-    second = SecondOpinionSettings.from_configuration()
-    settings = replace(
-        PredictionSettings.from_configuration(),
-        image_size=second.image_size,
-        batch_size=second.batch_size,
-        store_confidence_threshold=second.store_confidence_threshold,
-        rows_per_part=second.rows_per_part,
-    )
-    manifest = load_manifest()
-    shard_index, shard_count = parse_shard(shard)
-    for split_name in parse_splits(splits):
-        rows = shard_rows(manifest[manifest["split"] == split_name], shard)
-        run_detector(
-            resolve_path("detector_weights"),
-            [Path(path) for path in rows["path"]],
-            settings,
-            data_path("predictions_second_opinion", split_name),
-            device=device,
-            part_prefix=f"shard{shard_index}of{shard_count}",
-            show_progress=True,
-        )
-        typer.echo(f"{split_name}: {len(rows)} images at {second.image_size} px")
-
-
-@app.command("extract-second-opinion-features")
-def extract_second_opinion_features_command(splits: str = ",".join(ESTIMATOR_SPLITS)) -> None:
-    """Second-opinion features (1280 px run vs the 640 px pre-label) -> resumable parts in
-    data/features_second_opinion/<split>/; merged into the split features when present."""
-    from alce.detectors.infer import read_parts
-    from alce.features.extract import extract_second_opinion_features
-    from alce.features.second_opinion import SecondOpinionSettings
-
-    settings = SecondOpinionSettings.from_configuration()
-    threshold = float(load_configuration("detector")["predict"]["prelabel_confidence_threshold"])
-    manifest = load_manifest()
-    for split_name in parse_splits(splits):
-        image_ids = manifest.loc[manifest["split"] == split_name, "image_id"]
-        extract_second_opinion_features(
-            image_ids,
-            load_predictions(split_name),
-            read_parts(data_path("predictions_second_opinion", split_name)),
-            threshold,
-            settings,
-            data_path("features_second_opinion", split_name),
-            show_progress=True,
-        )
-        typer.echo(f"{split_name}: second-opinion features for {len(image_ids)} images")
-
-
 # --- 3. targets ----------------------------------------------------------------------------------
 
 
@@ -575,7 +485,7 @@ def build_controlled_sets_command(
         else list(configuration["corruption"]["kinds"])
     )
     levels = [float(level) for level in configuration["corruption"]["levels"]]
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     if "effort" not in targets.columns:
         stop("targets.parquet predates the effort index: run `alce build-targets` again")
     manifest = load_manifest()
@@ -674,12 +584,6 @@ def load_split_features(split_name: str) -> pd.DataFrame:
     frame = pd.concat(frames, ignore_index=True).sort_values("image_id").reset_index(drop=True)
     if frame["image_id"].duplicated().any():
         raise ValueError(f"duplicated images across feature shards of {split_name}")
-    second_opinion = data_path("features_second_opinion", split_name)
-    if second_opinion.is_dir() and any(second_opinion.glob("part-*.parquet")):
-        extra = read_features(second_opinion).drop(columns=["feature_version"])
-        if set(extra["image_id"]) != set(frame["image_id"]):
-            raise ValueError(f"second-opinion features of {split_name} do not match its images")
-        frame = frame.merge(extra, on="image_id", how="left", validate="one_to_one")
     return frame
 
 
@@ -753,7 +657,7 @@ def train_estimator_command(
     settings = LightGBMSettings.from_configuration()
     profile = load_cost_profile()
     manifest = load_manifest()
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     if not has_effort_targets(targets):
         stop("targets.parquet has no effort / effort_level (schema < 3.1): run build-targets")
     train_features, train_targets, train_manifest = estimator_inputs(
@@ -841,19 +745,18 @@ def retake_report_command(
 ) -> None:
     """Retake checks of the effort index: good / bad AUROC and crowding of E against the old
     costs, predicted effort levels, and the seconds the tau_manual rule costs. Offline only."""
+    from alce.estimators.estimator import ImageEstimator
     from alce.evaluation.retake_report import (
         crowding_at_fixed_damage,
         crowding_on_good_images,
         good_bad_separation,
         manual_rule_cost,
-        predicted_score_columns,
-        with_predicted_scores,
     )
     from alce.routing.policy import RoutingPolicy
 
     if split == "final_test":
         typer.echo("final_test: run once, with the locked protocol")
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     if "effort" not in targets:
         stop("targets.parquet predates the effort index: run `alce build-targets` again")
     split_ids = load_manifest().query("split == @split")["image_id"]
@@ -878,21 +781,13 @@ def retake_report_command(
         aligned_targets = aligned(estimates, targets)
         if estimates["effort"].notna().all():
             report["predicted"] = effort_metrics(aligned_targets, estimates)
-            # the same good / bad and crowding checks on the model's outputs (not the formula)
-            scored = with_predicted_scores(aligned_targets, estimates)
-            report["predicted_scores"] = {
-                "good_bad_separation": good_bad_separation(
-                    scored, good_f1, bad_f1, predicted_score_columns
-                ),
-                "crowding": crowding_on_good_images(scored, good_f1, seed, predicted_score_columns),
-            }
             cuts = locked_effort_cuts()
             if cuts is not None:
                 report["predicted_with_locked_cuts"] = {
                     "cuts": list(cuts),
                     **effort_metrics(aligned_targets, estimates, cuts),
                 }
-            estimator = load_estimator(directory / "estimator.pkl")
+            estimator = ImageEstimator.load(directory / "estimator.pkl")
             accept = load_configuration("routing")["accept"]
             policy = RoutingPolicy.from_configuration(
                 ood_threshold=estimator.preprocessor.ood_threshold(float(accept["ood_quantile"]))
@@ -922,42 +817,6 @@ def retake_report_command(
             typer.echo(f"{variant} has no effort head: retrain it on the new targets")
     write_json(report, experiment_path(f"retake_report_{split}_{variant}.json"))
     typer.echo(json.dumps(report, indent=1, default=_json_default))
-
-
-@app.command("compare-variants")
-def compare_variants_command(
-    candidate: str = "B8_second_opinion",
-    baseline: str = "B5_operation",
-    rows: Annotated[
-        str, typer.Option(help="out_of_fold (estimator_train, default) | estimator_val")
-    ] = "out_of_fold",
-    resamples: int = 1000,
-) -> None:
-    """Paired group-bootstrap comparison of two trained variants with the decision rule fixed
-    in evaluation/variant_comparison.py. Never on final_test."""
-    from alce.evaluation.variant_comparison import compare_variants
-
-    if rows not in ("out_of_fold", "estimator_val"):
-        raise typer.BadParameter("rows must be out_of_fold or estimator_val")
-    file_name = (
-        "out_of_fold_estimator_train.parquet"
-        if rows == "out_of_fold"
-        else "predictions_estimator_val.parquet"
-    )
-    first = read_table(model_path("estimator", baseline, file_name))
-    second = read_table(model_path("estimator", candidate, file_name))
-    if set(first["image_id"]) != set(second["image_id"]):
-        stop(f"{baseline} and {candidate} predicted different images: train both again")
-    first = first.sort_values("image_id").reset_index(drop=True)
-    second = second.sort_values("image_id").reset_index(drop=True)
-    targets = aligned(first, read_targets())
-    groups = aligned(first, load_manifest())["group_id"]
-    result = compare_variants(
-        targets, first, second, groups, resamples, int(load_configuration("estimator")["seed"])
-    )
-    result |= {"baseline_variant": baseline, "candidate_variant": candidate, "rows": rows}
-    write_json(result, experiment_path(f"compare_{candidate}_vs_{baseline}_{rows}.json"))
-    typer.echo(json.dumps(result, indent=1, default=_json_default))
 
 
 # --- 6. Jev and fusion ---------------------------------------------------------------------------
@@ -1195,7 +1054,7 @@ def openjev_pilot_report_command(
     records = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
     judgments = pd.DataFrame(records)
     successful = judgments[judgments["status"] == "ok"].drop_duplicates("image_id", keep="last")
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     predictions_path = model_path("estimator", variant, f"predictions_{split}.parquet")
     base = read_table(predictions_path) if predictions_path.exists() else None
     report = openjev_signal(successful, targets, base)
@@ -1220,7 +1079,7 @@ def openjev_decision_pairs(split: str, max_images: int | None, seed: int) -> pd.
     if max_images is not None:
         keep = set(pilot_image_selection(features["image_id"], max_images, seed))
         features = features[features["image_id"].isin(keep)]
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     return decision_pairs(features, targets).reset_index(drop=True)
 
 
@@ -1318,7 +1177,7 @@ def openjev_decision_stacking_command(
     report = decision_stacking(
         read_table(model_path("openjev_decision", run_name, f"predictions_{split}.parquet")),
         read_table(model_path("estimator", variant, f"predictions_{split}.parquet")),
-        read_targets(),
+        read_table(data_path("targets", "targets.parquet")),
         folds=folds,
         repeats=repeats,
     )
@@ -1375,7 +1234,7 @@ def build_openjev_decision_variant_command(
     result = decision_variant_predictions(
         base,
         scores,
-        read_targets(),
+        read_table(data_path("targets", "targets.parquet")),
         feature_set=feature_set,
         low_maximum=parameters.low_maximum,
         medium_maximum=parameters.medium_maximum,
@@ -1413,7 +1272,7 @@ def openjev_decision_report_command(
 
     variant = variant or load_configuration("estimator")["proposed_variant"]
     scores = read_table(model_path("openjev_decision", run_name, f"predictions_{split}.parquet"))
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     base = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
     frame = scores.merge(targets, on="image_id").merge(
         base[["image_id", "p_bad", "p_critical_miss", "effort", "effort_level"]].rename(
@@ -1535,7 +1394,7 @@ def train_fusion_command(
     fusion_settings = load_configuration("estimator")["fusion"]
     _, groups = variant_settings(variant)
     manifest = load_manifest()
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     features = load_split_features("estimator_train")
     out_of_fold = read_table(
         model_path("estimator", variant, "out_of_fold_estimator_train.parquet")
@@ -1609,6 +1468,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     total simulated cost under the quality constraint; lock them in locked_policy.json."""
     from itertools import product
 
+    from alce.estimators.estimator import ImageEstimator
     from alce.evaluation.metrics import policy_outcome
     from alce.evaluation.policy_replay import meets_quality_constraint
     from alce.routing.gate import RuleGate
@@ -1619,10 +1479,10 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     variant = variant or load_configuration("estimator")["proposed_variant"]
     routing = load_configuration("routing")
     tuning, accept = routing["tuning"], routing["accept"]
-    estimator = load_estimator(model_path("estimator", variant, "estimator.pkl"))
+    estimator = ImageEstimator.load(model_path("estimator", variant, "estimator.pkl"))
     ood_policy = estimator.preprocessor.ood_threshold(float(accept["ood_quantile"]))
     ood_gate = estimator.preprocessor.ood_threshold(float(routing["gate"]["ood_quantile"]))
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     has_fusion = model_path("fusion", variant, f"fused_{split}.parquet").exists()
     call_rates = tuning["maximum_call_rate_grid"] if has_fusion else [0.0]
     limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
@@ -1694,6 +1554,7 @@ def calibrated_effort_interval(base: pd.DataFrame, observed_effort, features, co
 def calibrate(variant: str = "", split: str = "calibration") -> None:
     """After locking: CQR interval of Delta on the calibration split, and the one-sided false
     acceptance bound of the locked policy; ACCEPT is switched off if the bound is too high."""
+    from alce.estimators.estimator import ImageEstimator
     from alce.estimators.uncertainty import fit_conformal_interval
     from alce.routing.gate import RuleGate
     from alce.routing.policy import RoutingPolicy, accept_risk_check
@@ -1703,9 +1564,9 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
     locked_path = model_path("policy", "locked_policy.json")
     locked = json.loads(locked_path.read_text(encoding="utf-8"))
     variant = variant or locked["variant"]
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     estimator_path = model_path("estimator", variant, "estimator.pkl")
-    estimator = load_estimator(estimator_path)
+    estimator = ImageEstimator.load(estimator_path)
     base = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
     observed = aligned(base, targets)["proxy_delta"]
     coverage = estimator.settings.interval_coverage
@@ -1803,7 +1664,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     accept = load_configuration("routing")["accept"]
     limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
     manifest = load_manifest()
-    targets = read_targets()
+    targets = read_table(data_path("targets", "targets.parquet"))
     features = load_split_features(split)
     split_targets = aligned(features, targets)
     split_manifest = aligned(features, manifest)
@@ -2086,6 +1947,7 @@ def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:
     compute_log.jsonl, estimator inference time per image, Jev calls on this split."""
     import time
 
+    from alce.estimators.estimator import ImageEstimator
     from alce.judges.cache import usage_summary
 
     stage_seconds: dict[str, float] = {}
@@ -2094,7 +1956,7 @@ def compute_summary(variant: str, split: str, features: pd.DataFrame) -> dict:
             stage_seconds[entry["command"]] = stage_seconds.get(entry["command"], 0.0) + float(
                 entry["seconds"]
             )
-    estimator = load_estimator(model_path("estimator", variant, "estimator.pkl"))
+    estimator = ImageEstimator.load(model_path("estimator", variant, "estimator.pkl"))
     start = time.perf_counter()
     estimator.predict(features)
     estimator_seconds = time.perf_counter() - start
@@ -2140,7 +2002,7 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
         raise typer.BadParameter("sensitivity re-costs expected counts: operation variants only")
     configuration = load_configuration("cost_profiles")["sensitivity"]
     estimates = read_table(model_path("estimator", variant, f"predictions_{split}.parquet"))
-    targets = aligned(estimates, read_targets())
+    targets = aligned(estimates, read_table(data_path("targets", "targets.parquet")))
     policy = locked_routing_policy(locked)
     profiles = sample_profiles(
         load_cost_profile(configuration["lower_profile"]),

@@ -1007,7 +1007,6 @@ def research_report(data: ResearchData) -> dict:
                 }
                 for key, label in [
                     ("fast", "Fast"),
-                    ("literature_v2", "Literature (default)"),
                     ("base_v1", "Standard"),
                     ("careful", "Careful"),
                 ]

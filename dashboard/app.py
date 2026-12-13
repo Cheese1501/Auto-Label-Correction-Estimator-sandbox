@@ -59,12 +59,7 @@ BATCH_WORKFLOWS = {
     "alce": "Phân luồng bằng ALCE",
     "always_correct": "Đối chứng · luôn kiểm tra và sửa",
 }
-PROFILE_LABELS = {
-    "literature_v2": "Theo tài liệu (mặc định)",
-    "base_v1": "Tiêu chuẩn",
-    "fast": "Thao tác nhanh",
-    "careful": "Cẩn thận",
-}
+PROFILE_LABELS = {"base_v1": "Tiêu chuẩn", "fast": "Thao tác nhanh", "careful": "Cẩn thận"}
 OPERATION_LABELS = {
     "add": "Thêm khung bị sót",
     "delete": "Xóa khung thừa",
