@@ -20,6 +20,7 @@ import io
 import json
 import math
 import os
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,6 +45,7 @@ from alce.configuration import load_configuration, resolve_path
 from alce.data.schema import BDD_CLASSES, ROUTES
 
 API_URL = os.environ.get("ALCE_API_URL", "http://127.0.0.1:8000").rstrip("/")
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 MAXIMUM_UPLOAD_BYTES = 25 * 1024 * 1024  # same limit as the API
 SAMPLE_IMAGE_LIMIT = 300
 DEMO_IMAGE_COUNT = 6
@@ -80,6 +82,10 @@ CLASS_LABELS = {
 }
 BOX_COLOR = "#F59E0B"  # amber outline, visible on day and night road scenes
 PAGES = {
+    "demo": "Phân tích ảnh + CVAT",
+    "retake": "Số liệu: Retake trước và sau",
+    "results": "Số liệu: Kết quả mô hình",
+    "evidence": "Số liệu: Cách tính & dẫn chứng",
     "batch": "Lô gán nhãn",
     "analysis": "Kiểm tra ảnh",
     "history": "Ảnh đã phân tích",
@@ -1482,13 +1488,22 @@ def show_batch(data_directory: Path, experiments_directory: Path) -> None:
         show_bdd_demo(data_directory, experiments_directory)
 
 
+def load_demo_module():
+    dashboard_directory = str(Path(__file__).resolve().parent)
+    if dashboard_directory not in sys.path:
+        sys.path.insert(0, dashboard_directory)
+    import demo_page
+
+    return demo_page
+
+
 # ---------------------------------------------------------------- layout
 st.set_page_config(page_title="ALCE · Lô gán nhãn", layout="wide")
 st.markdown(STYLES, unsafe_allow_html=True)
 data, experiments = resolve_path("data"), resolve_path("experiments")
 st.sidebar.markdown("### ALCE")
 st.sidebar.caption("Kiểm tra nhãn ảnh giao thông")
-page = st.session_state.setdefault("active_page", "batch")
+page = st.session_state.setdefault("active_page", "demo")
 
 
 def select_page(page_id: str) -> None:
@@ -1506,14 +1521,22 @@ with st.sidebar.container(key="page_navigation"):
             args=(page_id,),
         )
 split = "final_test"
-if page not in ("analysis", "batch"):
+if page not in ("demo", "retake", "results", "evidence", "analysis", "batch"):
     split = st.sidebar.selectbox(
         "Tập dữ liệu", list(SPLIT_LABELS), format_func=SPLIT_LABELS.__getitem__
     )
 decisions_path = existing(data / "decisions" / f"decisions_{split}.parquet")
 results_path = existing(experiments / split / "policy_results.csv")
 
-if page == "analysis":
+if page == "demo":
+    load_demo_module().show_demo_page(API_URL, REPOSITORY_ROOT)
+elif page == "retake":
+    load_demo_module().show_retake_page(REPOSITORY_ROOT)
+elif page == "results":
+    load_demo_module().show_results_page(REPOSITORY_ROOT)
+elif page == "evidence":
+    load_demo_module().show_evidence_page(REPOSITORY_ROOT)
+elif page == "analysis":
     show_analysis_page(data)
 elif page == "overview":
     show_overview(decisions_path, results_path, split)

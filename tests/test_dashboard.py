@@ -140,6 +140,7 @@ def test_demo_opens_sample_batch_and_compares_to_ground_truth(dashboard_environm
 
     monkeypatch.setattr(uploaded_batch, "send_batch_to_cvat", capture_sample_batch)
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
+    application.sidebar.button(key="navigate_batch").click().run()
     assert not application.exception, [item.value for item in application.exception]
     assert application.title[0].value == "Lô gán nhãn"
     assert application.sidebar.button(key="navigate_batch").proto.type == "primary"
@@ -191,6 +192,7 @@ def test_uploaded_batch_saves_multiple_results_and_reuses_cvat_tasks(
     image_directory = Path(__file__).parent / "fixtures" / "bdd" / "images"
     images = sorted(image_directory.glob("*.jpg"))[:2]
     application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
+    application.sidebar.button(key="navigate_batch").click().run()
     application.button_group(key="batch_view").set_value("upload").run()
     application.selectbox[0].set_value("always_correct")
     application.file_uploader(key="batch_uploads").set_value(
@@ -226,3 +228,52 @@ def test_uploaded_batch_saves_multiple_results_and_reuses_cvat_tasks(
     next(button for button in application.button if button.label == "Lưu kết quả").click().run()
     assert not application.exception and not application.error
     assert uploaded_batch.read_batch(directory)["review"]["first_pass"] == 1
+
+
+DEMO_PAGES = (
+    ("demo", "Hệ thống tự đánh giá nhãn ảnh"),
+    ("retake", "Retake: trước và sau"),
+    ("results", "Kết quả mô hình"),
+    ("evidence", "Cách tính & dẫn chứng"),
+)
+
+
+@pytest.mark.parametrize(("page_id", "title"), DEMO_PAGES)
+def test_presentation_pages_render(dashboard_environment, page_id, title):
+    """The demo opens first; the reference pages render with or without data/demo/*.json."""
+    application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60)
+    application.run()
+    if page_id != "demo":
+        application.sidebar.button(key=f"navigate_{page_id}").click().run()
+    assert not application.exception, [item.value for item in application.exception]
+    assert application.title[0].value == title
+
+
+def test_demo_page_analyses_a_sample_and_sends_it_to_cvat(dashboard_environment, monkeypatch):
+    """Analyse a sample through the API, then hand it to a fake CVAT: one routed image, no GT."""
+    from alce.annotation import uploaded_batch
+
+    sent = []
+
+    def fake_send_batch_to_cvat(directory, sandbox=False):
+        batch = uploaded_batch.read_batch(directory)
+        sent.append(batch)
+        return {
+            "url": "http://cvat.test",
+            "images": [{"image_id": "image_000001", "task_id": 7, "job_id": 11}],
+        }
+
+    monkeypatch.setattr(uploaded_batch, "send_batch_to_cvat", fake_send_batch_to_cvat)
+    application = streamlit_testing.AppTest.from_file(DASHBOARD, default_timeout=60).run()
+    next(button for button in application.button if button.label == "Chọn ảnh này").click().run()
+    next(button for button in application.button if button.label == "Phân tích ảnh").click().run()
+    assert not application.exception, [item.value for item in application.exception]
+    send = [button for button in application.button if button.label == "Gửi ảnh này sang CVAT"]
+    if not send:  # an ACCEPT answer is never sent to CVAT
+        return
+    send[0].click().run()
+    assert not application.exception, [item.value for item in application.exception]
+    assert len(sent) == 1
+    image = sent[0]["images"][0]
+    assert image["answer"]["route"] in ("CORRECTION", "MANUAL")
+    assert not {"n_add", "oracle_route", "proxy_corr"} & set(image["answer"])
