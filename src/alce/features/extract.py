@@ -30,6 +30,7 @@ FEATURE_GROUPS = (
     "dinov3_global",
     "dinov3_dense",
     "second_opinion",  # 1280 px YOLO run vs the 640 px pre-label (features/second_opinion.py)
+    "flip_opinion",  # mirrored-image YOLO run vs the pre-label (same module, TTA)
     "metadata",
     "base",  # out-of-fold base estimator outputs (fusion only)
     "jev",  # normalized Jev judgments (fusion only)
@@ -243,7 +244,10 @@ def extract_second_opinion_features(
     output_directory = Path(output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
     image_ids = sorted(image_ids)
-    version = f"{SECOND_OPINION_FEATURE_VERSION}+{settings.image_size}+{prelabel_threshold:g}"
+    version = (
+        f"{SECOND_OPINION_FEATURE_VERSION}+{settings.group}+{settings.image_size}"
+        f"+{'flip' if settings.horizontal_flip else 'plain'}+{prelabel_threshold:g}"
+    )
     part_files = []
     for part_index, start in enumerate(range(0, len(image_ids), settings.rows_per_part)):
         part_file = output_directory / f"part-{part_index:05d}.parquet"

@@ -88,6 +88,24 @@ def prediction_rows(
     )
 
 
+def unflip_boxes(boxes_xyxy, image_width: float) -> np.ndarray:
+    """Boxes predicted on a horizontally flipped image, mapped back to the original image."""
+    boxes = np.asarray(boxes_xyxy, dtype=np.float64).reshape(-1, 4).copy()
+    left = image_width - boxes[:, 2]
+    right = image_width - boxes[:, 0]
+    boxes[:, 0], boxes[:, 2] = left, right
+    return boxes
+
+
+def flipped_bgr_image(path: Path) -> np.ndarray:
+    """The image mirrored left-right, as the BGR array Ultralytics expects for numpy input."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        rgb = np.asarray(image.convert("RGB"))
+    return np.ascontiguousarray(rgb[:, ::-1, ::-1])
+
+
 def to_predictions_table(frame: pd.DataFrame) -> pa.Table:
     frame = frame.reindex(columns=PREDICTIONS_SCHEMA.names)
     return pa.Table.from_pandas(frame, schema=PREDICTIONS_SCHEMA, preserve_index=False)
@@ -121,18 +139,30 @@ class YoloDetector:
     """Fine-tuned YOLO26s -> prediction rows, with the stored settings of `predict-detector`.
     `run_detector` and the serving API both call it, so served pre-labels match stored ones."""
 
-    def __init__(self, weights_path: Path, settings: PredictionSettings, device: str = "0"):
+    def __init__(
+        self,
+        weights_path: Path,
+        settings: PredictionSettings,
+        device: str = "0",
+        horizontal_flip: bool = False,
+    ):
         from ultralytics import YOLO
 
         self.settings = settings
         self.device = device
+        self.horizontal_flip = horizontal_flip  # test-time augmentation (second opinion only)
         self.detector_version = detector_version_of(weights_path)
         self.model = YOLO(str(weights_path))
 
     def __call__(self, image_paths: Sequence[Path], image_ids: Sequence[str]) -> list[pd.DataFrame]:
         settings = self.settings
+        sources = (
+            [flipped_bgr_image(Path(path)) for path in image_paths]
+            if self.horizontal_flip
+            else [str(path) for path in image_paths]
+        )
         results = self.model.predict(
-            [str(path) for path in image_paths],
+            sources,
             imgsz=settings.image_size,
             conf=settings.store_confidence_threshold,
             max_det=settings.maximum_detections,
@@ -142,10 +172,13 @@ class YoloDetector:
         frames = []
         for image_id, result in zip(image_ids, results, strict=True):
             height, width = result.orig_shape
+            boxes = result.boxes.xyxy.cpu().numpy()
+            if self.horizontal_flip:
+                boxes = unflip_boxes(boxes, width)
             frames.append(
                 prediction_rows(
                     image_id,
-                    result.boxes.xyxy.cpu().numpy(),
+                    boxes,
                     result.boxes.conf.cpu().numpy(),
                     result.boxes.cls.cpu().numpy(),
                     settings.prelabel_confidence_threshold,
@@ -165,11 +198,12 @@ def run_detector(
     device: str = "0",
     part_prefix: str = "part",
     show_progress: bool = False,
+    horizontal_flip: bool = False,
 ) -> list[Path]:
     """Predict in parts; returns all part files (existing ones are kept, not recomputed)."""
     output_directory = Path(output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
-    detector = YoloDetector(weights_path, settings, device)
+    detector = YoloDetector(weights_path, settings, device, horizontal_flip)
     paths = [Path(path) for path in image_paths]
     part_files = []
     for part_index, start in enumerate(range(0, len(paths), settings.rows_per_part)):
