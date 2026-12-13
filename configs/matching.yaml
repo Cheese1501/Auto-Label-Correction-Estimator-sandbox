@@ -19,7 +19,14 @@ many_missing_threshold: 3       # "many missing objects" = ADD >= 3 (Jev questio
 #   severe_or_effort = severe, or effort level above Low (retake 2026-12-12): a pre-label that
 #            misses most small / hidden objects (mean recall 0.33 on the 1,037 High-effort images
 #            the severe oracle accepted) is not acceptable. Always stored: bad_any, bad_severe.
-bad_definition: severe_or_effort
+#   severe_or_critical = a severe ("major") error or a critical miss (retake 2026-12-14, ACCEPT
+#            = quick review). Defect classes as in acceptance sampling (ISO 2859: critical /
+#            major / minor): critical = a pedestrian / rider that matters missed, relabelled or
+#            boxed below IoU 0.5; major = a severe error below; minor = everything else (IoU
+#            0.5-0.7, similar-class confusion as in Hoiem et al. 2012 / TIDE 2020, small or hidden
+#            objects). Minor errors do not make an ACCEPT wrong; the effort level is no longer
+#            part of "bad" (the policy still asks a predicted Low level for ACCEPT).
+bad_definition: severe_or_critical
 severe_error:
   minimum_area_pixels: 1024          # 32 x 32 (COCO "small" boundary): smaller objects are minor
   critical_minimum_area_pixels: 256  # pedestrian / rider matter from 16 x 16

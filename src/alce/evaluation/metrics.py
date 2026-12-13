@@ -11,7 +11,11 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 from alce.data.schema import ROUTE_ACCEPT, ROUTE_MANUAL, ROUTES
-from alce.simulator.cost import evaluated_route_cost, load_false_acceptance_penalty
+from alce.simulator.cost import (
+    evaluated_route_cost,
+    load_false_acceptance_penalty,
+    load_quick_review,
+)
 
 
 def regression_metrics(observed, predicted) -> dict[str, float]:
@@ -135,6 +139,18 @@ def _routing_agreement(routes: np.ndarray, oracle_routes: np.ndarray) -> dict:
     }
 
 
+def accept_cost_terms(targets: pd.DataFrame) -> tuple[np.ndarray | float, float]:
+    """Quick-review cost per image (targets `proxy_accept`) and the catch rate of the review.
+    Targets built before the quick review (proxy_accept all 0) keep the earlier ACCEPT with no
+    user action, so old results replay unchanged."""
+    if "proxy_accept" not in targets:
+        return 0.0, 0.0
+    cost_accept = targets["proxy_accept"].to_numpy(np.float64)
+    if not cost_accept.any():
+        return 0.0, 0.0
+    return cost_accept, load_quick_review().catch_rate
+
+
 def policy_outcome(
     routes, targets: pd.DataFrame, false_acceptance_penalty: float | None = None
 ) -> dict:
@@ -145,15 +161,18 @@ def policy_outcome(
     cost_manual = targets["proxy_manual"].to_numpy(np.float64)
     if false_acceptance_penalty is None:
         false_acceptance_penalty = load_false_acceptance_penalty()
+    cost_accept, catch_rate = accept_cost_terms(targets)
     costs = evaluated_route_cost(
-        routes, bad, cost_correction, cost_manual, True, false_acceptance_penalty
-    )
+        routes, bad, cost_correction, cost_manual, True, false_acceptance_penalty,
+        cost_accept, catch_rate,
+    )  # fmt: skip
     raw_costs = evaluated_route_cost(
-        routes, bad, cost_correction, cost_manual, False, false_acceptance_penalty
-    )
+        routes, bad, cost_correction, cost_manual, False, false_acceptance_penalty,
+        cost_accept, catch_rate,
+    )  # fmt: skip
     oracle_costs = evaluated_route_cost(
         targets["oracle_route"].to_numpy(object), bad, cost_correction, cost_manual,
-        True, false_acceptance_penalty,
+        True, false_acceptance_penalty, cost_accept, catch_rate,
     )  # fmt: skip
     accepted = routes == ROUTE_ACCEPT
     accept_related = accepted | (targets["oracle_route"].to_numpy(object) == ROUTE_ACCEPT)
@@ -178,6 +197,17 @@ def policy_outcome(
         "false_acceptance_rate": accepted_bad / accepted_count if accepted_count else None,
         "false_acceptance_incidence": accepted_bad / len(routes) if len(routes) else None,
         "residual_operations_before_rework": int(operations[accepted].sum()),
+        # object level (mentor plan "error escape rate"): severe errors left on accepted images
+        # that the quick review misses, over all GT objects
+        "severe_error_escape_rate_objects": (
+            float(
+                targets["n_severe"].to_numpy(np.float64)[accepted].sum()
+                * (1.0 - catch_rate)
+                / targets["n_gt"].sum()
+            )
+            if {"n_severe", "n_gt"} <= set(targets) and targets["n_gt"].sum() > 0
+            else None
+        ),
         # minor errors the severe definition lets through (0 under bad_definition "any")
         "accepted_with_minor_errors_fraction": (
             float(targets["bad_any"].to_numpy(bool)[accepted & ~bad].mean())
@@ -211,6 +241,7 @@ def saving_percent(policy_total: float, baseline_total: float) -> float | None:
 def per_image_route_costs(
     routes, targets: pd.DataFrame, false_acceptance_penalty: float | None = None
 ) -> np.ndarray:
+    cost_accept, catch_rate = accept_cost_terms(targets)
     return evaluated_route_cost(
         routes,
         targets["bad"].to_numpy(bool),
@@ -218,6 +249,8 @@ def per_image_route_costs(
         targets["proxy_manual"].to_numpy(np.float64),
         True,
         false_acceptance_penalty,
+        cost_accept,
+        catch_rate,
     )
 
 

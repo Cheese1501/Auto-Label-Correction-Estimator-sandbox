@@ -120,11 +120,16 @@ def test_targets_table_includes_images_without_predictions():
     check_table_schema(table, TARGETS_SCHEMA)
     frame = table.to_pandas().set_index("image_id")
     assert frame.loc["a", "oracle_route"] == "ACCEPT"
-    # b misses its only object, a 4 x 4 box: not a severe error, but the pre-label is empty
-    # (E = 1, High), so under severe_or_effort it is not acceptable
+    # b misses its only object, a 4 x 4 box: neither severe nor a critical miss, so under
+    # severe_or_critical it is a minor defect and not bad, although E = 1 (High)
     assert frame.loc["b", "n_add"] == 1 and frame.loc["b", "bad_any"] == 1
     assert frame.loc["b", "bad_severe"] == 0 and frame.loc["b", "effort_level"] == "High"
-    assert frame.loc["b", "bad"] == 1 and frame.loc["b", "oracle_route"] != "ACCEPT"
+    assert frame.loc["b", "bad"] == 0
+    effort_based = build_targets_table(
+        ["b"], predictions, ground_truth, MatchingParameters(), BASE,
+        SevereErrorParameters(bad_definition="severe_or_effort"),
+    ).to_pandas()  # fmt: skip
+    assert effort_based["bad"].iloc[0] == 1 and effort_based["oracle_route"].iloc[0] != "ACCEPT"
     assert frame.loc["c", "quality"] == 1.0 and frame.loc["c", "bad"] == 0
     strict = build_targets_table(
         ["b"], predictions, ground_truth, MatchingParameters(), BASE,
@@ -155,3 +160,36 @@ def test_bad_definitions_differ_only_where_effort_is_above_low():
     assert image_is_bad("any", True, False, "Low") is True
     with pytest.raises(ValueError):
         image_is_bad("unknown", False, False, "Low")
+
+
+def test_quick_review_cost_and_route_costs():
+    from alce.simulator.cost import QuickReview, evaluated_route_cost, oracle_route
+
+    review = QuickReview(image_seconds=3.0, box_seconds=0.5, catch_rate=0.3)
+    assert review.cost(4) == pytest.approx(5.0)
+    with pytest.raises(ValueError):
+        QuickReview(catch_rate=1.5)
+    bad = np.array([0, 0, 1])
+    correction = np.array([10.0, 2.0, 20.0])
+    manual = np.array([30.0, 30.0, 40.0])
+    cost_accept = np.array([5.0, 5.0, 5.0])
+    # a clean image is accepted only if the glance is cheaper than fixing
+    assert list(oracle_route(bad, correction, manual, cost_accept)) == [
+        "ACCEPT", "CORRECTION", "CORRECTION"
+    ]  # fmt: skip
+    routes = np.array(["ACCEPT"] * 3, dtype=object)
+    costs = evaluated_route_cost(routes, bad, correction, manual, True, 2.0, cost_accept, 0.3)
+    # bad image: glance + caught share fixed once + missed share fixed with penalty
+    assert costs[2] == pytest.approx(5.0 + 0.3 * 20.0 + 0.7 * 2.0 * 20.0)
+    assert costs[0] == pytest.approx(5.0)
+    # defaults keep the old unreviewed ACCEPT
+    old = evaluated_route_cost(routes, bad, correction, manual, True, 2.0)
+    assert list(old) == pytest.approx([0.0, 0.0, 40.0])
+
+
+def test_severe_or_critical_definition():
+    from alce.simulator.targets import image_is_bad
+
+    assert image_is_bad("severe_or_critical", True, False, "High", critical_miss=True)
+    assert image_is_bad("severe_or_critical", True, True, "Low")
+    assert not image_is_bad("severe_or_critical", True, False, "High")

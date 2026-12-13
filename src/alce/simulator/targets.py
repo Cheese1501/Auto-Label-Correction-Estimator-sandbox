@@ -23,7 +23,9 @@ from alce.matching.taxonomy import (
 )
 from alce.simulator.cost import (
     CostProfile,
+    QuickReview,
     correction_cost,
+    load_quick_review,
     manual_cost,
     oracle_route,
 )
@@ -33,17 +35,26 @@ BOX_COLUMNS = ["x1", "y1", "x2", "y2"]
 CRITICAL_CLASS_IDS = frozenset(CLASS_ID_BY_NAME[name] for name in CRITICAL_CLASSES)
 
 
-def image_is_bad(definition: str, any_error: bool, severe_error: bool, effort_level: str) -> bool:
+def image_is_bad(
+    definition: str,
+    any_error: bool,
+    severe_error: bool,
+    effort_level: str,
+    critical_miss: bool = False,
+) -> bool:
     """The label ACCEPT must avoid (oracle, p_bad, false acceptance bound).
     any: any operation; severe: an error on an object that matters; severe_or_effort: a severe
     error or correction effort above Low, so a pre-label that misses most small or hidden
-    objects is never "acceptable" just because each miss is minor."""
+    objects is never "acceptable" just because each miss is minor; severe_or_critical: a severe
+    (major) error or a critical miss, minor errors allowed (ACCEPT = quick review)."""
     if definition == "any":
         return bool(any_error)
     if definition == "severe":
         return bool(severe_error)
     if definition == "severe_or_effort":
         return bool(severe_error) or effort_level != EFFORT_LOW
+    if definition == "severe_or_critical":
+        return bool(severe_error) or bool(critical_miss)
     raise ValueError(f"unknown bad definition {definition}")
 
 
@@ -58,8 +69,11 @@ def build_image_targets(
     ground_truth_hidden: Sequence[bool] | None = None,
     severity_weights: ErrorSeverityWeights | None = None,
     effort_parameters: EffortParameters | None = None,
+    quick_review: QuickReview | None = None,
 ) -> dict:
-    """Targets of one image. `ground_truth_hidden`: per GT box, occluded or truncated."""
+    """Targets of one image. `ground_truth_hidden`: per GT box, occluded or truncated.
+    `quick_review`: cost of the ACCEPT branch (None = quick_review of cost_profiles.yaml)."""
+    quick_review = quick_review or load_quick_review()
     severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
     severity_weights = severity_weights or ErrorSeverityWeights.from_configuration()
     effort_parameters = effort_parameters or EffortParameters.from_configuration()
@@ -111,8 +125,13 @@ def build_image_targets(
         operations.n_relabel,
     )
     bad = image_is_bad(
-        severe_parameters.bad_definition, operations.bad, bad_severe, effort.effort_level
+        severe_parameters.bad_definition,
+        operations.bad,
+        bad_severe,
+        effort.effort_level,
+        severe.critical_miss,
     )
+    cost_accept = float(quick_review.cost(prediction_count))
     return {
         "n_pred": prediction_count,
         "n_gt": ground_truth_count,
@@ -137,7 +156,7 @@ def build_image_targets(
         "proxy_corr": cost_correction,
         "proxy_manual": cost_manual,
         "proxy_delta": cost_manual - cost_correction,
-        "proxy_accept": 0.0,
+        "proxy_accept": cost_accept,
         "bad": int(bad),
         "bad_any": int(operations.bad),
         "bad_severe": int(bad_severe),
@@ -150,7 +169,7 @@ def build_image_targets(
         "scratch_seconds": effort.scratch_seconds,
         "effort": effort.effort,
         "effort_level": effort.effort_level,
-        "oracle_route": oracle_route(bad, cost_correction, cost_manual).item(),
+        "oracle_route": oracle_route(bad, cost_correction, cost_manual, cost_accept).item(),
         "cost_profile": profile.name,
     }
 
@@ -172,6 +191,7 @@ def build_targets_table(
     severe_parameters: SevereErrorParameters | None = None,
     severity_weights: ErrorSeverityWeights | None = None,
     effort_parameters: EffortParameters | None = None,
+    quick_review: QuickReview | None = None,
 ) -> pa.Table:
     """One row per image id. `predictions` must already hold only pre-label boxes.
 
@@ -179,6 +199,7 @@ def build_targets_table(
     severe_parameters = severe_parameters or SevereErrorParameters.from_configuration()
     severity_weights = severity_weights or ErrorSeverityWeights.from_configuration()
     effort_parameters = effort_parameters or EffortParameters.from_configuration()
+    quick_review = quick_review or load_quick_review()
     empty_predictions = predictions.iloc[0:0]
     empty_ground_truth = ground_truth.iloc[0:0]
     predictions_by_image = dict(tuple(predictions.groupby("image_id", sort=False)))
@@ -198,6 +219,7 @@ def build_targets_table(
             hidden_flags(image_ground_truth),
             severity_weights,
             effort_parameters,
+            quick_review,
         )
         rows.append({"image_id": image_id, **row})
     frame = pd.DataFrame(rows, columns=TARGETS_SCHEMA.names)

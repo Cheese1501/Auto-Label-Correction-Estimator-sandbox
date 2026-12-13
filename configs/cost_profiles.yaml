@@ -8,6 +8,18 @@ seconds_per_cost_unit: 10
 # > 1 covers finding the image again and the delay (assumption, varied in sensitivity).
 false_acceptance_penalty_factor: 2.0
 
+# ACCEPT = quick review (retake 2026-12-14): a person glances at the image and its pre-labels
+# and confirms them or sends the image to correction. Cost = image_seconds + box_seconds x N_P.
+# A bad image (severe error or missed person) is caught with probability catch_rate and fixed
+# at once; otherwise the error escapes and costs the rework above. ASSUMPTIONS until the timing
+# pilot measures them: careful yes/no verification of one box takes ~1.6 s (Papadopoulos et al.
+# 2016), a glance is taken as about a third of that; reviewers of AI suggestions caught only
+# ~31% of errors in Beck et al. 2025 (text task), used as a cautious catch rate.
+quick_review:
+  image_seconds: 3.0
+  box_seconds: 0.5
+  catch_rate: 0.3
+
 profiles:
   base_v1:   {scan: 5, verify: 2, add: 10, delete: 1.5, resize: 4, relabel: 2.5}
   fast:      {scan: 3, verify: 1, add: 7,  delete: 1,   resize: 2, relabel: 1}

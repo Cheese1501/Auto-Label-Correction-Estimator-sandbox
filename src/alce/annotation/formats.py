@@ -24,7 +24,7 @@ from alce.routing.binary import AI_ASSISTED
 TASK_ROUTES = (*ROUTES, AI_ASSISTED)
 
 BUSINESS_STATUS = {
-    ROUTE_ACCEPT: "auto_accepted_candidate",  # not reviewed by a person
+    ROUTE_ACCEPT: "pending_quick_review",  # a person glances at it, then confirms or sends on
     ROUTE_CORRECTION: "pending_correction",
     AI_ASSISTED: "pending_assisted_review",
     ROUTE_MANUAL: "pending_manual",

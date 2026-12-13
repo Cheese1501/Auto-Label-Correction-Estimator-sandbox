@@ -40,7 +40,7 @@ PEOPLE_BOX_COLOR = "#DC2626"
 OTHER_BOX_COLOR = "#F59E0B"
 
 ROUTE_OPTIONS = (
-    ("ACCEPT", "Giữ nguyên", "#16A34A"),
+    ("ACCEPT", "Duyệt nhanh", "#16A34A"),
     ("CORRECTION", "Sửa nhãn", "#D97706"),
     ("MANUAL", "Vẽ lại từ đầu", "#DC2626"),
 )
@@ -48,7 +48,10 @@ ROUTE_OPTIONS = (
 ROUTE_EXPLANATIONS = {
     "CORRECTION": "Phần lớn khung dùng được, sửa lại nhanh hơn vẽ từ đầu.",
     "MANUAL": "Khung sẵn có quá nhiều lỗi, vẽ lại từ đầu nhanh hơn.",
-    "ACCEPT": "Khung đủ tốt, giữ nguyên không cần sửa.",
+    "ACCEPT": (
+        "Khung có vẻ đủ tốt: người duyệt liếc vài giây rồi xác nhận, "
+        "hoặc chuyển sang sửa nếu thấy lỗi."
+    ),
 }
 
 DEMO_STYLES = """
@@ -647,7 +650,7 @@ def build_flow_html() -> str:
         "1. Ảnh đường phố",
         "2. YOLO vẽ khung sẵn",
         "3. Mô hình đoán lỗi của khung",
-        "4. Chọn: Giữ nguyên / Sửa nhãn / Vẽ lại từ đầu",
+        "4. Chọn: Duyệt nhanh / Sửa nhãn / Vẽ lại từ đầu",
     )
     parts = ['<div class="alce-flow-row">']
     for index, step_text in enumerate(steps):
@@ -810,13 +813,13 @@ def accept_switched_off_reason(settings: dict) -> str | None:
     check = settings.get("accept_check") or {}
     if accept_kept is None:
         return (
-            "Chế độ giữ nguyên chưa được bật: chính sách chưa qua bước kiểm tra trên tập "
-            "hiệu chuẩn (calibrate), nên hệ thống không giữ nguyên ảnh nào."
+            "Nhánh duyệt nhanh chưa được bật: chính sách chưa qua bước kiểm tra trên tập "
+            "hiệu chuẩn (calibrate), nên hệ thống không đưa ảnh nào vào nhánh duyệt nhanh."
         )
     accepted = check.get("accepted_count")
     upper, limit = safe_float(check.get("upper_bound")), safe_float(check.get("limit"))
     if not accepted:
-        detail = "trên tập hiệu chuẩn, ngưỡng đã chọn không giữ nguyên được ảnh nào"
+        detail = "trên tập hiệu chuẩn, ngưỡng đã chọn không đưa được ảnh nào vào nhánh duyệt nhanh"
     elif upper is not None and limit is not None and upper > limit:
         detail = (
             f"trên tập hiệu chuẩn, tỉ lệ giữ nhầm ảnh có lỗi có thể lên tới "
@@ -824,7 +827,7 @@ def accept_switched_off_reason(settings: dict) -> str | None:
         )
     else:
         detail = f"trên tập hiệu chuẩn chỉ có {accepted} ảnh được giữ, chưa đủ để kiểm chứng"
-    return f"Chế độ giữ nguyên đang tắt cho mọi ảnh: {detail}."
+    return f"Nhánh duyệt nhanh đang tắt cho mọi ảnh: {detail}."
 
 
 def blocking_accept_reasons(
@@ -848,7 +851,7 @@ def blocking_accept_reasons(
     if effort_index is not None and effort_index > settings["effort_low_maximum"]:
         reasons.append("Khối lượng sửa không ở mức Ít")
     if not reasons:
-        reasons.append("Chưa đủ điều kiện an toàn để giữ nguyên ảnh này.")
+        reasons.append("Chưa đủ điều kiện an toàn để duyệt nhanh ảnh này.")
     return reasons
 
 
@@ -1045,7 +1048,7 @@ def build_time_breakdown_html(
     elif route == "MANUAL":
         route_sentence = "Vẽ lại ít tốn hơn hoặc khung quá sai → chọn Vẽ lại từ đầu."
     elif route == "ACCEPT":
-        route_sentence = "Bộ khung đạt điều kiện an toàn → chọn Giữ nguyên."
+        route_sentence = "Bộ khung đạt điều kiện an toàn → chọn Duyệt nhanh."
     else:
         route_sentence = (
             f"Sửa ({correction_total:.1f} giây) so với Vẽ lại ({manual_total:.1f} giây)."
@@ -1101,7 +1104,7 @@ def render_analysis_result(
         else "Mức rủi ro với người đi bộ đang ở ngưỡng thấp."
     )
     critical_miss_warning = (
-        "⚠ Trên 10%: không được giữ nguyên ảnh này." if critical_miss_above_limit else None
+        "⚠ Trên 10%: không được duyệt nhanh ảnh này." if critical_miss_above_limit else None
     )
     critical_miss_color = "#DC2626" if critical_miss_above_limit else "#16A34A"
 
@@ -1205,7 +1208,7 @@ def render_analysis_result(
             st.markdown(f"**{route_reason_sentence}**")
 
         if route != "ACCEPT":
-            with st.expander("Vì sao không giữ nguyên?", expanded=False):
+            with st.expander("Vì sao không duyệt nhanh?", expanded=False):
                 for reason_text in blocking_accept_reasons(
                     bad_probability,
                     critical_miss_probability,
@@ -1438,7 +1441,7 @@ def show_results_page(root: Path) -> None:
 
     accept_notes = payload.get("accept_note")
     if isinstance(accept_notes, list) and accept_notes:
-        st.subheader("Vì sao hệ thống chưa giữ nguyên ảnh nào?")
+        st.subheader("Vì sao hệ thống chưa đưa ảnh nào vào nhánh duyệt nhanh?")
         bullet_items = "".join(
             f"<li>{html.escape(str(note_text))}</li>" for note_text in accept_notes
         )
@@ -1474,7 +1477,7 @@ def build_workflows_table_html(rows: list[dict]) -> str:
         "<th>Cách làm</th>"
         "<th>Giây mỗi ảnh</th>"
         "<th>Tiết kiệm so với vẽ lại</th>"
-        "<th>Giữ nguyên</th>"
+        "<th>Duyệt nhanh</th>"
         "<th>Sửa</th>"
         "<th>Vẽ lại</th>"
         "<th>Rủi ro / ghi chú</th>"

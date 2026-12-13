@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-SCHEMA_VERSION = "3.2"
+SCHEMA_VERSION = "3.3"
 
 # class_id = position in this list (detector, predictions, CVAT labels).
 BDD_CLASSES = (
