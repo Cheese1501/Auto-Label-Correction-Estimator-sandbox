@@ -53,7 +53,11 @@ alce openjev-pilot-report [--claims missing]   # local: openjev có tín hiệu 
 alce train-openjev-decision --run-name R [--resume] ; alce predict-openjev-decision --run-name R
 alce openjev-decision-stacking R ; alce build-openjev-decision-variant R --feature-set base_plus_openjev
 alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
-alce decide ; alce export-cvat --batch-id demo --limit 50
+alce decide                         # + data/decisions/review_queue_<split>.csv (cảnh báo sót người trước, rồi theo p_bad)
+alce slice-report --split calibration [--source targets]   # nhóm ảnh detector hay sai
+alce workload --split S             # giờ công dự đoán của lô + khoảng từ phần dư calibration
+alce pilot-plan --split calibration --images 120 ; alce fit-pilot-seconds   # pilot đo giờ (docs/PILOT_PROTOCOL.md)
+alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 alce serve --device cuda            # API nội bộ, cần .[api]; rồi: streamlit run dashboard/app.py
 ```
@@ -124,3 +128,4 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
 - Trả lời bằng tiếng Việt, giải thích bằng lời thường.
 - Báo rõ khi cần người dùng làm: tải dữ liệu, chạy notebook Kaggle, tạo token/secret (không bao giờ dán token vào chat), dựng CVAT, mở PR.
 - Kaggle: mỗi người chỉ dùng tài khoản của mình.
+  - Hệ thống chấm rủi ro từng ảnh (14/12/2026): `evaluate` ghi `review_priority.csv` (recall ảnh bad / critical / effort High khi kiểm trước k% rủi ro nhất, so với ngẫu nhiên và B2b, bootstrap ghép cặp theo nhóm); `slice-report` (nguồn `predictions` không đọc GT, `targets` chỉ offline và không chạy trên final_test); `workload` lấy phần dư trên `calibration`, không bao giờ trên final_test, và tự kiểm độ phủ trên các lô giữ lại. Pilot: `pilot-plan` không dùng final_test; số đo chỉ vào `cost_profiles.yaml` khi trưởng nhóm duyệt.

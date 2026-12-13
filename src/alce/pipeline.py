@@ -2423,6 +2423,68 @@ def workload_command(
         )
 
 
+@app.command("pilot-plan")
+def pilot_plan_command(
+    split: str = "calibration",
+    images: int = 120,
+    annotators: str = typer.Option("annotator_1,annotator_2,annotator_3"),
+    correction_share: float = 0.5,
+    manual_share: float = 0.15,
+    quick_review_share: float = 0.35,
+    seed: int = 0,
+) -> None:
+    """Images and tasks of the timing pilot (data/pilot/pilot_plan.csv) and an empty log."""
+    from alce.evaluation.pilot import pilot_plan
+
+    if split == "final_test":
+        stop("the pilot never uses final_test")
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    estimates, routes = routed_estimates(locked, split)
+    decisions = estimates[["image_id", "p_bad"]].assign(route=routes)
+    targets = read_table(data_path("targets", "targets.parquet"))
+    plan = pilot_plan(
+        decisions,
+        targets[targets["image_id"].isin(decisions["image_id"])],
+        images,
+        [name.strip() for name in annotators.split(",") if name.strip()],
+        {"correction": correction_share, "manual": manual_share,
+         "quick_review": quick_review_share},
+        seed=seed,
+    )  # fmt: skip
+    directory = data_path("pilot")
+    directory.mkdir(parents=True, exist_ok=True)
+    plan.to_csv(directory / "pilot_plan.csv", index=False)
+    log = plan[["annotator", "order", "image_id", "task"]].assign(
+        seconds=np.nan, flagged=np.nan, note=""
+    )
+    log_path = directory / "pilot_log.csv"
+    if not log_path.exists():
+        log.to_csv(log_path, index=False)
+    typer.echo(plan.groupby(["annotator", "task"]).size().unstack(fill_value=0).to_string())
+    typer.echo(f"plan: {directory / 'pilot_plan.csv'}; fill seconds/flagged in {log_path}")
+
+
+@app.command("fit-pilot-seconds")
+def fit_pilot_seconds_command(log: str = "", resamples: int = 1000) -> None:
+    """Per-operation seconds, quick-review cost and catch rate from the filled pilot log."""
+    from alce.evaluation.pilot import cost_profile_snippet, fit_pilot_seconds
+
+    log_path = Path(log) if log else data_path("pilot", "pilot_log.csv")
+    pilot_log = pd.read_csv(log_path).dropna(subset=["seconds"])
+    if pilot_log.empty:
+        stop(f"no timed rows in {log_path}")
+    fit = fit_pilot_seconds(
+        pilot_log, read_table(data_path("targets", "targets.parquet")), resamples
+    )
+    output = experiment_path("pilot")
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(fit | {"log": str(log_path), "fitted_at": now()}, output / "pilot_fit.json")
+    snippet = cost_profile_snippet(fit)
+    (output / "pilot_cost_profile.yaml").write_text(snippet, encoding="utf-8")
+    typer.echo(json.dumps(fit, indent=1, default=_json_default))
+    typer.echo(snippet)
+
+
 @app.command("slice-report")
 def slice_report_command(
     split: str = "calibration",
