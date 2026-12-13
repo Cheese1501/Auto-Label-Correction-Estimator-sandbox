@@ -1,0 +1,23 @@
+# Kịch bản video demo ALCE · bản 3 phút
+
+Phong cách AI.20K (hai panel, bong bóng thoại, thanh chuyển cảnh), nhân vật **Minh** và **anh Kiên** (mentor). Bản này rút từ kịch bản dài, chỉ giữ phần cốt lõi: vấn đề → giải pháp → demo sản phẩm → kết quả. Lời thoại khoảng 430 từ, đọc vừa nhịp là khoảng 3 phút.
+
+| Cảnh | Thời gian | Hình | Lời thoại |
+|---|---|---|---|
+| **1. Sự cố** | 0:00–0:25 | Trái: Minh ngồi sửa nhãn. Phải: hai ảnh cạnh nhau như slide 2: A (23 xe, khung xanh, "máy đúng hết") và B (4 xe, khung đỏ đứt, "máy sót cả 4"). Tag đỏ "Đếm số vật: A khó · B dễ". | **Minh:** "Anh Kiên ơi, ảnh A có 23 xe mà máy gán đúng hết, em lướt là xong. Ảnh B chỉ 4 xe mà máy sót cả 4, em phải vẽ lại. Vậy mà đếm số vật lại bảo A khó hơn."<br>**Anh Kiên:** "Vì đếm số vật chỉ thấy ảnh nào đông, không thấy ảnh nào sai. Câu hỏi thật là: trước khi mở ảnh, mình có đoán được nó tốn bao nhiêu công sửa không?" |
+| **2. Bài toán** | 0:25–0:45 | Panel input → output: "Ảnh + nhãn YOLO" → "lỗi nằm ở đâu" → "Duyệt nhanh / Chỉnh sửa / Gán từ đầu". Dải cam: "Cả lô ≤ 5% lỗi, tốn ít thời gian nhất". | **Minh:** "Nhóm em dùng YOLO gán trước gần 30.000 ảnh BDD100K. Nếu không kiểm, nhãn máy còn gần 39% lỗi. ALCE đoán lỗi nằm ở đâu, rồi chọn cho mỗi ảnh một cách kiểm, sao cho cả lô còn không quá 5% lỗi với ít thời gian nhất." |
+| **3. Giải pháp** | 0:45–1:15 | Sơ đồ 5 khối như slide "Cách ALCE làm", từng khối sáng lên: YOLO → Head A → Head B1+B2 → chọn 1 trong 513 cách kiểm → CVAT. | **Minh:** "Head A đoán từng khung máy vẽ có sai không. Head B1 và B2 đoán vùng nào trong ảnh có vật bị sót, vì lỗi sót thì nhìn nhãn máy không bao giờ thấy. Sau đó, mỗi ảnh có 513 cách kiểm: quét bao lâu, soi mỗi khung bao lâu, soi thêm mấy vùng, hay vẽ lại từ đầu. ALCE chọn cách rẻ nhất mà cả lô vẫn đạt mục tiêu."<br>**Anh Kiên:** "Sao không dùng mô hình lớn cho xịn?"<br>**Minh:** "Tụi em thử DINOv3 và mô hình ngôn ngữ thị giác rồi, không hơn đặc trưng đơn giản từ YOLO. Bản cuối chạy được trên CPU." |
+| **4. Demo · lô ảnh** | 1:15–1:40 | Quay màn hình trang **Lô ảnh**: chọn "Lô mẫu BDD100K", bấm mục tiêu ≤ 5%. Phóng to "36,8% → 4,9% · Đạt mục tiêu" và thanh Chỉnh sửa 9 / Gán từ đầu 1. Tag vàng "giây mô phỏng". | **Minh:** "Đây là sản phẩm. Em chọn một lô 10 ảnh, mục tiêu 5%. ALCE báo lỗi sẽ giảm từ 36,8% xuống 4,9%, đạt mục tiêu: 9 ảnh nên sửa nhãn máy, 1 ảnh nên vẽ lại. So với một cách kiểm chung cho mọi ảnh, lô này nhanh hơn mà lỗi còn ít hơn." |
+| **5. Demo · một ảnh** | 1:40–2:05 | Bấm vào một ảnh → trang **Phân tích**. Bật "Vùng nghi thiếu": các ô đứt nét đánh số 1, 2, 3. Phóng to thẻ "Dùng nhãn AI 251 s · Gán từ đầu 475 s". | **Minh:** "Bấm vào một ảnh. Các ô đánh số là vùng ALCE nghi có vật bị sót, người gán nhãn soi đúng chỗ đó. Bên phải là lỗi dự đoán theo loại, và so sánh: sửa nhãn AI khoảng 251 giây, vẽ lại 475 giây. Nên ALCE đề xuất Chỉnh sửa." |
+| **6. Demo · CVAT** | 2:05–2:20 | Bấm **Gửi sang CVAT** → trang **Công việc** (task #95 Chỉnh sửa, #96 Gán từ đầu) → **Mở trong CVAT**, thấy khung máy và vùng `alce_check_region`. | **Minh:** "Một nút bấm là tạo task trên CVAT, chia sẵn theo quyết định, kèm vùng cần soi. Người gán nhãn mở ra làm luôn." |
+| **7. Kết quả** | 2:20–2:45 | Panel số liệu (ảnh chụp trang **Nghiên cứu**): 10.000 ảnh, mục tiêu 5%: ALCE 169,8 s · 4,53% so với một cách kiểm cố định 183,2 s · 4,84%. Ba cột: −11% (10%), −7% (5%), −17% (2%). | **Minh:** "Trên 10.000 ảnh kiểm tra, ở mục tiêu 5%, ALCE tốn 170 giây mỗi ảnh, lỗi còn 4,53%; cách kiểm cố định tốn 183 giây mà lỗi 4,84%. Nhanh hơn 7%, và nhanh hơn 11 đến 17% ở hai mục tiêu còn lại, mà vẫn đạt chất lượng." |
+| **8. Kết** | 2:45–3:00 | Hồ sơ dự án 5 ô điền đủ. Màn kết: ALCE · tên thành viên · link repo. | **Anh Kiên:** "Vậy là trả lời được câu hỏi ban đầu rồi."<br>**Minh:** "Đủ để chọn cách kiểm cho từng ảnh. Thời gian hiện vẫn là mô phỏng; bước tiếp theo nhóm em sẽ đo thời gian thật trên CVAT." |
+
+## Ghi chú quay và dựng
+
+- **Phải quay trên máy có bản V5** (mô hình và dữ liệu chỉ có trên máy Hiếu, hoặc bản đang chạy trên Google Cloud nếu nhóm đã triển khai). Chạy backend với `--cvat-write` thì nút Gửi sang CVAT mới bật.
+- Cảnh 4–6 là quay màn hình thật; các số trong lời thoại (36,8% → 4,9%, 251 s / 475 s, #95 / #96) lấy từ lô mẫu trong ảnh chụp `docs/assets/`. Nếu quay lô khác thì đọc theo số hiện trên màn hình.
+- Luôn có tag "giây mô phỏng, không phải thời gian đo" khi hiện số giây.
+- Cảnh 1 dùng đúng hai ảnh minh họa của slide 2 để video và slide khớp nhau.
+- Lồng tiếng: hai giọng TTS tiếng Việt hoặc tự thu; luôn có phụ đề. Mỗi cảnh không quá 30 giây.
+- Màn kết: điền [tên các thành viên] và [link repo nhóm].
