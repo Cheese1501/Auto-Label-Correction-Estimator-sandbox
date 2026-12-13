@@ -30,7 +30,7 @@ from alce.estimators.probability_calibration import (
     fit_isotonic_calibration,
 )
 from alce.evaluation.metrics import policy_outcome, routing_agreement
-from alce.routing.policy import false_acceptance_upper_bound
+from alce.routing.policy import accept_risk_check
 
 CONFIDENCE_COLUMN = "yolo_confidence__confidence_mean"
 COUNT_COLUMN = "box_geometry__prelabel_count"
@@ -64,17 +64,20 @@ def meets_quality_constraint(
     limit: float,
     confidence_level: float,
     minimum_accepted: int = 0,
+    guarantee: str = "per_image",
+    catch_rate: float = 0.0,
 ) -> bool:
-    """True when nothing is accepted, or when at least `minimum_accepted` images are accepted
-    and the one-sided upper bound of the false acceptance rate is within `limit`."""
+    """True when nothing is accepted, or when the ACCEPT guarantee holds (the same check as
+    `calibrate`, routing.policy.accept_risk_check): per_image needs >= `minimum_accepted`
+    accepted images and a false-acceptance bound within `limit`; batch_escape needs the bound
+    of the share of all images escaping with a bad pre-label within `limit`."""
     accepted = np.asarray(routes, dtype=object) == ROUTE_ACCEPT
-    accepted_count = int(accepted.sum())
-    if accepted_count == 0:
+    if not accepted.any():
         return True
-    if accepted_count < minimum_accepted:
-        return False
-    bad = int((accepted & targets["bad"].to_numpy(bool)).sum())
-    return false_acceptance_upper_bound(bad, accepted_count, confidence_level) <= limit
+    return accept_risk_check(
+        routes, targets["bad"].to_numpy(bool), limit, confidence_level, minimum_accepted,
+        guarantee, catch_rate,
+    )["accept_kept"]  # fmt: skip
 
 
 def tune_confidence_baseline(
@@ -84,6 +87,8 @@ def tune_confidence_baseline(
     limit: float,
     confidence_level: float,
     minimum_accepted: int = 0,
+    guarantee: str = "per_image",
+    catch_rate: float = 0.0,
 ) -> ConfidenceThresholdBaseline:
     """Cheapest thresholds on validation among those meeting the quality constraint."""
     best, best_cost = None, np.inf
@@ -94,7 +99,7 @@ def tune_confidence_baseline(
             baseline = ConfidenceThresholdBaseline(accept_threshold, correction_threshold)
             routes = baseline.routes(features)
             if not meets_quality_constraint(
-                routes, targets, limit, confidence_level, minimum_accepted
+                routes, targets, limit, confidence_level, minimum_accepted, guarantee, catch_rate
             ):
                 continue
             cost = policy_outcome(routes, targets)["total_cost"]
@@ -174,6 +179,8 @@ def tune_class_calibrated_baseline(
     limit: float,
     confidence_level: float,
     minimum_accepted: int = 0,
+    guarantee: str = "per_image",
+    catch_rate: float = 0.0,
 ) -> ClassCalibratedConfidenceBaseline:
     """Cheapest thresholds on validation under the quality constraint. Candidate thresholds are
     quantiles of the validation scores, so the grid follows the detector's confidence scale."""
@@ -197,7 +204,7 @@ def tune_class_calibrated_baseline(
             )
             routes = candidate.routes(scores)
             if not meets_quality_constraint(
-                routes, targets, limit, confidence_level, minimum_accepted
+                routes, targets, limit, confidence_level, minimum_accepted, guarantee, catch_rate
             ):
                 continue
             cost = policy_outcome(routes, targets)["total_cost"]
@@ -248,6 +255,8 @@ def evaluate_routes(
     confidence_level: float,
     call_rate: float = 0.0,
     minimum_accepted: int = 0,
+    guarantee: str = "per_image",
+    catch_rate: float = 0.0,
 ) -> dict:
     outcome = policy_outcome(routes, targets)
     return {
@@ -258,7 +267,7 @@ def evaluate_routes(
             for key, value in routing_agreement(routes, targets["oracle_route"]).items()
         },
         "meets_quality_constraint": meets_quality_constraint(
-            routes, targets, limit, confidence_level, minimum_accepted
+            routes, targets, limit, confidence_level, minimum_accepted, guarantee, catch_rate
         ),
         "call_rate": call_rate,
     }

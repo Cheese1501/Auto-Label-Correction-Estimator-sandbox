@@ -2201,7 +2201,8 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     from alce.evaluation.metrics import policy_outcome
     from alce.evaluation.policy_replay import meets_quality_constraint
     from alce.routing.gate import RuleGate
-    from alce.routing.policy import RoutingPolicy, optional_limit
+    from alce.routing.policy import RoutingPolicy, accept_guarantee_options, optional_limit
+    from alce.simulator.cost import load_quick_review
 
     if split != "estimator_val":
         raise typer.BadParameter("the gate and thresholds are tuned on estimator_val only")
@@ -2214,8 +2215,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     targets = read_table(data_path("targets", "targets.parquet"))
     has_fusion = model_path("fusion", variant, f"fused_{split}.parquet").exists()
     call_rates = tuning["maximum_call_rate_grid"] if has_fusion else [0.0]
-    limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
-    minimum = int(accept["minimum_accepted_for_bound"])  # same rule as calibrate
+    guarantee = accept_guarantee_options(accept, load_quick_review().catch_rate)  # as calibrate
     base_policy = RoutingPolicy.from_configuration(ood_threshold=ood_policy)
     effort_cuts = tune_effort_cuts(variant, split, targets)
     if effort_cuts is not None:  # ACCEPT only for a predicted Low level
@@ -2240,7 +2240,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
                 correction_margin=float(margin),
             )
             routes = policy.decide(estimates)["route"].to_numpy(object)
-            if not meets_quality_constraint(routes, split_targets, limit, level, minimum):
+            if not meets_quality_constraint(routes, split_targets, **guarantee):
                 continue
             total = policy_outcome(routes, split_targets)["total_cost"] + call_cost
             if best is None or total < best["total_cost"]:
@@ -2287,7 +2287,8 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
     from alce.estimators.estimator import ImageEstimator
     from alce.estimators.uncertainty import fit_conformal_interval
     from alce.routing.gate import RuleGate
-    from alce.routing.policy import RoutingPolicy, accept_risk_check
+    from alce.routing.policy import RoutingPolicy, accept_guarantee_options, accept_risk_check
+    from alce.simulator.cost import load_quick_review
 
     if split != "calibration":
         raise typer.BadParameter("calibration uses the calibration split only")
@@ -2329,9 +2330,7 @@ def calibrate(variant: str = "", split: str = "calibration") -> None:
         return accept_risk_check(
             routes,
             aligned(estimates[rows], targets)["bad"],
-            float(accept["false_acceptance_rate_limit"]),
-            float(accept["confidence_level"]),
-            int(accept["minimum_accepted_for_bound"]),
+            **accept_guarantee_options(accept, load_quick_review().catch_rate),
         ) | {"image_count": int(rows.sum())}
 
     # base model on every image: what the API and every failed / skipped Jev call use
@@ -2392,8 +2391,13 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
 
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     accept = load_configuration("routing")["accept"]
-    limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
-    minimum = int(accept["minimum_accepted_for_bound"])
+    from alce.routing.policy import accept_guarantee_options
+    from alce.simulator.cost import load_quick_review
+
+    guarantee = accept_guarantee_options(accept, load_quick_review().catch_rate)
+    limit, level = guarantee["limit"], guarantee["confidence_level"]
+    minimum = guarantee["minimum_accepted"]
+    guarantee_kind = {key: guarantee[key] for key in ("guarantee", "catch_rate")}
     manifest = load_manifest()
     targets = read_table(data_path("targets", "targets.parquet"))
     features = load_split_features(split)
@@ -2404,7 +2408,11 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
 
     def record(name: str, routes, call_rate: float = 0.0):
         routes_by_method[name] = np.asarray(routes, dtype=object)
-        rows.append(evaluate_routes(name, routes, split_targets, limit, level, call_rate, minimum))
+        rows.append(
+            evaluate_routes(
+                name, routes, split_targets, limit, level, call_rate, minimum, **guarantee_kind
+            )
+        )
 
     record("B0_always_manual", constant_routes(ROUTE_MANUAL, count))
     record("B1_always_correction", constant_routes(ROUTE_CORRECTION, count))
@@ -2412,8 +2420,9 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     val_features = load_split_features("estimator_val")
     val_targets = aligned(val_features, targets)
     b2 = tune_confidence_baseline(
-        val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level, minimum
-    )
+        val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level, minimum,
+        **guarantee_kind,
+    )  # fmt: skip
     record("B2_confidence_threshold", b2.routes(features))
     class_baseline = fit_class_calibrated_baseline()
     class_scores = {
@@ -2423,8 +2432,9 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         for split_name in dict.fromkeys(("estimator_val", "calibration", split))
     }
     class_baseline = tune_class_calibrated_baseline(
-        class_baseline, class_scores["estimator_val"], val_targets, limit, level, minimum
-    )
+        class_baseline, class_scores["estimator_val"], val_targets, limit, level, minimum,
+        **guarantee_kind,
+    )  # fmt: skip
     record("B2b_class_calibrated_confidence", class_baseline.routes(class_scores[split]))
     train_features = load_split_features("estimator_train")
     b3 = CountConfidenceRegression().fit(train_features, aligned(train_features, targets))
@@ -2532,7 +2542,12 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     # primary comparison declared up front: B10 vs B7 (or the best available pair)
     comparisons = {}
     group_ids = split_manifest["group_id"]
-    candidates = [("B10_adaptive_fusion", variant), (variant, "B6_dinov3_global")]
+    candidates = [
+        ("B10_adaptive_fusion", variant),
+        (variant, "B6_dinov3_global"),
+        (variant, "B1_always_correction"),
+        (variant, "B2b_class_calibrated_confidence"),
+    ]
     for first, second in candidates:
         if first in routes_by_method and second in routes_by_method and first != second:
             first_costs = per_image_route_costs(routes_by_method[first], split_targets)

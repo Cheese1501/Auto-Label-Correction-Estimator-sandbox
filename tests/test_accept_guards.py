@@ -143,3 +143,41 @@ def test_accept_cost_terms_follow_targets():
     assert accept_cost_terms(pd.DataFrame({"proxy_accept": [0.0, 0.0]})) == (0.0, 0.0)
     cost_accept, catch_rate = accept_cost_terms(pd.DataFrame({"proxy_accept": [3.0, 4.5]}))
     assert list(cost_accept) == [3.0, 4.5] and 0.0 <= catch_rate <= 1.0
+
+
+def test_batch_escape_guarantee_counts_every_image():
+    from alce.routing.policy import accept_risk_check, batch_escape_upper_bound
+
+    count = 2000
+    routes = np.array(["CORRECTION"] * count, dtype=object)
+    routes[:400] = "ACCEPT"
+    bad = np.zeros(count, dtype=bool)
+    bad[:40] = True  # 10% of the accepted images, 2% of all images
+    per_image = accept_risk_check(routes, bad, 0.10, 0.95, 30)
+    assert not per_image["accept_kept"]  # bound of 10% is above 10%
+    batch = accept_risk_check(routes, bad, 0.02, 0.95, 30, "batch_escape", catch_rate=0.3)
+    assert batch["accept_kept"] and batch["escaped_share"] == pytest.approx(0.014)
+    assert batch["upper_bound"] == pytest.approx(batch_escape_upper_bound(40, count, 0.95, 0.3))
+    strict = accept_risk_check(routes, bad, 0.01, 0.95, 30, "batch_escape", catch_rate=0.3)
+    assert not strict["accept_kept"]
+    with pytest.raises(ValueError):
+        accept_risk_check(routes, bad, 0.02, 0.95, 30, "per_lot")
+
+
+def test_quality_constraint_follows_guarantee():
+    count = 2000
+    routes = np.array(["CORRECTION"] * count, dtype=object)
+    routes[:400] = "ACCEPT"
+    targets = pd.DataFrame({"bad": np.arange(count) < 40})
+    assert not meets_quality_constraint(routes, targets, 0.10, 0.95, 30)
+    assert meets_quality_constraint(routes, targets, 0.02, 0.95, 30, "batch_escape", 0.3)
+
+
+def test_accept_guarantee_options_pick_the_limit():
+    from alce.routing.policy import accept_guarantee_options
+
+    accept = {"guarantee": "batch_escape", "batch_escape_limit": 0.02,
+              "false_acceptance_rate_limit": 0.1, "confidence_level": 0.95,
+              "minimum_accepted_for_bound": 30}  # fmt: skip
+    assert accept_guarantee_options(accept, 0.3)["limit"] == 0.02
+    assert accept_guarantee_options(accept | {"guarantee": "per_image"}, 0.3)["limit"] == 0.1

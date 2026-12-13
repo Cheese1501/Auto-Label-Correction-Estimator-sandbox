@@ -168,22 +168,80 @@ def false_acceptance_upper_bound(
     )
 
 
+ACCEPT_GUARANTEES = ("per_image", "batch_escape")
+
+
+def batch_escape_upper_bound(
+    accepted_bad_count: int, image_count: int, confidence_level: float, catch_rate: float
+) -> float:
+    """One-sided upper bound of the share of ALL images that leave with an uncaught bad
+    pre-label: Clopper-Pearson bound of P(ACCEPT and bad) times the miss rate of the quick
+    review (1 - catch_rate)."""
+    if image_count == 0:
+        return 1.0
+    if accepted_bad_count >= image_count:
+        upper = 1.0
+    else:
+        upper = float(
+            beta.ppf(confidence_level, accepted_bad_count + 1, image_count - accepted_bad_count)
+        )
+    return upper * (1.0 - catch_rate)
+
+
 def accept_risk_check(
-    routes, bad, limit: float, confidence_level: float, minimum_accepted: int
+    routes,
+    bad,
+    limit: float,
+    confidence_level: float,
+    minimum_accepted: int,
+    guarantee: str = "per_image",
+    catch_rate: float = 0.0,
 ) -> dict:
-    """Decide whether ACCEPT may stay on, from routes and GT `bad` on an independent set."""
+    """Decide whether ACCEPT may stay on, from routes and GT `bad` on an independent set.
+
+    per_image: bound of P(bad | ACCEPT) <= limit on >= minimum_accepted accepted images.
+    batch_escape: bound of the share of all images whose bad pre-label escapes the quick
+    review <= limit (a dataset-level quality guarantee; no minimum count is needed because the
+    denominator is every image)."""
+    if guarantee not in ACCEPT_GUARANTEES:
+        raise ValueError(f"unknown ACCEPT guarantee {guarantee!r}: use {ACCEPT_GUARANTEES}")
     routes = np.asarray(routes, dtype=object)
     accepted = routes == ROUTE_ACCEPT
     accepted_count = int(accepted.sum())
     accepted_bad = int((np.asarray(bad, dtype=bool) & accepted).sum())
-    upper = false_acceptance_upper_bound(accepted_bad, accepted_count, confidence_level)
-    keep = accepted_count >= minimum_accepted and upper <= limit
-    return {
+    result = {
+        "guarantee": guarantee,
         "accepted_count": accepted_count,
         "accepted_bad_count": accepted_bad,
         "false_acceptance_rate": accepted_bad / accepted_count if accepted_count else None,
-        "upper_bound": upper,
         "confidence_level": confidence_level,
         "limit": limit,
-        "accept_kept": bool(keep),
+    }
+    if guarantee == "per_image":
+        upper = false_acceptance_upper_bound(accepted_bad, accepted_count, confidence_level)
+        keep = accepted_count >= minimum_accepted and upper <= limit
+    else:
+        image_count = len(routes)
+        upper = batch_escape_upper_bound(accepted_bad, image_count, confidence_level, catch_rate)
+        keep = accepted_count > 0 and upper <= limit
+        result |= {
+            "catch_rate": catch_rate,
+            "escaped_share": accepted_bad * (1 - catch_rate) / image_count if image_count else None,
+        }
+    return result | {"upper_bound": upper, "accept_kept": bool(keep)}
+
+
+def accept_guarantee_options(accept: dict, catch_rate: float) -> dict:
+    """Keyword arguments of accept_risk_check / meets_quality_constraint from the routing
+    `accept` configuration: the limit follows the chosen guarantee."""
+    guarantee = str(accept.get("guarantee", "per_image"))
+    limit_key = (
+        "batch_escape_limit" if guarantee == "batch_escape" else "false_acceptance_rate_limit"
+    )
+    return {
+        "limit": float(accept[limit_key]),
+        "confidence_level": float(accept["confidence_level"]),
+        "minimum_accepted": int(accept["minimum_accepted_for_bound"]),
+        "guarantee": guarantee,
+        "catch_rate": float(catch_rate),
     }
