@@ -14,7 +14,7 @@ src/alce/
   simulator/    cost (C_c, C_m, oracle 3 nhánh, chi phí rework), targets
   features/     handcrafted, dinov3 (global), dense_pooling, extract (theo phần, chạy tiếp được)
   estimators/   base (LightGBM, PCA trong fold, OOD), estimator (direct / operation, OOF), counts,
-                uncertainty (CQR), probability_calibration (isotonic), fusion
+                uncertainty (CQR), probability_calibration (isotonic / logistic), fusion
   judges/       jev_adapter (HTTP, retry, fallback), questions, overlay, cache;
                 openjev_claims / openjev_scorer / openjev_features (judge NLI mở, pilot)
   routing/      policy (3 nhánh + cận Clopper-Pearson), gate, budget, decide
@@ -46,7 +46,10 @@ alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng b�
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
 alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
 alce collect-openjev --split estimator_val --device cuda   # pilot openjev (GPU, Kaggle)
-alce openjev-pilot-report           # local: openjev có tín hiệu ngoài model gốc không
+alce collect-openjev --claims missing --limit 100000 --time-limit-hours 11   # chỉ claim overlay
+alce openjev-pilot-report [--claims missing]   # local: openjev có tín hiệu ngoài model gốc không
+alce train-openjev-decision --run-name R [--resume] ; alce predict-openjev-decision --run-name R
+alce openjev-decision-stacking R ; alce build-openjev-decision-variant R --feature-set base_plus_openjev
 alce tune-gate ; alce calibrate ; alce evaluate ; alce sensitivity
 alce decide ; alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
@@ -88,6 +91,8 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - Kiểm độ đông: `build-controlled-sets --source ground_truth` (pre-label hoàn hảo rồi làm hỏng cùng tỉ lệ): E phẳng theo số vật; tương quan E–số vật trên ảnh YOLO "tốt" phản ánh lỗi thật nhiều hơn ở ảnh đông.
   - Estimator có head `effort` (cross-entropy trên E) khi target có cột `effort`; mức dự đoán dùng `predicted_effort_level` (p_critical_miss > 0,10 hoặc thiếu → tối thiểu Medium). Policy: ACCEPT cần E dự đoán ≤ `accept.effort_maximum` (0,2), MANUAL khi E ≥ `manual_effort_minimum` (τ_manual 0,7). Hai ngưỡng này cố định, không vào lưới tune (tune theo chi phí sẽ luôn tắt τ_manual); mặc định vô cực nên policy khóa trước đó không đổi. Web: `level`/`difficulty`/`effort` lấy từ E khi có, mật độ chỉ là dự phòng (`level_source`).
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
+  - `p_bad`/`p_critical_miss` hiệu chuẩn bằng logistic (`probability_calibration`, 13/12/2026): isotonic gom p_bad thành khoảng 55 bậc, các ảnh trùng điểm làm giảm chất lượng xếp hạng (AURC 0,655 so với 0,643).
+  - D-LLM (openjev 0.8B LoRA trên state card chữ): không thêm gì so với B5 khi so với đối chứng `--feature-set base` (13/12/2026); card dựng từ chính đặc trưng của B5.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 
 ## Test

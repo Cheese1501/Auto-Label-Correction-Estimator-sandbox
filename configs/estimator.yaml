@@ -21,6 +21,11 @@ interval_coverage: 0.9
 # on the training rows of each fit, so the rare High level is not ignored; "none" = unweighted.
 effort_level_class_weight: balanced
 effort_quantiles: [0.05, 0.95]   # nominal 90% interval of E, CQR-calibrated per group
+# Map from raw LightGBM p_bad / p_critical_miss to calibrated probabilities, fitted on the
+# out-of-fold rows of estimator_train. logistic (Platt on the logit) keeps the ranking;
+# isotonic pooled p_bad into ~55 steps and lost ranking quality (calibration split, B5:
+# AURC 0.655 isotonic vs 0.643 logistic, ECE about equal; 2026-12-13).
+probability_calibration: logistic   # isotonic | logistic
 effort_interval:
   dark_brightness_maximum: 0.22   # image_statistics__brightness_mean below -> "dark"
   sparse_prelabel_maximum: 5      # box_geometry__prelabel_count at most -> "sparse"

@@ -39,10 +39,13 @@ class LightGBMSettings:
     dinov3_pca_components: int
     effort_level_class_weight: str = "balanced"
     effort_quantiles: tuple[float, float] = (0.05, 0.95)
+    probability_calibration: str = "isotonic"
 
     def __post_init__(self):
         if self.effort_level_class_weight not in ("balanced", "none"):
             raise ValueError("effort_level_class_weight must be 'balanced' or 'none'")
+        if self.probability_calibration not in ("isotonic", "logistic"):
+            raise ValueError("probability_calibration must be 'isotonic' or 'logistic'")
         if (
             len(self.effort_quantiles) != 2
             or not 0.0 < self.effort_quantiles[0] < self.effort_quantiles[1] < 1.0
@@ -71,6 +74,7 @@ class LightGBMSettings:
             interval_coverage=float(values["interval_coverage"]),
             dinov3_pca_components=int(values["dinov3_pca_components"]),
             effort_level_class_weight=str(values.get("effort_level_class_weight", "balanced")),
+            probability_calibration=str(values.get("probability_calibration", "isotonic")),
             effort_quantiles=tuple(
                 float(value) for value in values.get("effort_quantiles", (0.05, 0.95))
             ),

@@ -2,9 +2,10 @@
 
 kind = "operation" (B5-B7, proposed): separate LightGBM models for
     quality Q        cross-entropy objective, Q in [0, 1]
-    bad              binary classifier -> p_bad (isotonic-calibrated on out-of-fold rows)
+    bad              binary classifier -> p_bad (calibrated on out-of-fold rows: isotonic or
+                     logistic, estimator.yaml `probability_calibration`)
     critical_miss    binary classifier -> p_critical_miss: a pedestrian / rider that matters is
-                     missed (safety rule of the policy; isotonic-calibrated the same way)
+                     missed (safety rule of the policy; calibrated the same way)
     add / delete / resize / relabel   Poisson objective, real-valued expectations
     delta quantiles  quantile objective on proxy_delta (CQR-calibrated later)
   Costs are computed from the counts for any cost profile (no retraining).
@@ -40,7 +41,8 @@ from alce.estimators.base import (
 from alce.estimators.counts import enforce_count_consistency, expected_operations
 from alce.estimators.probability_calibration import (
     IsotonicCalibration,
-    fit_isotonic_calibration,
+    LogisticCalibration,
+    fit_probability_calibration,
 )
 from alce.estimators.uncertainty import (
     ConformalInterval,
@@ -90,8 +92,8 @@ class ImageEstimator:
     training_profile: CostProfile
     preprocessor: FeaturePreprocessor | None = None
     models: dict = field(default_factory=dict)
-    bad_calibration: IsotonicCalibration | None = None
-    critical_miss_calibration: IsotonicCalibration | None = None
+    bad_calibration: IsotonicCalibration | LogisticCalibration | None = None
+    critical_miss_calibration: IsotonicCalibration | LogisticCalibration | None = None
     delta_interval: ConformalInterval | None = None
     effort_interval: GroupConformalInterval | None = None
     feature_version: str = ""
@@ -179,11 +181,18 @@ class ImageEstimator:
             )
         return self
 
+    def _probability_calibration_method(self) -> str:
+        return getattr(self.settings, "probability_calibration", "isotonic")
+
     def calibrate_bad_probability(self, raw_p_bad, observed_bad) -> None:
-        self.bad_calibration = fit_isotonic_calibration(raw_p_bad, observed_bad)
+        self.bad_calibration = fit_probability_calibration(
+            self._probability_calibration_method(), raw_p_bad, observed_bad
+        )
 
     def calibrate_critical_miss_probability(self, raw_probability, observed_miss) -> None:
-        self.critical_miss_calibration = fit_isotonic_calibration(raw_probability, observed_miss)
+        self.critical_miss_calibration = fit_probability_calibration(
+            self._probability_calibration_method(), raw_probability, observed_miss
+        )
 
     # --- prediction -----------------------------------------------------------------------------
 
