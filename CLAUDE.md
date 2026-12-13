@@ -46,7 +46,8 @@ alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng b�
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
 alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
 alce collect-openjev --split estimator_val --device cuda   # pilot openjev (GPU, Kaggle)
-alce collect-openjev --claims missing --limit 100000 --time-limit-hours 11   # chỉ claim overlay
+alce collect-openjev --claims missing --limit 100000 [--groups vehicle] [--reverse] --time-limit-hours 11
+alce import-openjev-judgments R --split S --claims missing   # điểm ảnh -> openjev_decision__p_*
 alce openjev-pilot-report [--claims missing]   # local: openjev có tín hiệu ngoài model gốc không
 alce train-openjev-decision --run-name R [--resume] ; alce predict-openjev-decision --run-name R
 alce openjev-decision-stacking R ; alce build-openjev-decision-variant R --feature-set base_plus_openjev
@@ -93,6 +94,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - `p_bad`/`p_critical_miss` hiệu chuẩn bằng logistic (`probability_calibration`, 13/12/2026): isotonic gom p_bad thành khoảng 55 bậc, các ảnh trùng điểm làm giảm chất lượng xếp hạng (AURC 0,655 so với 0,643).
   - D-LLM (openjev 0.8B LoRA trên state card chữ): không thêm gì so với B5 khi so với đối chứng `--feature-set base` (13/12/2026); card dựng từ chính đặc trưng của B5.
+  - openjev 4B đọc ảnh (zero-shot, 3 claim overlay, toàn bộ estimator_val + calibration, 13/12/2026): tương quan với phần sai của B5 chỉ 0,03–0,05; end-to-end so với đối chứng ≈ 0. Không đưa vào fusion. Mac M5 (MPS) chấm khoảng 0,25 s/cặp, nhanh hơn T4 Kaggle khoảng 10 lần (T4 không có bf16); ảnh lấy về bằng notebook CPU xuất tar, chạy với `ALCE_PATH_BDD_IMAGES_TRAIN`.
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 
 ## Test

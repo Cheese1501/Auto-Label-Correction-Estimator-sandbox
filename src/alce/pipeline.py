@@ -946,6 +946,9 @@ def collect_openjev_command(
     groups: Annotated[
         str, typer.Option(help="comma list of openjev.yaml class_groups to claim; default all")
     ] = "",
+    reverse: Annotated[
+        bool, typer.Option(help="score from the end of the list (second worker on one split)")
+    ] = False,
 ) -> None:
     """Score the pre-label with the open openjev NLI judge (GPU). Only the image and the
     pre-label reach the model. Resumable: images already in the output file are skipped.
@@ -986,6 +989,8 @@ def collect_openjev_command(
     if output.exists():
         done = {json.loads(line)["image_id"] for line in output.read_text("utf-8").splitlines()}
     remaining = [image_id for image_id in image_ids if image_id not in done]
+    if reverse:
+        remaining.reverse()
     typer.echo(f"openjev {settings.subfolder}: {len(remaining)} of {len(image_ids)} images left")
     if not remaining:
         return
