@@ -487,14 +487,18 @@ class RoundSynchronizer:
     def record(self, samples: int) -> None:
         self.samples_in_round += samples
 
-    def after_step(self, model, finished: bool = False) -> None:
-        """Call after every optimizer step; synchronizes when the round time is up or at the end."""
+    def after_step(self, model, finished: bool = False) -> bool:
+        """Call after every optimizer step; synchronizes when the round time is up or at the end.
+        Returns True when merged weights were loaded (the caller saves a checkpoint then, so a
+        restart resumes from the merge instead of replaying the round)."""
         self.steps_in_round += 1
         if not finished and time.time() - self.round_started < self.round_seconds:
-            return
+            return False
         self.submit(model, finished)
-        if not finished:
-            self.wait_and_load(model)
+        if finished:
+            return False
+        self.wait_and_load(model)
+        return True
 
     def submit(self, model, finished: bool) -> None:
         from safetensors.torch import save_file
@@ -713,6 +717,10 @@ def fine_tune_vision_judge(
                 torch.nn.utils.clip_grad_norm_(trainable_parameters, 1.0)
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
+                if str(device).startswith("mps"):
+                    # Variable sequence lengths fragment the MPS cache: without this the
+                    # process grows to about 20 GB on a 16 GB Mac and swaps.
+                    torch.mps.empty_cache()
                 step += 1
                 elapsed = time.time() - started
                 if step % 10 == 0 or step == total_steps:
@@ -721,10 +729,11 @@ def fine_tune_vision_judge(
                         f"step {step}/{total_steps} loss {np.mean(running_loss[-50:]):.4f} "
                         f"{elapsed / 60:.1f} min, {rate:.2f} samples/s"
                     )
-                if step % settings.save_every_steps == 0:
+                synchronized = synchronizer is not None and synchronizer.after_step(
+                    model, finished=last_batch
+                )
+                if synchronized or step % settings.save_every_steps == 0:
                     _save_adapter(model, adapter_directory, state_now(), optimizer)
-                if synchronizer is not None:
-                    synchronizer.after_step(model, finished=last_batch)
                 if time_limit_seconds is not None and elapsed > time_limit_seconds:
                     log(f"time limit reached after {step} steps")
                     stopped_early = True

@@ -490,3 +490,16 @@ Mỗi thay đổi được ghi một dòng ngay khi làm. Ghi chú: các dòng t
 - **Huấn luyện nhiều máy** (`train-vlm-judge --workers air:0.36,pro:0.40,zephyrus:0.24 --worker-name ...`, `merge-vlm-judge-rounds`, `~/alce-train/vlm_sync_transport.sh`): mỗi máy train phần dữ liệu của mình (chia ngẫu nhiên có seed, không trùng); cứ 20 phút ghi trọng số LoRA, Air lấy trung bình có trọng số theo số mẫu và gửi lại; moment của optimizer giữ riêng từng máy. Chuyển file qua rsync (Pro) và tar qua ssh (Zephyrus), chịu được mạng chập chờn; máy đến muộn bắt đầu từ bản trung bình mới nhất. Test: chia đủ và không trùng, trung bình theo số mẫu, vòng gộp đến khi mọi máy xong.
 - Run chính `main2b_full` (Qwen3-VL-2B, 35.785 mẫu): Air 12.883 mẫu, Pro 14.314 mẫu bắt đầu 01:00; Zephyrus 8.588 mẫu nhập khi xong bản thử. Ước tính ~9–10 giờ thay vì ~30 giờ trên một máy. Bản thử 4B trên Pro dừng ở đầu (adapter chạy tiếp được), dời sau run chính.
 - **Nhánh "VLM gốc" xong** (Qwen3-VL-2B zero-shot, cùng prompt): estimator_val (3.972 ảnh) AUROC bad 0,53, critical 0,77, Spearman effort 0,10; calibration (3.926) 0,53 / 0,79 / 0,11. Ghép với B5c: gain ≈ 0 (bad −0,0012 [−0,0022; −0,0007] trên estimator_val).
+
+### 14/12/2026 02:40 — Kết quả bản thử fine-tune 2B, Zephyrus vào run chính, sửa phình bộ nhớ MPS
+- **Bản thử `pilot2b_qlora_2k`** (Zephyrus, Qwen3-VL-2B QLoRA 4-bit, 2.000 mẫu, 147 phút, loss cuối 0,21), so trên cùng 1.000 ảnh đầu của estimator_val (`alce vlm-judge-report`):
+
+  | | AUROC bad | AUROC critical | Spearman effort |
+  |---|---|---|---|
+  | VLM gốc (zero-shot) | 0,546 | 0,771 | 0,115 |
+  | Fine-tune 2.000 mẫu | 0,621 | 0,844 | 0,070 |
+  | B5c (đối chứng stacking) | 0,845 | 0,892 | 0,667 |
+
+  Ghép với B5c (stacking 5 fold × 20 lần): critical **+0,0032 [+0,0011; +0,0056]** (dương nhỏ, khoảng không chứa 0); bad −0,0033 [−0,0075; +0,0001]; effort âm nhẹ. Bản gốc ghép vào đều âm. → mới 6% dữ liệu đã có tín hiệu riêng cho sót người; chờ run chính.
+- Zephyrus vào run chính lúc 02:37 (nhập ở vòng 4 từ bản gộp vòng 3; GPU 3,96/4 GB, 100%).
+- **Phình bộ nhớ MPS:** tiến trình train trên Air chiếm 19 GB (Pro đỉnh 21 GB) thay vì 7,4 GB lúc đo; Air dùng 9 GB swap và chậm còn 0,28 mẫu/s. Lý do: độ dài chuỗi đổi theo ảnh làm bộ đệm MPS phân mảnh và không bao giờ được trả lại. Sửa: `torch.mps.empty_cache()` sau mỗi bước optimizer. Thêm: lưu checkpoint ngay sau khi nạp trọng số gộp, để khởi động lại không phải train lại cả vòng. Test mới cho bộ đồng bộ (12 test judge qua). Air và Pro tự khởi động lại bằng code mới ngay sau khi gộp vòng 4 (lúc hai máy đang chờ Zephyrus, nên gần như không tốn thời gian).

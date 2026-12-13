@@ -241,3 +241,27 @@ def test_merge_rounds_averages_workers_until_all_finish(tmp_path) -> None:
     assert torch.allclose(round_zero["weight"], torch.full((2,), 1.5))
     final = safetensors_torch.load_file(str(sync / FINAL_MERGED_FILE))
     assert torch.allclose(final["weight"], torch.full((2,), 3.0))
+
+
+def test_round_synchronizer_reports_when_merged_weights_are_loaded(tmp_path) -> None:
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    from alce.judges.vlm_judge_model import MERGED_FILE, RoundSynchronizer
+
+    model = {"weight": torch.zeros(2)}
+    synchronizer = RoundSynchronizer(tmp_path, "air", round_minutes=0, poll_seconds=0.01)
+    synchronizer._peft_functions = lambda: (
+        lambda current: dict(current),
+        lambda current, state: current.update(state),
+    )
+    synchronizer.start(model)
+    (tmp_path / "round_00000").mkdir()
+    safetensors_torch.save_file(
+        {"weight": torch.ones(2)}, str(tmp_path / "round_00000" / MERGED_FILE)
+    )
+    synchronizer.record(8)
+    assert synchronizer.after_step(model) is True
+    assert torch.equal(model["weight"], torch.ones(2))
+    assert synchronizer.round_index == 1
+    assert synchronizer.after_step(model, finished=True) is False
+    assert (tmp_path / "round_00001" / "worker_air.json").exists()
