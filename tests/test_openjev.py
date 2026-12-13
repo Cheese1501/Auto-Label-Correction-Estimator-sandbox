@@ -327,3 +327,26 @@ def test_judge_image_uses_batched_pairs_when_the_scorer_offers_them():
     assert scorer.pair_calls == [2]
     assert features["openjev__box_contradiction_mean"] == 0.7
     assert features["openjev__box_share_contradicted"] == 1.0
+
+
+def test_judge_image_missing_claims_only_skips_box_crops():
+    settings = OpenJevSettings.from_configuration()
+    scorer = FakeOpenJevScorer()
+    image = make_gradient_image(width=640, height=360)
+    boxes = [[50, 50, 150, 120], [350, 120, 410, 220]]
+
+    features = judge_image(image, boxes, [2, 0], scorer, settings, score_boxes=False)
+
+    assert len(scorer.calls) == 1  # only the overlay call with the missing claims
+    assert len(scorer.calls[0][1]) == len(settings.class_groups)
+    assert not any(key.startswith("openjev__box_") for key in features)
+    assert features["openjev__missing_person_contradiction"] == pytest.approx(0.70)
+
+
+def test_openjev_judgment_file_name_keeps_the_pilot_name():
+    from alce.pipeline import openjev_judgment_file_name
+
+    assert openjev_judgment_file_name("estimator_val", "all") == "openjev_estimator_val.jsonl"
+    assert openjev_judgment_file_name("calibration", "missing") == (
+        "openjev_calibration_missing.jsonl"
+    )

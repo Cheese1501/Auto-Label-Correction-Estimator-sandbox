@@ -121,9 +121,16 @@ def judge_image(
     class_ids: Sequence[int],
     scorer: OpenJevScorer,
     settings: OpenJevSettings,
+    score_boxes: bool = True,
 ) -> dict[str, float | int]:
-    """Score per-box crops and the whole-image overlay, returning flat openjev__ features."""
-    box_claim_list = box_claims(boxes_xyxy, class_ids, settings.minimum_box_side)
+    """Score per-box crops and the whole-image overlay, returning flat openjev__ features.
+
+    With `score_boxes=False` only the whole-image "every <group> is boxed" claims are scored
+    (three pairs per image instead of one per box); the box features are left out.
+    """
+    box_claim_list = (
+        box_claims(boxes_xyxy, class_ids, settings.minimum_box_side) if score_boxes else []
+    )
     scored_count = len(box_claim_list)
     skipped_count = len(boxes_xyxy) - scored_count
 
@@ -165,14 +172,18 @@ def judge_image(
         box_entailment_mean = float("nan")
         box_share_contradicted = float("nan")
 
-    features: dict[str, float | int] = {
-        f"{FEATURE_PREFIX}box_count_scored": scored_count,
-        f"{FEATURE_PREFIX}box_count_skipped": skipped_count,
-        f"{FEATURE_PREFIX}box_contradiction_mean": box_contradiction_mean,
-        f"{FEATURE_PREFIX}box_contradiction_max": box_contradiction_max,
-        f"{FEATURE_PREFIX}box_entailment_mean": box_entailment_mean,
-        f"{FEATURE_PREFIX}box_share_contradicted": box_share_contradicted,
-    }
+    features: dict[str, float | int] = (
+        {}
+        if not score_boxes
+        else {
+            f"{FEATURE_PREFIX}box_count_scored": scored_count,
+            f"{FEATURE_PREFIX}box_count_skipped": skipped_count,
+            f"{FEATURE_PREFIX}box_contradiction_mean": box_contradiction_mean,
+            f"{FEATURE_PREFIX}box_contradiction_max": box_contradiction_max,
+            f"{FEATURE_PREFIX}box_entailment_mean": box_entailment_mean,
+            f"{FEATURE_PREFIX}box_share_contradicted": box_share_contradicted,
+        }
+    )
 
     missing_claim_list = missing_claims(settings.class_groups)
     if missing_claim_list:

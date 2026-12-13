@@ -921,6 +921,14 @@ def collect_jev_command(
             typer.echo(f"{position}/{len(image_ids)} {status_counts}")
 
 
+OPENJEV_CLAIM_MODES = {"all", "missing"}
+
+
+def openjev_judgment_file_name(split: str, claims: str) -> str:
+    """collect-openjev output file: the box + overlay pilot keeps its original name."""
+    return f"openjev_{split}.jsonl" if claims == "all" else f"openjev_{split}_{claims}.jsonl"
+
+
 @app.command("collect-openjev")
 def collect_openjev_command(
     split: Annotated[str, typer.Option(help="estimator_val for the zero-shot pilot")] = (
@@ -928,9 +936,17 @@ def collect_openjev_command(
     ),
     limit: Annotated[int | None, typer.Option(help="default: pilot_image_count")] = None,
     device: str = "cuda",
+    claims: Annotated[
+        str, typer.Option(help="all (box crops + overlay) | missing (overlay claims only)")
+    ] = "all",
+    time_limit_hours: Annotated[
+        float | None, typer.Option(help="stop cleanly after this long (rerun to resume)")
+    ] = None,
 ) -> None:
     """Score the pre-label with the open openjev NLI judge (GPU). Only the image and the
-    pre-label reach the model. Resumable: images already in the output file are skipped."""
+    pre-label reach the model. Resumable: images already in the output file are skipped.
+    `--claims missing` scores only the three whole-image "every <group> is boxed" claims,
+    about ten times faster, into its own file."""
     import time
 
     from PIL import Image
@@ -942,6 +958,8 @@ def collect_openjev_command(
 
     if split == "final_test":
         stop("openjev is a pilot: do not run it on final_test")
+    if claims not in OPENJEV_CLAIM_MODES:
+        stop(f"--claims must be one of {sorted(OPENJEV_CLAIM_MODES)}")
     settings = OpenJevSettings.from_configuration()
     manifest = load_manifest()
     rows = manifest[manifest["split"] == split].set_index("image_id")
@@ -950,7 +968,7 @@ def collect_openjev_command(
         limit or settings.pilot_image_count,
         int(load_configuration("estimator")["seed"]),
     )
-    output = data_path("openjev", f"openjev_{split}.jsonl")
+    output = data_path("openjev", openjev_judgment_file_name(split, claims))
     output.parent.mkdir(parents=True, exist_ok=True)
     done = set()
     if output.exists():
@@ -970,8 +988,14 @@ def collect_openjev_command(
     )
     predictions = prelabels_only(load_predictions(split))
     boxes_by_image = dict(tuple(predictions.groupby("image_id", sort=False)))
+    run_started = time.perf_counter()
     with output.open("a", encoding="utf-8") as handle:
         for position, image_id in enumerate(remaining, start=1):
+            if time_limit_hours is not None and (
+                time.perf_counter() - run_started > time_limit_hours * 3600
+            ):
+                typer.echo(f"time limit reached after {position - 1} images: rerun to resume")
+                break
             boxes = boxes_by_image.get(image_id, predictions.iloc[0:0])
             started = time.perf_counter()
             record = {"image_id": image_id, "subfolder": settings.subfolder}
@@ -984,6 +1008,7 @@ def collect_openjev_command(
                             boxes["class_id"].tolist(),
                             scorer,
                             settings,
+                            score_boxes=claims == "all",
                         )
                     )
                 record["status"] = "ok"
@@ -1000,15 +1025,20 @@ def collect_openjev_command(
 def openjev_pilot_report_command(
     split: str = "estimator_val",
     variant: str = "",
+    claims: Annotated[str, typer.Option(help="all | missing: which collect-openjev file")] = (
+        "all"
+    ),
 ) -> None:
     """Does openjev carry signal the base model lacks? AUROC for bad images and Spearman with
     E, missed objects and the base model's E residual. Offline (GT targets for scoring only)."""
     from alce.evaluation.openjev_pilot import openjev_signal
 
     variant = variant or load_configuration("estimator")["proposed_variant"]
-    path = data_path("openjev", f"openjev_{split}.jsonl")
+    if claims not in OPENJEV_CLAIM_MODES:
+        stop(f"--claims must be one of {sorted(OPENJEV_CLAIM_MODES)}")
+    path = data_path("openjev", openjev_judgment_file_name(split, claims))
     if not path.exists():
-        stop(f"{path} is missing: run `alce collect-openjev --split {split}` first")
+        stop(f"{path} is missing: run `alce collect-openjev --split {split} --claims {claims}`")
     records = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
     judgments = pd.DataFrame(records)
     successful = judgments[judgments["status"] == "ok"].drop_duplicates("image_id", keep="last")
@@ -1022,7 +1052,8 @@ def openjev_pilot_report_command(
         errors=int((judgments["status"] != "ok").sum()),
         median_seconds_per_image=float(successful["seconds"].median()) if len(successful) else None,
     )
-    write_json(report, experiment_path(f"openjev_pilot_{split}.json"))
+    suffix = "" if claims == "all" else f"_{claims}"
+    write_json(report, experiment_path(f"openjev_pilot_{split}{suffix}.json"))
     typer.echo(json.dumps(report, indent=1, default=_json_default))
 
 
