@@ -38,3 +38,16 @@ second_opinion:
   match_iou: 0.3                  # a 1280 px box overlapping a pre-label box this much is "seen"
   confidence_levels: [0.25, 0.5]  # counts of unseen boxes at each confidence
   small_box_side_maximum: 32      # pixels (original image): short side at most -> "small"
+
+# Retake TTA (same features as second_opinion, group flip_opinion): the same best.pt on the
+# left-right mirrored image at the pre-label size; boxes are mirrored back before matching.
+# Objects seen in only one orientation are where the 640 px run is unsure.
+flip_opinion:
+  image_size: 640
+  batch_size: 32
+  store_confidence_threshold: 0.10
+  rows_per_part: 2000
+  match_iou: 0.3
+  confidence_levels: [0.25, 0.5]
+  small_box_side_maximum: 32
+  horizontal_flip: true

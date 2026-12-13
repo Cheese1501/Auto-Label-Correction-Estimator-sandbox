@@ -153,3 +153,36 @@ def test_safe_set_bounds_use_the_lowest_risk_images():
     assert bounds["50"]["upper_bound"] == pytest.approx(1 - 0.05 ** (1 / 50))
     assert bounds["100"]["bad_rate"] == 0.5
     assert "500" not in bounds
+
+
+def test_flip_kind_uses_its_own_group_and_settings():
+    flip = SecondOpinionSettings.from_configuration("flip")
+    assert flip.horizontal_flip and flip.group == "flip_opinion" and flip.image_size == 640
+    names = second_opinion_column_names(flip)
+    assert all(name.startswith("flip_opinion__") for name in names)
+    box = np.array([[100, 100, 200, 200]], float)
+    features = image_second_opinion_features(
+        box, [CAR], np.array([[500, 100, 600, 200]], float), [CAR], [0.9], flip
+    )
+    assert features["flip_opinion__unmatched_count_c50"] == 1
+    assert set(features) == set(names)
+    with pytest.raises(ValueError):
+        SecondOpinionSettings.from_configuration("rotate")
+
+
+def test_boxes_from_a_mirrored_image_map_back(tmp_path):
+    from PIL import Image
+
+    from alce.detectors.infer import flipped_bgr_image, unflip_boxes
+
+    boxes = np.array([[10.0, 5.0, 40.0, 25.0], [0.0, 0.0, 100.0, 50.0]])
+    mirrored = np.array([[60.0, 5.0, 90.0, 25.0], [0.0, 0.0, 100.0, 50.0]])
+    np.testing.assert_allclose(unflip_boxes(mirrored, 100), boxes)
+    np.testing.assert_allclose(unflip_boxes(unflip_boxes(boxes, 100), 100), boxes)
+    pixels = np.zeros((4, 6, 3), np.uint8)
+    pixels[:, 0] = [255, 0, 0]  # red left column
+    Image.fromarray(pixels).save(tmp_path / "image.png")
+    flipped = flipped_bgr_image(tmp_path / "image.png")
+    assert flipped.shape == (4, 6, 3) and flipped.flags["C_CONTIGUOUS"]
+    assert (flipped[:, -1] == [0, 0, 255]).all()  # now the right column, in BGR order
+    assert (flipped[:, 0] == 0).all()

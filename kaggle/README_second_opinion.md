@@ -101,3 +101,12 @@ Khoảng tin cậy lấy bằng bootstrap theo nhóm session trên dự đoán o
 | `CUDA out of memory` | GPU hết bộ nhớ ở 1280 px | Báo Claude để giảm `second_opinion.batch_size` (đang 8) |
 | `failed: git clone` | Internet tắt | Bật Internet On |
 | Phiên dừng ở 12 giờ | Quá giới hạn | Chạy lại: các phần đã xong trong phiên mới sẽ phải làm lại; báo Claude để chia nhỏ theo tập |
+
+## Thêm: TTA lật ảnh (biến thể B9)
+
+Cùng notebook, đặt `KINDS = ["flip"]` ở ô Settings (đặt tên notebook `alce-flip-opinion` để giữ
+riêng output). YOLO chạy trên ảnh **lật ngang** ở 640 px, khung được lật lại rồi so với pre-label:
+vật chỉ thấy ở một chiều là chỗ YOLO không chắc. Nhóm đặc trưng `flip_opinion`, biến thể
+**B9 = B8 + flip_opinion**. Trong `alce-train-estimator`, gắn thêm output `alce-flip-opinion` và đặt
+`VARIANTS = "B5_operation,B8_second_opinion,B9_flip_opinion"`; ô so sánh in cả B8 vs B5 và **B9 vs B8**
+(TTA thêm được gì ngoài 1280 px).
