@@ -1164,7 +1164,9 @@ def with_decision_override(predictions: pd.DataFrame, override: pd.DataFrame) ->
 def build_openjev_decision_variant_command(
     run_name: str,
     name: Annotated[str, typer.Option(help="estimator variant to write")] = "D_LLM",
-    feature_set: Annotated[str, typer.Option(help="openjev | base_plus_openjev")] = "openjev",
+    feature_set: Annotated[
+        str, typer.Option(help="openjev | base_plus_openjev | base (control)")
+    ] = "openjev",
     variant: str = "",
 ) -> None:
     """D-LLM as an estimator variant: the base variant's predictions with the decision columns

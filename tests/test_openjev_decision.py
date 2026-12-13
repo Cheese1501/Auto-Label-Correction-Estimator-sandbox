@@ -280,3 +280,21 @@ def test_decision_override_keeps_base_columns_and_order():
     assert list(result.columns) == ["image_id", "p_bad", "delta_low"]
     assert dict(zip(result["image_id"], result["p_bad"], strict=True)) == {"a": 0.8, "c": 0.9}
     assert dict(zip(result["image_id"], result["delta_low"], strict=True)) == {"a": 1.0, "c": 3.0}
+
+
+def test_decision_feature_matrix_base_control_has_no_openjev_columns():
+    import pandas as pd
+
+    from alce.evaluation.openjev_decision import _decision_feature_matrix
+
+    frame = pd.DataFrame(
+        {
+            "p_bad": [0.2, 0.8],
+            "p_critical_miss": [0.1, 0.4],
+            "effort": [0.1, 0.6],
+            "openjev_decision__p_acceptable": [0.7, 0.2],
+        }
+    )
+    assert _decision_feature_matrix(frame, "base").shape == (2, 3)
+    assert _decision_feature_matrix(frame, "base_plus_openjev").shape == (2, 4)
+    assert _decision_feature_matrix(frame, "openjev").shape == (2, 1)

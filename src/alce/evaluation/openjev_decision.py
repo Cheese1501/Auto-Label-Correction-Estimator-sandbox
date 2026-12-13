@@ -428,14 +428,17 @@ def _decision_feature_matrix(frame: pd.DataFrame, feature_set: str) -> np.ndarra
     openjev_features = _logit(frame.loc[:, openjev_columns].to_numpy(dtype=np.float64))
     if feature_set == "openjev":
         return openjev_features
+    base_features = np.column_stack(
+        [
+            _logit(frame["p_bad"].to_numpy(dtype=np.float64)),
+            _logit(frame["p_critical_miss"].to_numpy(dtype=np.float64)),
+            frame["effort"].to_numpy(dtype=np.float64),
+        ]
+    )
+    if feature_set == "base":
+        # Control: the same heads on the base outputs alone, without openjev.
+        return base_features
     if feature_set == "base_plus_openjev":
-        base_features = np.column_stack(
-            [
-                _logit(frame["p_bad"].to_numpy(dtype=np.float64)),
-                _logit(frame["p_critical_miss"].to_numpy(dtype=np.float64)),
-                frame["effort"].to_numpy(dtype=np.float64),
-            ]
-        )
         return np.hstack([base_features, openjev_features])
     raise ValueError(f"unknown feature set {feature_set!r}")
 
@@ -514,18 +517,18 @@ def decision_variant_predictions(
             how="inner",
         ).reset_index(drop=True)
         output[split] = merged
+    target_columns = ["bad", "critical_miss", "effort", "effort_level"]
     fit_frame = output[fit_split].merge(
-        targets.loc[:, ["image_id", "bad", "critical_miss", "effort", "effort_level"]].rename(
-            columns={"effort": "target_effort"}
+        targets.loc[:, ["image_id", *target_columns]].rename(
+            columns={column: f"target_{column}" for column in target_columns}
         ),
         on="image_id",
         how="inner",
     )
     if len(fit_frame) != len(output[fit_split]):
         raise ValueError("every fit-split image needs targets")
-    fit_targets = fit_frame.loc[
-        :, ["bad", "critical_miss", "target_effort", "effort_level"]
-    ].rename(columns={"target_effort": "effort"})
+    fit_targets = fit_frame.loc[:, [f"target_{column}" for column in target_columns]]
+    fit_targets.columns = target_columns
     fit_features = _decision_feature_matrix(fit_frame, feature_set)
     replaced: dict[str, dict] = {}
     splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
