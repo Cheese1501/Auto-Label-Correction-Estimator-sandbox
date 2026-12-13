@@ -47,3 +47,6 @@ kaggle.json
 .idea/
 Thumbs.db
 .DS_Store
+
+# review desk logins (copy review_desk.env.example)
+review_desk.env

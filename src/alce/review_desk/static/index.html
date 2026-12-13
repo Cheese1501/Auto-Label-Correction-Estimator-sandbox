@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALCE · Bàn kiểm nhãn</title>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #F5F3EE; --card: #FFFFFF; --ink: #14181F; --soft: #5A6372; --line: #E2DED5;
+  --teal: #1F7A86; --teal-bg: #E3F1F2; --amber: #D98A1C; --amber-bg: #FBF0DE;
+  --violet: #6B5BD2; --violet-bg: #ECE9FB; --green: #2E8B57; --green-bg: #E2F3E8;
+  --red: #D64545; --red-bg: #FBE6E6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 'Be Vietnam Pro', Arial, sans-serif; }
+header { background: var(--ink); color: #fff; padding: 18px 32px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 22px; }
+header h1 span { color: #F2A541; }
+.steps { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.step { padding: 6px 14px; border-radius: 999px; background: #2A303B; color: #AEB6C2; font-size: 14px; font-weight: 600; }
+.step.on { background: #F2A541; color: var(--ink); }
+.step.done { background: #2E8B57; color: #fff; }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 32px 80px; display: flex; flex-direction: column; gap: 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; }
+h2 { margin: 0 0 10px; font-size: 20px; }
+h3 { margin: 0 0 6px; font-size: 16px; }
+.muted { color: var(--soft); font-size: 14px; }
+.explain { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 12px; }
+.explain div { background: var(--bg); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+.explain b { display: block; font-size: 15px; margin-bottom: 4px; }
+.drop { border: 2px dashed #C9C3B6; border-radius: 14px; padding: 28px; text-align: center; cursor: pointer; }
+.drop.hover { border-color: var(--teal); background: var(--teal-bg); }
+button, .button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer; background: var(--ink); color: #fff; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+button.secondary, .button.secondary { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.metric { background: var(--bg); border-radius: 12px; padding: 14px 16px; }
+.metric .value { font-size: 28px; font-weight: 800; line-height: 1.1; }
+.metric .label { font-size: 13px; color: var(--soft); }
+.image-card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 22px; }
+.viewer { position: relative; border-radius: 12px; overflow: hidden; background: #111; }
+.viewer img { display: block; width: 100%; height: auto; }
+.layer { position: absolute; inset: 0; pointer-events: none; }
+.bx { position: absolute; border: 2px solid; }
+.bx.machine { border-color: #F2A541; }
+.bx.region { border: 3px dashed #4FD1DD; background: rgba(79,209,221,.08); }
+.bx.region span { position: absolute; left: -2px; top: -24px; background: #4FD1DD; color: #10151F; font-weight: 800; font-size: 13px; padding: 1px 7px; border-radius: 6px; }
+.bx.final { border-color: #47D18C; }
+.bx.added { border: 3px solid #47D18C; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+.bx.truth { border: 2px dashed #FFFFFF; }
+.bx.missed { border: 3px solid #FF5A5A; }
+.toggles { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.toggles label { font-size: 13px; background: var(--bg); padding: 4px 10px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.decision { border-radius: 14px; padding: 14px 18px; }
+.decision.correction { background: var(--amber-bg); }
+.decision.manual_annotation { background: var(--violet-bg); }
+.decision.quick_review { background: var(--green-bg); }
+.decision .title { font-size: 24px; font-weight: 800; }
+.decision.correction .title { color: var(--amber); }
+.decision.manual_annotation .title { color: var(--violet); }
+.decision.quick_review .title { color: var(--green); }
+ol.todo { margin: 8px 0 0; padding-left: 20px; }
+ol.todo li { margin: 4px 0; }
+.why { margin-top: 14px; }
+.why table, .results table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.why td, .results td, .results th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.results th { color: var(--soft); font-weight: 600; }
+.chosen { font-weight: 700; }
+.panel { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.timer { font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 800; min-width: 80px; }
+.good { color: var(--green); font-weight: 700; }
+.bad { color: var(--red); font-weight: 700; }
+.note { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--soft); }
+.error { background: var(--red-bg); color: #8A1F1F; border-radius: 10px; padding: 10px 14px; }
+.spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.hidden { display: none !important; }
+@media (max-width: 900px) {
+  main { padding: 16px; }
+  .image-card, .summary, .explain { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>ALCE <span>·</span> Bàn kiểm nhãn</h1>
+  <div class="steps">
+    <div class="step on" id="step-1">1 · Tải ảnh</div>
+    <div class="step" id="step-2">2 · ALCE đề xuất</div>
+    <div class="step" id="step-3">3 · Sửa trên CVAT</div>
+    <div class="step" id="step-4">4 · Kết quả</div>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Web này làm gì?</h2>
+    <div class="muted">Máy (YOLO) đã vẽ khung nháp cho ảnh. Người gán nhãn phải kiểm lại. ALCE xem trước bản nháp và nói cho người kiểm biết nên làm ảnh này theo cách nào để đỡ tốn công nhất.</div>
+    <div class="explain">
+      <div><b>1. Tải ảnh lên</b>YOLO vẽ khung nháp (màu cam).</div>
+      <div><b>2. ALCE đề xuất</b>Nên duyệt nhanh, chỉnh sửa hay vẽ lại; vì sao; soi vùng nào (ô xanh).</div>
+      <div><b>3. Sửa trên CVAT</b>Mở đúng ảnh trong CVAT, bấm giờ, sửa theo gợi ý.</div>
+      <div><b>4. Xem kết quả</b>Bạn đã thêm/xóa/sửa bao nhiêu khung, mất bao lâu; ảnh có đáp án thì chấm lỗi trước và sau.</div>
+    </div>
+  </section>
+
+  <section class="card" id="upload-card">
+    <h2>Bước 1 · Tải ảnh lên</h2>
+    <div class="drop" id="drop">
+      <p><b>Kéo 1–10 ảnh đường phố vào đây</b> hoặc bấm để chọn (JPG/PNG, tốt nhất 1280 × 720).</p>
+      <p class="muted">Ảnh BDD100K có sẵn đáp án (ví dụ trong <code>tests/fixtures/bdd/images</code>) sẽ được chấm lỗi thật ở bước 4.</p>
+      <input type="file" id="file-input" accept="image/*" multiple class="hidden">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="analyze" disabled>Phân tích bằng ALCE</button>
+      <span class="muted" id="picked"></span>
+    </div>
+    <div id="upload-error" class="error hidden" style="margin-top:12px"></div>
+  </section>
+
+  <section class="card hidden" id="batch-card">
+    <h2 id="batch-title">Bước 2 · ALCE đề xuất cho lô ảnh</h2>
+    <div class="summary" id="batch-summary"></div>
+    <div class="note" style="margin-top:12px">Mục tiêu: sau khi người kiểm làm theo đề xuất, <b>cả lô</b> còn không quá 5% lỗi (tính theo mức nghiêm trọng), với ít thời gian nhất. Từng ảnh có thể trên hoặc dưới 5%. Mọi số giây là <b>dự đoán mô phỏng</b>, không phải thời gian đo.</div>
+    <div class="row panel">
+      <button id="send">Gửi cả lô sang CVAT</button>
+      <button class="secondary" id="refresh">Lấy kết quả từ CVAT</button>
+      <span class="muted" id="send-status"></span>
+    </div>
+  </section>
+
+  <div id="images"></div>
+</main>
+
+<script>
+const state = { files: [], batch: null, results: {}, timers: {} };
+const $ = id => document.getElementById(id);
+const fmtPct = v => v == null ? '–' : (v * 100).toFixed(1).replace('.', ',') + '%';
+const fmtNum = v => v == null ? '–' : String(v).replace('.', ',');
+const fmtSec = v => v == null ? '–' : Math.round(v) + ' s';
+const decisionName = { correction: 'Chỉnh sửa nhãn máy', manual_annotation: 'Vẽ lại từ đầu', quick_review: 'Duyệt nhanh' };
+
+function setStep(n) {
+  for (let i = 1; i <= 4; i++) {
+    const el = $('step-' + i);
+    el.className = 'step' + (i < n ? ' done' : i === n ? ' on' : '');
+  }
+}
+function loadTimers() { try { state.timers = JSON.parse(localStorage.getItem('alce-desk-timers') || '{}'); } catch { state.timers = {}; } }
+function saveTimers() { try { localStorage.setItem('alce-desk-timers', JSON.stringify(state.timers)); } catch {} }
+function elapsed(id) { const t = state.timers[id]; if (!t) return 0; return (t.total || 0) + (t.start ? (Date.now() - t.start) / 1000 : 0); }
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let data; try { data = JSON.parse(text); } catch { data = { detail: text }; }
+  if (!response.ok) throw new Error(data.detail || ('Lỗi ' + response.status));
+  return data;
+}
+
+// ---------- step 1: upload ----------
+const drop = $('drop'), input = $('file-input');
+drop.onclick = () => input.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('hover'); };
+drop.ondragleave = () => drop.classList.remove('hover');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover'); pick([...e.dataTransfer.files]); };
+input.onchange = () => pick([...input.files]);
+function pick(files) {
+  state.files = files.filter(f => f.type.startsWith('image/')).slice(0, 10);
+  $('picked').textContent = state.files.length ? state.files.length + ' ảnh: ' + state.files.map(f => f.name).join(', ') : '';
+  $('analyze').disabled = !state.files.length;
+}
+$('analyze').onclick = async () => {
+  const button = $('analyze');
+  button.disabled = true; button.innerHTML = '<span class="spinner"></span> Đang phân tích…';
+  $('upload-error').classList.add('hidden');
+  try {
+    const form = new FormData();
+    state.files.forEach(f => form.append('files', f));
+    state.batch = await api('/api/analyze', { method: 'POST', body: form });
+    try { localStorage.setItem('alce-desk-batch', state.batch.batch_id); } catch {}
+    state.results = {};
+    render();
+  } catch (error) {
+    $('upload-error').textContent = error.message; $('upload-error').classList.remove('hidden');
+  } finally { button.innerHTML = 'Phân tích bằng ALCE'; button.disabled = !state.files.length; }
+};
+
+// ---------- step 2–4: render ----------
+function render() {
+  const b = state.batch; if (!b) return;
+  $('batch-card').classList.remove('hidden');
+  const counts = b.decision_counts || {};
+  const sent = Object.keys(b.cvat.images || {}).length > 0;
+  const hasResults = Object.keys(state.results).length > 0;
+  setStep(hasResults ? 4 : sent ? 3 : 2);
+  $('batch-title').textContent = 'Bước 2 · ALCE đề xuất cho ' + b.images.length + ' ảnh';
+  $('batch-summary').innerHTML = `
+    <div class="metric"><div class="value">${fmtPct(b.initial_error_rate)} → ${fmtPct(b.proposed.weighted_error_rate)}</div><div class="label">lỗi nhãn máy → lỗi dự kiến sau khi kiểm theo ALCE</div></div>
+    <div class="metric"><div class="value">${fmtSec(b.proposed.total_workload)}</div><div class="label">tổng thời gian dự kiến theo ALCE</div></div>
+    <div class="metric"><div class="value">${fmtSec(b.fixed.total_workload)}</div><div class="label">nếu kiểm mọi ảnh cùng một cách (lỗi còn ${fmtPct(b.fixed.weighted_error_rate)})</div></div>
+    <div class="metric"><div class="value">${counts.correction || 0} · ${counts.manual_annotation || 0} · ${counts.quick_review || 0}</div><div class="label">chỉnh sửa · vẽ lại · duyệt nhanh</div></div>`;
+  $('send').disabled = sent || b.cvat.writes_enabled === false;
+  $('send').textContent = sent ? 'Đã gửi sang CVAT' : 'Gửi cả lô sang CVAT';
+  $('refresh').disabled = !sent;
+  $('images').innerHTML = '';
+  b.images.forEach((image, index) => $('images').appendChild(imageCard(image, index)));
+}
+
+function boxDiv(box, w, h, cls, text) {
+  const d = document.createElement('div');
+  d.className = 'bx ' + cls;
+  d.style.left = (box[0] / w * 100) + '%'; d.style.top = (box[1] / h * 100) + '%';
+  d.style.width = ((box[2] - box[0]) / w * 100) + '%'; d.style.height = ((box[3] - box[1]) / h * 100) + '%';
+  if (text != null) { const s = document.createElement('span'); s.textContent = text; d.appendChild(s); }
+  return d;
+}
+
+function todoList(image) {
+  if (image.decision === 'manual_annotation') return `<ol class="todo"><li>Bỏ qua nhãn máy (task CVAT chỉ có ảnh).</li><li>Quét cả ảnh và vẽ khung cho mọi xe, người, biển báo, đèn.</li></ol>`;
+  if (image.decision === 'quick_review') return `<ol class="todo"><li>Nhìn lướt ảnh (khoảng ${fmtSec(image.search_seconds)}).</li><li>Thấy ổn thì xác nhận, không cần sửa.</li></ol>`;
+  const regions = image.regions.length ? `<li>Soi kỹ <b>${image.regions.length} ô xanh</b> theo thứ tự số: đây là chỗ ALCE nghi máy bỏ sót vật.</li>` : '';
+  return `<ol class="todo">${regions}<li>Quét cả ảnh tìm vật máy chưa khoanh (khoảng ${fmtSec(image.search_seconds)}).</li><li>Kiểm từng khung cam (khoảng ${fmtNum(image.box_check_seconds)} s/khung): kéo cho khớp, xóa khung thừa, đổi lớp nếu sai.</li></ol>`;
+}
+
+function imageCard(image, index) {
+  const card = document.createElement('section');
+  card.className = 'card';
+  const w = image.width || 1280, h = image.height || 720;
+  const result = state.results[image.image_id];
+  const link = (state.batch.cvat.images || {})[image.image_id];
+  const chosenCorrection = image.decision !== 'manual_annotation';
+  card.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0">Ảnh ${index + 1}${image.file_name ? ' · <span class="muted">' + image.file_name + '</span>' : ''}</h2>
+      <span class="muted">${image.has_truth ? 'Có đáp án BDD: sẽ chấm lỗi thật' : 'Không có đáp án: chỉ xem được thay đổi'}</span>
+    </div>
+    <div class="image-card">
+      <div>
+        <div class="viewer"><img alt="ảnh ${index + 1}" src="/api/image/${encodeURIComponent(image.image_id)}/file"><div class="layer"></div></div>
+        <div class="toggles"></div>
+        ${image.size_warning ? '<div class="note" style="margin-top:8px">Ảnh không phải cỡ 1280 × 720 như dữ liệu huấn luyện: kết quả kém tin cậy hơn.</div>' : ''}
+      </div>
+      <div>
+        <div class="decision ${image.decision}">
+          <div class="muted">ALCE đề xuất</div>
+          <div class="title">${decisionName[image.decision] || image.decision}</div>
+          ${todoList(image)}
+        </div>
+        <div class="why">
+          <h3>Vì sao?</h3>
+          <table>
+            <tr><td>Máy vẽ</td><td><b>${image.machine_boxes.length}</b> khung</td></tr>
+            <tr><td>ALCE đoán ảnh có</td><td>khoảng <b>${fmtNum(image.expected_objects)}</b> vật</td></tr>
+            <tr><td>Máy bỏ sót (đoán)</td><td>khoảng <b>${fmtNum(image.expected_missing)}</b> vật</td></tr>
+            <tr><td>Khung sai/lệch/thừa (đoán)</td><td>khoảng <b>${fmtNum(image.expected_wrong)}</b> khung</td></tr>
+            <tr><td>Lỗi nếu không ai kiểm</td><td><b>${fmtPct(image.initial_error_rate)}</b></td></tr>
+          </table>
+          <table style="margin-top:10px">
+            <tr><td></td><td class="muted">Thời gian</td><td class="muted">Lỗi còn lại</td></tr>
+            <tr class="${chosenCorrection ? 'chosen' : ''}"><td>${chosenCorrection ? '✔ ' : ''}Sửa nhãn máy</td><td>${fmtSec(image.correction_seconds)}</td><td>${fmtPct(image.correction_error_rate)}</td></tr>
+            <tr class="${chosenCorrection ? '' : 'chosen'}"><td>${chosenCorrection ? '' : '✔ '}Vẽ lại từ đầu</td><td>${fmtSec(image.redraw_seconds)}</td><td>${fmtPct(image.redraw_error_rate)}</td></tr>
+          </table>
+          <div class="muted" style="margin-top:6px">ALCE chọn cách đổi được nhiều chất lượng nhất cho mỗi giây bỏ ra, sao cho cả lô đạt mục tiêu 5%.</div>
+        </div>
+        <div class="panel">
+          <h3>Bước 3 · Sửa trên CVAT</h3>
+          ${link ? `<div class="row">
+              <a class="button" target="_blank" rel="noreferrer" href="${link.url}">Mở ảnh này trong CVAT ↗</a>
+              <span class="timer" data-timer="${image.image_id}">0:00</span>
+              <button class="secondary" data-start="${image.image_id}">Bắt đầu bấm giờ</button>
+            </div>
+            <div class="muted" style="margin-top:6px">Bấm giờ khi bắt đầu sửa, bấm lại khi xong. Sửa xong nhấn Ctrl+S trong CVAT. Các ô xanh trong CVAT chỉ là gợi ý, không cần xóa.</div>`
+          : '<div class="muted">Bấm “Gửi cả lô sang CVAT” ở trên để tạo việc.</div>'}
+        </div>
+        ${result ? resultPanel(image, result) : ''}
+      </div>
+    </div>`;
+  // overlay layers
+  const layer = card.querySelector('.layer');
+  const groups = {
+    machine: { name: 'Nhãn máy', color: '#F2A541', on: !result, boxes: image.machine_boxes.map(b => boxDiv(b, w, h, 'machine')) },
+    region: { name: 'Vùng cần soi', color: '#4FD1DD', on: true, boxes: image.regions.map((r, i) => boxDiv(r.box, w, h, 'region', i + 1)) },
+  };
+  if (result) {
+    const added = new Set(result.edits.added_boxes.map(b => b.slice(0, 4).join(',')));
+    groups.final = { name: 'Sau khi sửa', color: '#47D18C', on: true, boxes: result.final_boxes.map(b => boxDiv(b, w, h, added.has(b.slice(0, 4).join(',')) ? 'added' : 'final')) };
+    if (result.truth) {
+      groups.truth = { name: 'Đáp án BDD', color: '#FFFFFF', on: false, boxes: result.truth.truth_boxes.map(b => boxDiv(b, w, h, 'truth')) };
+      groups.missed = { name: 'Vẫn còn sót', color: '#FF5A5A', on: true, boxes: result.truth.after.missed_boxes.map(b => boxDiv(b, w, h, 'missed')) };
+    }
+  }
+  const toggles = card.querySelector('.toggles');
+  Object.values(groups).forEach(g => {
+    g.boxes.forEach(d => { d.style.display = g.on ? '' : 'none'; layer.appendChild(d); });
+    const label = document.createElement('label');
+    label.innerHTML = `<input type="checkbox" ${g.on ? 'checked' : ''}><span class="dot" style="background:${g.color}"></span>${g.name} (${g.boxes.length})`;
+    label.querySelector('input').onchange = e => g.boxes.forEach(d => d.style.display = e.target.checked ? '' : 'none');
+    toggles.appendChild(label);
+  });
+  const start = card.querySelector('[data-start]');
+  if (start) start.onclick = () => {
+    const t = state.timers[image.image_id] || { total: 0, start: null };
+    if (t.start) { t.total += (Date.now() - t.start) / 1000; t.start = null; } else { t.start = Date.now(); }
+    state.timers[image.image_id] = t; saveTimers(); tick();
+  };
+  return card;
+}
+
+function resultPanel(image, r) {
+  const e = r.edits;
+  const seconds = elapsed(image.image_id);
+  const time = seconds > 0
+    ? `<tr><td>Thời gian sửa (bấm giờ thật)</td><td><b>${Math.round(seconds)} s</b> · ALCE dự kiến ${fmtSec(image.predicted_seconds)}</td></tr>`
+    : `<tr><td>Thời gian sửa</td><td class="muted">chưa bấm giờ · ALCE dự kiến ${fmtSec(image.predicted_seconds)}</td></tr>`;
+  let truth = '';
+  if (r.truth) {
+    const before = r.truth.before, after = r.truth.after;
+    const better = after.error_rate < before.error_rate;
+    truth = `<h3 style="margin-top:14px">Chấm bằng đáp án BDD (${before.truth_objects} vật)</h3>
+      <table>
+        <tr><th></th><th>Nhãn máy</th><th>Sau khi bạn sửa</th></tr>
+        <tr><td>Khung đúng</td><td>${before.correct}</td><td>${after.correct}</td></tr>
+        <tr><td>Vật bị sót</td><td>${before.missed}</td><td class="${after.missed < before.missed ? 'good' : ''}">${after.missed}</td></tr>
+        <tr><td>Khung thừa / lệch / sai lớp</td><td>${before.extra}</td><td>${after.extra}</td></tr>
+        <tr><td><b>Tỉ lệ lỗi</b></td><td><b>${fmtPct(before.error_rate)}</b></td><td class="${better ? 'good' : 'bad'}"><b>${fmtPct(after.error_rate)}</b></td></tr>
+      </table>
+      <div class="muted" style="margin-top:6px">Tỉ lệ lỗi = (vật sót + khung thừa/lệch/sai lớp) ÷ số vật trong đáp án; khung đúng khi cùng lớp và trùng ≥ 50%. Cách đếm đơn giản, khác tỉ lệ có trọng số của ALCE.</div>`;
+  }
+  return `<div class="panel results">
+    <h3>Bước 4 · Kết quả ${r.job_state === 'completed' ? '<span class="good">(job đã hoàn tất)</span>' : '<span class="muted">(job chưa bấm Finish)</span>'}</h3>
+    <table>
+      <tr><td>Bạn đã thêm</td><td><b>${e.added}</b> khung ${image.decision !== 'manual_annotation' ? '(ALCE đoán sót khoảng ' + fmtNum(image.expected_missing) + ')' : ''}</td></tr>
+      ${image.decision !== 'manual_annotation' ? `<tr><td>Chỉnh vị trí / kích thước</td><td><b>${e.adjusted}</b> khung</td></tr>
+      <tr><td>Đổi lớp</td><td><b>${e.relabeled}</b> khung</td></tr>
+      <tr><td>Xóa</td><td><b>${e.deleted}</b> khung</td></tr>
+      <tr><td>Giữ nguyên</td><td>${e.unchanged} / ${e.machine_boxes} khung máy</td></tr>` : ''}
+      ${time}
+    </table>
+    ${truth}
+  </div>`;
+}
+
+function tick() {
+  document.querySelectorAll('[data-timer]').forEach(el => {
+    const id = el.dataset.timer, s = elapsed(id);
+    el.textContent = Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const button = document.querySelector(`[data-start="${id}"]`);
+    if (button) button.textContent = (state.timers[id] || {}).start ? 'Dừng bấm giờ' : (s > 0 ? 'Bấm giờ tiếp' : 'Bắt đầu bấm giờ');
+  });
+}
+setInterval(tick, 1000);
+
+$('send').onclick = async () => {
+  const button = $('send'); button.disabled = true; button.innerHTML = '<span class="spinner"></span> Đang tạo việc trên CVAT…';
+  $('send-status').textContent = '';
+  try {
+    state.batch.cvat = await api(`/api/batch/${state.batch.batch_id}/send`, { method: 'POST' });
+    render();
+    $('send-status').textContent = 'Đã tạo việc. Mở từng ảnh trong CVAT để sửa.';
+  } catch (error) { $('send-status').textContent = error.message; button.disabled = false; button.textContent = 'Gửi cả lô sang CVAT'; }
+};
+$('refresh').onclick = async () => {
+  const button = $('refresh'); button.disabled = true; button.innerHTML = '<span class="spinner" style="border-color:rgba(0,0,0,.2);border-top-color:#000"></span> Đang đọc CVAT…';
+  try {
+    const data = await api(`/api/batch/${state.batch.batch_id}/results`);
+    state.results = data.images; render();
+    $('send-status').textContent = 'Đã cập nhật kết quả từ CVAT.';
+  } catch (error) { $('send-status').textContent = error.message; }
+  finally { button.disabled = false; button.textContent = 'Lấy kết quả từ CVAT'; }
+};
+
+// restore the last batch after a reload
+loadTimers();
+(async () => {
+  let id = null; try { id = localStorage.getItem('alce-desk-batch'); } catch {}
+  if (!id) return;
+  try { state.batch = await api('/api/batch/' + id); render(); } catch {}
+})();
+</script>
+</body>
+</html>
