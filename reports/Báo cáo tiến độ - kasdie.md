@@ -483,3 +483,10 @@ Mỗi thay đổi được ghi một dòng ngay khi làm. Ghi chú: các dòng t
   - Pro: xong zero-shot calibration → bản thử Qwen3-VL-4B bf16 trên đúng 2.000 mẫu đó → chấm cùng 1.000 ảnh (`pilot4b_2k`).
   - Air: xong zero-shot estimator_val → run chính Qwen3-VL-2B bf16 trên toàn bộ 35.785 mẫu (`main2b_full`, ~30 giờ).
 - Commit cục bộ f615962 (chưa push).
+
+### 14/12/2026 01:01 — Tăng tốc huấn luyện: 3 máy cùng train một model (local SGD)
+- **Sửa loss:** loss có sẵn của model tính logits toàn từ vựng (151k) cho mọi vị trí. Giờ dùng đệm trái và chỉ giữ logits các vị trí đáp án (`answer_loss`; kiểm: bằng loss gốc 1,24162 = 1,24162). Trên Pro (M5, lô 1): 0,30 → **0,43 mẫu/s**, bộ nhớ đỉnh 13,7 → 7,4 GB.
+- Đo thêm (Pro): lô 4 chậm hơn (0,21 mẫu/s, 15 GB); tắt gradient checkpointing tràn RAM (18 GB, swap). → chốt lô 1, giữ checkpointing.
+- **Huấn luyện nhiều máy** (`train-vlm-judge --workers air:0.36,pro:0.40,zephyrus:0.24 --worker-name ...`, `merge-vlm-judge-rounds`, `~/alce-train/vlm_sync_transport.sh`): mỗi máy train phần dữ liệu của mình (chia ngẫu nhiên có seed, không trùng); cứ 20 phút ghi trọng số LoRA, Air lấy trung bình có trọng số theo số mẫu và gửi lại; moment của optimizer giữ riêng từng máy. Chuyển file qua rsync (Pro) và tar qua ssh (Zephyrus), chịu được mạng chập chờn; máy đến muộn bắt đầu từ bản trung bình mới nhất. Test: chia đủ và không trùng, trung bình theo số mẫu, vòng gộp đến khi mọi máy xong.
+- Run chính `main2b_full` (Qwen3-VL-2B, 35.785 mẫu): Air 12.883 mẫu, Pro 14.314 mẫu bắt đầu 01:00; Zephyrus 8.588 mẫu nhập khi xong bản thử. Ước tính ~9–10 giờ thay vì ~30 giờ trên một máy. Bản thử 4B trên Pro dừng ở đầu (adapter chạy tiếp được), dời sau run chính.
+- **Nhánh "VLM gốc" xong** (Qwen3-VL-2B zero-shot, cùng prompt): estimator_val (3.972 ảnh) AUROC bad 0,53, critical 0,77, Spearman effort 0,10; calibration (3.926) 0,53 / 0,79 / 0,11. Ghép với B5c: gain ≈ 0 (bad −0,0012 [−0,0022; −0,0007] trên estimator_val).

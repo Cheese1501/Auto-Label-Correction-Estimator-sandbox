@@ -60,6 +60,7 @@ class VisionJudgeSettings:
     )
     learning_rate: float = 1.0e-4
     epochs: float = 1.0
+    batch_size: int = 1
     gradient_accumulation: int = 8
     warmup_ratio: float = 0.03
     seed: int = 13
@@ -85,6 +86,7 @@ class VisionJudgeSettings:
             "lora_target_modules": str(lora.get("target_modules", cls.lora_target_modules)),
             "learning_rate": float(training.get("learning_rate", 1.0e-4)),
             "epochs": float(training.get("epochs", 1.0)),
+            "batch_size": int(training.get("batch_size", 1)),
             "gradient_accumulation": int(training.get("gradient_accumulation", 8)),
             "warmup_ratio": float(training.get("warmup_ratio", 0.03)),
             "seed": int(training.get("seed", 13)),
@@ -268,16 +270,41 @@ class VisionJudgeModel:
             messages, add_generation_prompt=True, tokenize=False
         )
 
-    def training_inputs(self, image, prompt: str, target: str) -> dict:
-        """Inputs and labels for one sample: loss on the answer and the end-of-turn token."""
-        prompt_text = self.prompt_text(prompt)
-        answer = target + END_OF_TURN
-        encoded = self.processor(text=[prompt_text + answer], images=[image], return_tensors="pt")
-        answer_length = len(self.tokenizer(answer, add_special_tokens=False)["input_ids"])
-        labels = encoded["input_ids"].clone()
-        labels[:, : labels.shape[1] - answer_length] = -100
-        encoded["labels"] = labels
-        return {name: tensor.to(self.device) for name, tensor in encoded.items()}
+    def training_inputs(
+        self, images: Sequence, prompts: Sequence[str], targets: Sequence[str]
+    ) -> tuple[dict, Any]:
+        """Inputs and labels for a batch. Left padding puts every answer at the end, so only the
+        last positions need logits (`answer_loss`); prompt and padding labels are -100. Returns
+        (inputs, labels of the kept positions)."""
+        answers = [target + END_OF_TURN for target in targets]
+        texts = [
+            self.prompt_text(prompt) + answer
+            for prompt, answer in zip(prompts, answers, strict=True)
+        ]
+        self.tokenizer.padding_side = "left"
+        encoded = self.processor(text=texts, images=list(images), return_tensors="pt", padding=True)
+        answer_lengths = [
+            len(self.tokenizer(answer, add_special_tokens=False)["input_ids"]) for answer in answers
+        ]
+        kept = max(answer_lengths) + 1
+        labels = encoded["input_ids"][:, -kept:].clone()
+        for row, answer_length in enumerate(answer_lengths):
+            labels[row, : kept - answer_length] = -100
+        inputs = {name: tensor.to(self.device) for name, tensor in encoded.items()}
+        return inputs, labels.to(self.device)
+
+    def answer_loss(self, inputs: dict, labels) -> Any:
+        """Mean cross-entropy over answer tokens, from logits of the last positions only (full
+        logits for every prompt position would take several GB per batch)."""
+        torch = self.torch
+        kept = labels.shape[1]
+        logits = self.model(**inputs, logits_to_keep=kept).logits
+        # the logit at kept position j predicts token j + 1
+        return torch.nn.functional.cross_entropy(
+            logits[:, :-1].float().reshape(-1, logits.shape[-1]),
+            labels[:, 1:].reshape(-1),
+            ignore_index=-100,
+        )
 
     def score(self, image, prompt: str) -> dict[str, float]:
         """Branch marginals for one image (see the module docstring)."""
@@ -336,6 +363,257 @@ class VisionJudgeModel:
 # --- training and scoring loops ----------------------------------------------------------------
 
 
+def shard_samples(
+    samples: pd.DataFrame, worker_weights: Mapping[str, float], worker_name: str, seed: int
+) -> pd.DataFrame:
+    """This worker's share of the samples: a seeded shuffle cut into contiguous pieces in the
+    order of `worker_weights` (sizes proportional to the weights). Same inputs, same shards."""
+    if worker_name not in worker_weights:
+        raise KeyError(f"worker {worker_name!r} is not in {sorted(worker_weights)}")
+    order = np.random.default_rng(int(seed)).permutation(len(samples))
+    weights = np.asarray([float(weight) for weight in worker_weights.values()])
+    if (weights <= 0).any():
+        raise ValueError("worker weights must be positive")
+    bounds = np.round(np.cumsum(weights) / weights.sum() * len(samples)).astype(int)
+    starts = np.concatenate([[0], bounds[:-1]])
+    position = list(worker_weights).index(worker_name)
+    chosen = order[starts[position] : bounds[position]]
+    return samples.iloc[np.sort(chosen)].reset_index(drop=True)
+
+
+def parse_worker_weights(text: str) -> dict[str, float]:
+    """'air:0.4,pro:0.4,zephyrus:0.2' -> {'air': 0.4, ...} (order kept)."""
+    weights: dict[str, float] = {}
+    for item in text.split(","):
+        if not item.strip():
+            continue
+        name, _, weight = item.partition(":")
+        weights[name.strip()] = float(weight) if weight else 1.0
+    if not weights:
+        raise ValueError("no workers given")
+    return weights
+
+
+def average_adapter_states(
+    states: Sequence[Mapping[str, Any]], weights: Sequence[float]
+) -> dict[str, Any]:
+    """Weighted average of LoRA state dicts (computed in float32, returned in float32)."""
+    import torch
+
+    if not states:
+        raise ValueError("nothing to average")
+    total = float(sum(weights))
+    if total <= 0:
+        weights = [1.0] * len(states)
+        total = float(len(states))
+    keys = set(states[0])
+    for state in states[1:]:
+        if set(state) != keys:
+            raise ValueError("adapter states have different keys")
+    return {
+        key: sum(
+            state[key].to(torch.float32) * (float(weight) / total)
+            for state, weight in zip(states, weights, strict=True)
+        )
+        for key in states[0]
+    }
+
+
+ROUND_DIRECTORY_FORMAT = "round_{:05d}"
+MERGED_FILE = "merged.safetensors"
+FINAL_MERGED_FILE = "final_merged.safetensors"
+
+
+def latest_merged_round(sync_directory: Path) -> int | None:
+    rounds = sorted(Path(sync_directory).glob("round_*/" + MERGED_FILE))
+    if not rounds:
+        return None
+    return int(rounds[-1].parent.name.split("_")[1])
+
+
+class RoundSynchronizer:
+    """Local SGD across machines through files: every `round_minutes` of training a worker writes
+    its LoRA weights to `<sync>/round_k/worker_<name>.safetensors` (with a json of samples and
+    steps), then waits for `<sync>/round_k/merged.safetensors` (written by `merge_rounds` on the
+    coordinator; files are moved between machines by a separate transport loop) and loads it.
+    Optimizer moments stay local."""
+
+    def __init__(
+        self,
+        sync_directory: Path,
+        worker_name: str,
+        round_minutes: float,
+        poll_seconds: float = 10.0,
+        maximum_wait_minutes: float = 60.0,
+        log=print,
+    ) -> None:
+        self.sync_directory = Path(sync_directory)
+        self.sync_directory.mkdir(parents=True, exist_ok=True)
+        self.worker_name = worker_name
+        self.round_seconds = float(round_minutes) * 60
+        self.poll_seconds = float(poll_seconds)
+        self.maximum_wait_seconds = float(maximum_wait_minutes) * 60
+        self.log = log
+        self.round_index = 0
+        self.round_started = time.time()
+        self.samples_in_round = 0
+        self.steps_in_round = 0
+
+    def _peft_functions(self):
+        from peft import get_peft_model_state_dict, set_peft_model_state_dict
+
+        return get_peft_model_state_dict, set_peft_model_state_dict
+
+    def _load_merged(self, model, path: Path) -> None:
+        from safetensors.torch import load_file
+
+        _, set_state = self._peft_functions()
+        set_state(model, load_file(str(path)))
+
+    def start(self, model) -> None:
+        """Join at the round after the latest merged one, starting from its weights."""
+        latest = latest_merged_round(self.sync_directory)
+        if latest is not None:
+            path = self.sync_directory / ROUND_DIRECTORY_FORMAT.format(latest) / MERGED_FILE
+            self._load_merged(model, path)
+            self.round_index = latest + 1
+            self.log(f"joined at round {self.round_index} from merged round {latest}")
+        marker = self.sync_directory / f"started_{self.worker_name}.json"
+        marker.write_text(
+            json.dumps({"worker": self.worker_name, "start_round": self.round_index}), "utf-8"
+        )
+        self.round_started = time.time()
+
+    def record(self, samples: int) -> None:
+        self.samples_in_round += samples
+
+    def after_step(self, model, finished: bool = False) -> None:
+        """Call after every optimizer step; synchronizes when the round time is up or at the end."""
+        self.steps_in_round += 1
+        if not finished and time.time() - self.round_started < self.round_seconds:
+            return
+        self.submit(model, finished)
+        if not finished:
+            self.wait_and_load(model)
+
+    def submit(self, model, finished: bool) -> None:
+        from safetensors.torch import save_file
+
+        get_state, _ = self._peft_functions()
+        round_directory = self.sync_directory / ROUND_DIRECTORY_FORMAT.format(self.round_index)
+        round_directory.mkdir(parents=True, exist_ok=True)
+        state = {
+            key: value.detach().to("cpu").contiguous() for key, value in get_state(model).items()
+        }
+        weights_path = round_directory / f"worker_{self.worker_name}.safetensors"
+        temporary = weights_path.with_name(weights_path.name + ".tmp")
+        save_file(state, str(temporary))
+        temporary.replace(weights_path)
+        information = {
+            "worker": self.worker_name,
+            "round": self.round_index,
+            "samples": self.samples_in_round,
+            "steps": self.steps_in_round,
+            "finished": bool(finished),
+            "seconds": round(time.time() - self.round_started, 1),
+        }
+        information_path = round_directory / f"worker_{self.worker_name}.json"
+        information_path.write_text(json.dumps(information), "utf-8")
+        self.log(
+            f"round {self.round_index}: submitted {self.samples_in_round} samples, "
+            f"{self.steps_in_round} steps" + (" (finished)" if finished else "")
+        )
+
+    def wait_and_load(self, model) -> None:
+        merged = self.sync_directory / ROUND_DIRECTORY_FORMAT.format(self.round_index) / MERGED_FILE
+        waited = 0.0
+        while not merged.exists():
+            if waited > self.maximum_wait_seconds:
+                self.log(f"round {self.round_index}: no merged weights, continuing alone")
+                break
+            time.sleep(self.poll_seconds)
+            waited += self.poll_seconds
+        if merged.exists():
+            self._load_merged(model, merged)
+            self.log(f"round {self.round_index}: loaded merged weights after {waited:.0f} s")
+        self.round_index += 1
+        self.round_started = time.time()
+        self.samples_in_round = 0
+        self.steps_in_round = 0
+
+
+def merge_rounds(
+    sync_directory: Path,
+    expected_workers: Sequence[str],
+    poll_seconds: float = 10.0,
+    straggler_minutes: float = 15.0,
+    log=print,
+) -> None:
+    """Coordinator loop: for each round, wait for the workers that have started and not finished,
+    average what arrived (weighted by samples) and write `merged.safetensors`. A worker that has
+    not submitted `straggler_minutes` after the first arrival is left out of that round. Ends
+    when every expected worker has finished; then writes `final_merged.safetensors`."""
+    from safetensors.torch import load_file, save_file
+
+    sync_directory = Path(sync_directory)
+    sync_directory.mkdir(parents=True, exist_ok=True)
+    finished: set[str] = set()
+    round_index = (latest_merged_round(sync_directory) or -1) + 1
+    for previous in range(round_index):
+        for information_path in (sync_directory / ROUND_DIRECTORY_FORMAT.format(previous)).glob(
+            "worker_*.json"
+        ):
+            information = json.loads(information_path.read_text("utf-8"))
+            if information.get("finished"):
+                finished.add(information["worker"])
+    last_state = None
+    while set(expected_workers) - finished:
+        round_directory = sync_directory / ROUND_DIRECTORY_FORMAT.format(round_index)
+        first_arrival = None
+        while True:
+            started = {}
+            for marker in sync_directory.glob("started_*.json"):
+                information = json.loads(marker.read_text("utf-8"))
+                started[information["worker"]] = int(information["start_round"])
+            active = {
+                worker
+                for worker, start_round in started.items()
+                if start_round <= round_index and worker not in finished
+            }
+            arrived = {
+                path.stem.removeprefix("worker_")
+                for path in round_directory.glob("worker_*.json")
+                if (round_directory / (path.stem + ".safetensors")).exists()
+            }
+            if arrived and first_arrival is None:
+                first_arrival = time.time()
+            if arrived and active <= arrived:
+                break
+            if first_arrival is not None and time.time() - first_arrival > straggler_minutes * 60:
+                log(f"round {round_index}: merging without {sorted(active - arrived)}")
+                break
+            time.sleep(poll_seconds)
+        states, weights = [], []
+        for worker in sorted(arrived):
+            information = json.loads((round_directory / f"worker_{worker}.json").read_text("utf-8"))
+            states.append(load_file(str(round_directory / f"worker_{worker}.safetensors")))
+            weights.append(float(information["samples"]))
+            if information.get("finished"):
+                finished.add(worker)
+        last_state = average_adapter_states(states, weights)
+        temporary = round_directory / (MERGED_FILE + ".tmp")
+        save_file(last_state, str(temporary))
+        temporary.replace(round_directory / MERGED_FILE)
+        log(
+            f"round {round_index}: merged {sorted(arrived)} "
+            f"({int(sum(weights))} samples); finished {sorted(finished)}"
+        )
+        round_index += 1
+    if last_state is not None:
+        save_file(last_state, str(sync_directory / FINAL_MERGED_FILE))
+        log("all workers finished; final weights written")
+
+
 def fine_tune_vision_judge(
     samples: pd.DataFrame,
     image_paths: Mapping[str, str],
@@ -345,10 +623,12 @@ def fine_tune_vision_judge(
     time_limit_seconds: float | None = None,
     log=print,
     resume: bool = False,
+    synchronizer: RoundSynchronizer | None = None,
 ) -> dict:
-    """LoRA training, batch 1 with gradient accumulation. Saves the adapter (with optimizer and
-    step) every `save_every_steps` optimizer steps and at the end; `resume` continues from it
-    (same samples and settings: the order is fixed by the seed)."""
+    """LoRA training: `batch_size` samples per forward pass, `gradient_accumulation` passes per
+    optimizer step. Saves the adapter (with optimizer and position) every `save_every_steps`
+    steps and at the end; `resume` continues from it (same samples and settings: the order is
+    fixed by the seed). With a `synchronizer`, weights are averaged with other machines."""
     import torch
 
     torch.manual_seed(settings.seed)
@@ -373,17 +653,21 @@ def fine_tune_vision_judge(
         optimizer.load_state_dict(
             torch.load(adapter_directory / "optimizer.pt", map_location="cpu")
         )
+    if synchronizer is not None:
+        synchronizer.start(model)
     count = len(samples)
+    batch_size = max(1, int(settings.batch_size))
     total_samples = math.ceil(count * settings.epochs)
-    total_steps = math.ceil(total_samples / settings.gradient_accumulation)
+    total_batches = math.ceil(total_samples / batch_size)
+    total_steps = math.ceil(total_batches / settings.gradient_accumulation)
     warmup_steps = int(total_steps * settings.warmup_ratio)
     step = int(saved_state["step"]) if saved_state else 0
-    sample_number = step * settings.gradient_accumulation
+    batch_number = step * settings.gradient_accumulation
     previous_minutes = float(saved_state.get("minutes", 0.0)) if saved_state else 0.0
     if saved_state:
         log(f"resuming at step {step}/{total_steps}")
     started = time.time()
-    first_sample_number = sample_number
+    first_batch_number = batch_number
     running_loss: list[float] = []
     stopped_early = False
     model.train()
@@ -392,33 +676,36 @@ def fine_tune_vision_judge(
         return {
             "step": step,
             "total_steps": total_steps,
-            "samples_seen": sample_number,
+            "samples_seen": min(batch_number * batch_size, total_samples),
             "minutes": round(previous_minutes + (time.time() - started) / 60, 2),
             "loss_last_50": float(np.mean(running_loss[-50:])) if running_loss else None,
             "stopped_early": stopped_early,
             "settings": asdict(settings),
         }
 
-    epoch = sample_number // count
-    skip = sample_number - epoch * count
-    while sample_number < total_samples and not stopped_early:
-        order = [batch[0] for batch in batched_indices(count, 1, settings.seed + epoch)]
-        for index in order[skip:]:
-            if sample_number >= total_samples:
+    batches_per_epoch = math.ceil(count / batch_size)
+    epoch = batch_number // batches_per_epoch
+    skip = batch_number - epoch * batches_per_epoch
+    while batch_number < total_batches and not stopped_early:
+        for batch in batched_indices(count, batch_size, settings.seed + epoch)[skip:]:
+            if batch_number >= total_batches:
                 break
-            row = samples.iloc[index]
-            image = overlay_image(
-                image_paths[row["image_id"]], row["boxes_json"], settings.image_maximum_side
+            rows = samples.iloc[batch]
+            images = [
+                overlay_image(image_paths[image_id], boxes_json, settings.image_maximum_side)
+                for image_id, boxes_json in zip(rows["image_id"], rows["boxes_json"], strict=True)
+            ]
+            inputs, labels = judge.training_inputs(
+                images, rows["prompt"].tolist(), rows["target"].tolist()
             )
-            inputs = judge.training_inputs(image, row["prompt"], row["target"])
-            loss = model(**inputs).loss
+            loss = judge.answer_loss(inputs, labels)
             (loss / settings.gradient_accumulation).backward()
             running_loss.append(float(loss.detach().float().cpu()))
-            sample_number += 1
-            if (
-                sample_number % settings.gradient_accumulation == 0
-                or sample_number == total_samples
-            ):
+            batch_number += 1
+            if synchronizer is not None:
+                synchronizer.record(len(batch))
+            last_batch = batch_number == total_batches
+            if batch_number % settings.gradient_accumulation == 0 or last_batch:
                 for group in optimizer.param_groups:
                     group["lr"] = settings.learning_rate * learning_rate_factor(
                         step, total_steps, warmup_steps
@@ -429,13 +716,15 @@ def fine_tune_vision_judge(
                 step += 1
                 elapsed = time.time() - started
                 if step % 10 == 0 or step == total_steps:
-                    rate = (sample_number - first_sample_number) / max(elapsed, 1e-9)
+                    rate = (batch_number - first_batch_number) * batch_size / max(elapsed, 1e-9)
                     log(
                         f"step {step}/{total_steps} loss {np.mean(running_loss[-50:]):.4f} "
                         f"{elapsed / 60:.1f} min, {rate:.2f} samples/s"
                     )
                 if step % settings.save_every_steps == 0:
                     _save_adapter(model, adapter_directory, state_now(), optimizer)
+                if synchronizer is not None:
+                    synchronizer.after_step(model, finished=last_batch)
                 if time_limit_seconds is not None and elapsed > time_limit_seconds:
                     log(f"time limit reached after {step} steps")
                     stopped_early = True

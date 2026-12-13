@@ -1106,15 +1106,32 @@ def train_vlm_judge_command(
     epochs: float | None = None,
     learning_rate: float | None = None,
     load_in_4bit: Annotated[bool | None, typer.Option(help="QLoRA on a small CUDA card")] = None,
+    batch_size: Annotated[int | None, typer.Option(help="samples per forward pass")] = None,
+    gradient_accumulation: Annotated[
+        int | None, typer.Option(help="forward passes per optimizer step")
+    ] = None,
+    gradient_checkpointing: Annotated[
+        bool | None, typer.Option(help="off = faster, more memory")
+    ] = None,
+    workers: Annotated[
+        str, typer.Option(help="local SGD: name:weight list, e.g. air:0.4,pro:0.4,zephyrus:0.2")
+    ] = "",
+    worker_name: Annotated[str, typer.Option(help="this machine's name in --workers")] = "",
+    round_minutes: Annotated[float, typer.Option(help="training time between averages")] = 20.0,
     time_limit_hours: float | None = None,
     resume: Annotated[bool, typer.Option(help="continue from the saved adapter")] = False,
 ) -> None:
     """LoRA fine-tuning of the vision-language judge on estimator_train samples
-    (build-vlm-judge-dataset). Adapter in models/vlm_judge/<run>/adapter."""
+    (build-vlm-judge-dataset). Adapter in models/vlm_judge/<run>/adapter. With --workers, this
+    machine trains its share and averages weights with the others every --round-minutes
+    (files in models/vlm_judge/<run>/sync; run merge-vlm-judge-rounds on the coordinator)."""
     from alce.judges.vlm_judge_model import (
+        RoundSynchronizer,
         VisionJudgeSettings,
         fine_tune_vision_judge,
+        parse_worker_weights,
         select_training_samples,
+        shard_samples,
     )
 
     configuration = load_configuration("vlm_judge")
@@ -1124,13 +1141,27 @@ def train_vlm_judge_command(
         epochs=epochs,
         learning_rate=learning_rate,
         load_in_4bit=load_in_4bit,
+        batch_size=batch_size,
+        gradient_accumulation=gradient_accumulation,
+        gradient_checkpointing=gradient_checkpointing,
     )
     maximum_samples = (
         max_samples if max_samples is not None else configuration["training"].get("maximum_samples")
     )
     samples = read_table(data_path("vlm_judge", "estimator_train", "samples.parquet"))
     samples = select_training_samples(samples, maximum_samples, settings.seed)
-    output = model_path("vlm_judge", run_name)
+    run_directory = model_path("vlm_judge", run_name)
+    output = run_directory
+    synchronizer = None
+    if workers:
+        if not worker_name:
+            stop("--worker-name is required with --workers")
+        weights = parse_worker_weights(workers)
+        samples = shard_samples(samples, weights, worker_name, settings.seed)
+        output = run_directory / f"worker_{worker_name}"
+        synchronizer = RoundSynchronizer(
+            run_directory / "sync", worker_name, round_minutes, log=typer.echo
+        )
     write_json(
         {
             "repository": settings.repository,
@@ -1138,12 +1169,14 @@ def train_vlm_judge_command(
             "image_maximum_side": settings.image_maximum_side,
             "model_dtype": settings.model_dtype,
             "samples": len(samples),
+            "workers": workers,
         },
         output / "run.json",
     )
     typer.echo(
         f"{len(samples)} samples from {samples['image_id'].nunique()} images, "
-        f"{settings.repository} -> {output}"
+        f"{settings.repository}, batch {settings.batch_size} x {settings.gradient_accumulation}"
+        f" -> {output}"
     )
     state = fine_tune_vision_judge(
         samples,
@@ -1154,8 +1187,53 @@ def train_vlm_judge_command(
         None if time_limit_hours is None else time_limit_hours * 3600,
         log=typer.echo,
         resume=resume,
+        synchronizer=synchronizer,
     )
     write_json(state, output / "training_summary.json")
+
+
+@app.command("merge-vlm-judge-rounds")
+def merge_vlm_judge_rounds_command(
+    run_name: str,
+    workers: Annotated[str, typer.Option(help="the same name:weight list as the workers")],
+    template_worker: Annotated[
+        str, typer.Option(help="worker whose adapter folder (config) is reused for the final one")
+    ] = "air",
+    straggler_minutes: float = 15.0,
+) -> None:
+    """Coordinator of a multi-machine run: averages each round's worker weights (files must be
+    brought into models/vlm_judge/<run>/sync by a transport loop), and at the end writes the
+    averaged adapter to models/vlm_judge/<run>/adapter for score-vlm-judge."""
+    import shutil
+
+    from safetensors.torch import load_file, save_file
+
+    from alce.judges.vlm_judge_model import (
+        FINAL_MERGED_FILE,
+        merge_rounds,
+        parse_worker_weights,
+    )
+
+    run_directory = model_path("vlm_judge", run_name)
+    sync_directory = run_directory / "sync"
+    merge_rounds(
+        sync_directory,
+        list(parse_worker_weights(workers)),
+        straggler_minutes=straggler_minutes,
+        log=typer.echo,
+    )
+    template = run_directory / f"worker_{template_worker}"
+    if not (template / "adapter" / "adapter_config.json").exists():
+        stop(f"{template}/adapter has no adapter_config.json to reuse")
+    final = run_directory / "adapter"
+    shutil.rmtree(final, ignore_errors=True)
+    final.mkdir(parents=True)
+    shutil.copy(template / "adapter" / "adapter_config.json", final / "adapter_config.json")
+    merged = load_file(str(sync_directory / FINAL_MERGED_FILE))
+    save_file(merged, str(final / "adapter_model.safetensors"))
+    write_json({"merged_from": workers, "step": "final"}, final / "training_state.json")
+    shutil.copy(template / "run.json", run_directory / "run.json")
+    typer.echo(f"final averaged adapter -> {final}")
 
 
 @app.command("score-vlm-judge")

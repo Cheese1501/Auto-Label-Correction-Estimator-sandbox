@@ -161,3 +161,83 @@ def test_vlm_judge_report_compares_runs_on_common_images() -> None:
     sharp = report["runs"]["sharp"]
     assert sharp["raw"]["bad"]["auroc"] > report["runs"]["noisy"]["raw"]["bad"]["auroc"]
     assert "base_plus_openjev" in sharp["stacking"]["gain_over_base"]
+
+
+def test_shard_samples_cover_everything_once_in_proportion() -> None:
+    from alce.judges.vlm_judge_model import parse_worker_weights, shard_samples
+
+    samples = pd.DataFrame({"sample_id": [f"s{index}" for index in range(1000)]})
+    weights = parse_worker_weights("air:0.4,pro:0.4,zephyrus:0.2")
+    assert list(weights) == ["air", "pro", "zephyrus"]
+    shards = {name: shard_samples(samples, weights, name, seed=13) for name in weights}
+    sizes = {name: len(shard) for name, shard in shards.items()}
+    assert sizes == {"air": 400, "pro": 400, "zephyrus": 200}
+    combined = pd.concat(shards.values())["sample_id"]
+    assert combined.is_unique and len(combined) == 1000
+    again = shard_samples(samples, weights, "pro", seed=13)
+    assert again["sample_id"].tolist() == shards["pro"]["sample_id"].tolist()
+    with pytest.raises(KeyError):
+        shard_samples(samples, weights, "other", seed=13)
+
+
+def test_parse_worker_weights_defaults_to_one() -> None:
+    from alce.judges.vlm_judge_model import parse_worker_weights
+
+    assert parse_worker_weights("air,pro:2") == {"air": 1.0, "pro": 2.0}
+    with pytest.raises(ValueError):
+        parse_worker_weights(" , ")
+
+
+def test_average_adapter_states_weights_by_samples() -> None:
+    torch = pytest.importorskip("torch")
+    from alce.judges.vlm_judge_model import average_adapter_states
+
+    first = {"a": torch.ones(2, dtype=torch.bfloat16), "b": torch.zeros(1)}
+    second = {"a": torch.full((2,), 3.0), "b": torch.ones(1)}
+    merged = average_adapter_states([first, second], [3, 1])
+    assert torch.allclose(merged["a"], torch.full((2,), 1.5))
+    assert torch.allclose(merged["b"], torch.full((1,), 0.25))
+    with pytest.raises(ValueError):
+        average_adapter_states([first, {"a": torch.ones(2)}], [1, 1])
+
+
+def test_merge_rounds_averages_workers_until_all_finish(tmp_path) -> None:
+    import json
+    import threading
+
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    from alce.judges.vlm_judge_model import FINAL_MERGED_FILE, MERGED_FILE, merge_rounds
+
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    for worker in ("air", "zephyrus"):
+        (sync / f"started_{worker}.json").write_text(
+            json.dumps({"worker": worker, "start_round": 0})
+        )
+
+    def submit(round_index, worker, value, samples, finished):
+        directory = sync / f"round_{round_index:05d}"
+        directory.mkdir(exist_ok=True)
+        safetensors_torch.save_file(
+            {"weight": torch.full((2,), float(value))},
+            str(directory / f"worker_{worker}.safetensors"),
+        )
+        (directory / f"worker_{worker}.json").write_text(
+            json.dumps({"worker": worker, "samples": samples, "finished": finished})
+        )
+
+    submit(0, "air", 1.0, 30, False)
+    submit(0, "zephyrus", 3.0, 10, False)
+    submit(1, "air", 2.0, 10, True)
+    submit(1, "zephyrus", 4.0, 10, True)
+    thread = threading.Thread(
+        target=merge_rounds, args=(sync, ["air", "zephyrus"]), kwargs={"poll_seconds": 0.01}
+    )
+    thread.start()
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    round_zero = safetensors_torch.load_file(str(sync / "round_00000" / MERGED_FILE))
+    assert torch.allclose(round_zero["weight"], torch.full((2,), 1.5))
+    final = safetensors_torch.load_file(str(sync / FINAL_MERGED_FILE))
+    assert torch.allclose(final["weight"], torch.full((2,), 3.0))
