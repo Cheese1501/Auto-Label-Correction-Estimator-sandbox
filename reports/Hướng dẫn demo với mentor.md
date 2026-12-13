@@ -64,3 +64,22 @@ Trang demo: `https://alce.34.21.145.113.sslip.io` (trang Công việc ở `/work
 Cả lô ở mục tiêu 5%: lỗi **33,0% → 3,9%**, tổng **1.022 s** (204 s/ảnh). So với một cách kiểm cho mọi ảnh: 1.040 s, lỗi 5,2%. Gán từ đầu toàn bộ: 1.583 s, lỗi 2,0%.
 
 **Gợi ý luồng demo với lô này:** mở lô → đọc "33% → 3,9%, rẻ hơn mà lỗi ít hơn cách cố định" → mở **ảnh 1** (bật Vùng nghi thiếu, thấy 8 vùng đánh số) → mở **ảnh 3** (Gán từ đầu: ảnh đêm, nhãn máy sót nhiều) → bấm **Gửi sang CVAT** (tạo 2 task: Chỉnh sửa 4 ảnh, Gán từ đầu 1 ảnh) → **Công việc** → **Mở trong CVAT**.
+
+## 5. CVAT: kiểm tra và cách dùng khi demo
+
+**Kiểm tra (13/12, chỉ đọc):** CVAT `https://cvat.34.21.145.113.sslip.io` đăng nhập được; project `alce-sandbox-SIMULATED` (id 1) có đủ 10 lớp BDD cộng `alce_check_region` (vùng nghi sót) và `alce_guidance` (thẻ hướng dẫn). Task #2 (Chỉnh sửa, lô cũ 1 ảnh) có 58 khung máy và 1 thẻ hướng dẫn; job #2 đang "new", chưa giao ai.
+
+**Trong một task ALCE có gì:**
+- Khung nhãn máy (pedestrian, car…), mỗi khung có thuộc tính `alce_flag` (khung bị đánh dấu nghi sai hay không) và `alce_error_probability` (xác suất sai).
+- Ô `alce_check_region` (chỉ ở ảnh "dẫn hướng vùng"): vùng nghi có vật bị sót, cần soi.
+- Thẻ `alce_guidance` cho cả ảnh: quyết định, cách kiểm ("Duyệt đều: tìm vật thiếu khoảng 120 s, kiểm 2 s/box"), thời gian và lỗi dự đoán, mục tiêu.
+- Task Gán từ đầu: chỉ có ảnh, không có khung.
+
+**Các bước trong CVAT (khoảng 1 phút khi demo):**
+1. Đăng nhập → **Projects** → `alce-sandbox-SIMULATED` → chọn task (tên dạng `alce-v5qc-<mã lô>-correction-t0.05-...`) → bấm **Job #...** để mở trình gán nhãn.
+2. Bên phải là danh sách đối tượng: bấm một khung để xem `alce_flag` và `alce_error_probability`; thẻ `alce_guidance` nằm ở phần tag của ảnh.
+3. Sửa nhãn: kéo góc khung để chỉnh, phím **N** để vẽ khung mới (chọn lớp trước), **Delete** để xóa, đổi lớp trong danh sách đối tượng. Soi trong các ô `alce_check_region` để tìm vật bị sót.
+4. **Ctrl+S** để lưu. Xong thì Menu → **Finish the job** (hoặc đổi state sang completed).
+5. Quay lại ALCE, trang lô → **Xuất nhãn**: nhãn cuối được tải về, các ô `alce_check_region` và thuộc tính `alce_*` bị loại.
+
+Khi demo chỉ cần bước 1–3 (mở job, chỉ vào thẻ hướng dẫn, ô vùng nghi sót, sửa thử một khung). Không cần hoàn tất job.
