@@ -110,13 +110,23 @@ def difficulty_fields(n_pred, n_add, n_delete) -> dict:
     )
 
 
-@lru_cache(maxsize=1)
 def effort_level_config() -> tuple[EffortParameters, float, tuple[float, float] | None]:
     """Effort parameters, the critical-miss threshold and the decision cuts that tune-gate
-    locked for predicted E (None before tuning: the definition cuts are used)."""
+    locked for predicted E (None before tuning: the definition cuts are used). Cached per
+    modification time of locked_policy.json, so a newly locked policy is read without a
+    server restart."""
     locked_path = resolve_path("models") / "policy" / "locked_policy.json"
+    modified = locked_path.stat().st_mtime_ns if locked_path.exists() else None
+    return _effort_level_config(str(locked_path), modified)
+
+
+@lru_cache(maxsize=4)
+def _effort_level_config(
+    locked_path_text: str, modified: int | None
+) -> tuple[EffortParameters, float, tuple[float, float] | None]:
+    locked_path = Path(locked_path_text)
     cuts = None
-    if locked_path.exists():
+    if modified is not None and locked_path.exists():
         locked_cuts = json.loads(locked_path.read_text("utf-8")).get("effort_level_cuts")
         if locked_cuts:
             cuts = (float(locked_cuts["low_maximum"]), float(locked_cuts["medium_maximum"]))

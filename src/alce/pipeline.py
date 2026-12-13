@@ -1674,6 +1674,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     has_fusion = model_path("fusion", variant, f"fused_{split}.parquet").exists()
     call_rates = tuning["maximum_call_rate_grid"] if has_fusion else [0.0]
     limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
+    minimum = int(accept["minimum_accepted_for_bound"])  # same rule as calibrate
     base_policy = RoutingPolicy.from_configuration(ood_threshold=ood_policy)
     effort_cuts = tune_effort_cuts(variant, split, targets)
     if effort_cuts is not None:  # ACCEPT only for a predicted Low level
@@ -1698,7 +1699,7 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
                 correction_margin=float(margin),
             )
             routes = policy.decide(estimates)["route"].to_numpy(object)
-            if not meets_quality_constraint(routes, split_targets, limit, level):
+            if not meets_quality_constraint(routes, split_targets, limit, level, minimum):
                 continue
             total = policy_outcome(routes, split_targets)["total_cost"] + call_cost
             if best is None or total < best["total_cost"]:
@@ -1851,6 +1852,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
     accept = load_configuration("routing")["accept"]
     limit, level = float(accept["false_acceptance_rate_limit"]), float(accept["confidence_level"])
+    minimum = int(accept["minimum_accepted_for_bound"])
     manifest = load_manifest()
     targets = read_table(data_path("targets", "targets.parquet"))
     features = load_split_features(split)
@@ -1861,7 +1863,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
 
     def record(name: str, routes, call_rate: float = 0.0):
         routes_by_method[name] = np.asarray(routes, dtype=object)
-        rows.append(evaluate_routes(name, routes, split_targets, limit, level, call_rate))
+        rows.append(evaluate_routes(name, routes, split_targets, limit, level, call_rate, minimum))
 
     record("B0_always_manual", constant_routes(ROUTE_MANUAL, count))
     record("B1_always_correction", constant_routes(ROUTE_CORRECTION, count))
@@ -1869,7 +1871,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     val_features = load_split_features("estimator_val")
     val_targets = aligned(val_features, targets)
     b2 = tune_confidence_baseline(
-        val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level
+        val_features, val_targets, [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], limit, level, minimum
     )
     record("B2_confidence_threshold", b2.routes(features))
     class_baseline = fit_class_calibrated_baseline()
@@ -1880,7 +1882,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         for split_name in dict.fromkeys(("estimator_val", "calibration", split))
     }
     class_baseline = tune_class_calibrated_baseline(
-        class_baseline, class_scores["estimator_val"], val_targets, limit, level
+        class_baseline, class_scores["estimator_val"], val_targets, limit, level, minimum
     )
     record("B2b_class_calibrated_confidence", class_baseline.routes(class_scores[split]))
     train_features = load_split_features("estimator_train")
@@ -2067,7 +2069,32 @@ def acceptance_risk_scores(
     if locked.get("fusion_enabled"):
         adaptive = combined_estimates(locked["variant"], split, RuleGate(**locked["gate"]))
         scores["B10_adaptive_fusion"] = aligned(features, adaptive)["p_bad"].to_numpy(np.float64)
+    variant = locked["variant"]
+    if model_path("estimator", variant, f"predictions_{split}.parquet").exists():
+        estimates = aligned(features, combined_estimates(variant, split, None))
+        scores[f"{variant}{ACCEPT_RULES_SUFFIX}"] = accept_rules_score(locked, estimates)
     return scores
+
+
+ACCEPT_RULES_SUFFIX = "__accept_rules"
+
+
+def accept_rules_score(locked: dict, estimates: pd.DataFrame) -> np.ndarray:
+    """p_bad of the images that pass every other ACCEPT rule of the locked policy (critical
+    miss, OOD, quality, expected operations, predicted effort level); NaN elsewhere, so those
+    images are never accepted at a risk level. The plain p_bad curve ranks all images and so
+    reports a coverage the policy can never reach. The p_bad threshold and the calibrate check
+    are left out: the risk level chooses the threshold instead."""
+    from alce.routing.policy import RoutingPolicy
+
+    policy = RoutingPolicy(**locked["policy"]).with_changes(
+        accept_enabled=True,
+        bad_probability_maximum=float("inf"),
+        accept_base_estimates=True,
+        accept_fused_estimates=True,
+    )
+    eligible = policy.accept_mask(estimates)
+    return np.where(eligible, estimates["p_bad"].to_numpy(np.float64), np.nan)
 
 
 def write_risk_coverage(
