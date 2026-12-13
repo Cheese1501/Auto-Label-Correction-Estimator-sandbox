@@ -129,7 +129,7 @@ def test_served_answer_matches_the_pipeline(served, monkeypatch):
         )
         assert answer["proxy_manual_seconds"] == pytest.approx(reference["cost_manual"], abs=1e-2)
         assert answer["n_predictions"] == int(reference["n_pred"])
-        assert answer["jev_called"] is False and answer["proxy_accept_seconds"] == 0.0
+        assert answer["jev_called"] is False and answer["proxy_accept_seconds"] > 0.0
         assert len(answer["prelabels"]) == answer["n_predictions"]
 
 

@@ -99,7 +99,7 @@ def test_analysis_page_analyses_a_test_image(dashboard_environment):
     analysis_button(application).click().run()
     assert not application.exception and not application.error
     [card] = route_cards(application)
-    assert any(name in card for name in ("Giữ nguyên", "Sửa nhãn", "Gán nhãn từ đầu"))
+    assert any(name in card for name in ("Duyệt nhanh", "Sửa nhãn", "Gán nhãn từ đầu"))
     costs = [item.value for item in application.markdown if 'class="alce-costs"' in item.value]
     assert costs and "giây" in costs[0] and "Gán từ đầu" in costs[0]
     labels = {item.label for item in application.expander}

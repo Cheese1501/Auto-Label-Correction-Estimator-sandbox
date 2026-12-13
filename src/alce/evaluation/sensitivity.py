@@ -17,12 +17,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from alce.data.schema import ROUTE_ACCEPT, ROUTE_CORRECTION, ROUTE_MANUAL
+from alce.data.schema import ROUTE_ACCEPT, ROUTE_MANUAL
+from alce.evaluation.metrics import accept_cost_terms
 from alce.routing.policy import RoutingPolicy
 from alce.simulator.cost import (
     COST_FIELDS,
     CostProfile,
     correction_cost,
+    evaluated_route_cost,
     ground_truth_count_from_operations,
     manual_cost,
     oracle_route,
@@ -94,18 +96,17 @@ def evaluate_profile(
     routed = policy.decide(
         estimates.assign(cost_correction=predicted_corr, cost_manual=predicted_manual)
     )["route"].to_numpy(object)
-    rework = false_acceptance_penalty * bad * np.minimum(true_corr, true_manual)
+    cost_accept, catch_rate = accept_cost_terms(targets)
 
     def total(routes):
         return float(
-            np.where(
-                routes == ROUTE_ACCEPT,
-                rework,
-                np.where(routes == ROUTE_CORRECTION, true_corr, true_manual),
+            evaluated_route_cost(
+                routes, bad, true_corr, true_manual, True, false_acceptance_penalty,
+                cost_accept, catch_rate,
             ).sum()
-        )
+        )  # fmt: skip
 
-    oracle = oracle_route(bad, true_corr, true_manual)
+    oracle = oracle_route(bad, true_corr, true_manual, cost_accept)
     policy_total = total(routed)
     manual_total = float(true_manual.sum())
     assisted_total = float(true_corr.sum())

@@ -29,7 +29,7 @@ from alce.features.extract import build_feature_frame
 from alce.routing.binary import EXPERIMENT_VERSION, BinaryRoutingPolicy, uncertainty_status
 from alce.routing.decide import build_decisions, final_estimates
 from alce.routing.policy import RoutingPolicy, locked_routing_policy
-from alce.simulator.cost import CostProfile, load_cost_profile
+from alce.simulator.cost import CostProfile, load_cost_profile, load_quick_review
 
 DISCLAIMER = "Simulated costs, not measured human annotation time"
 UNKNOWN_ATTRIBUTE = "undefined"  # served images carry no BDD weather / scene / time labels
@@ -292,7 +292,7 @@ def response_body(
         "p_bad": _number(decision["p_bad"]),
         "p_critical_miss": _number(decision["p_critical_miss"]),
         "effort_index": _number(estimate.get("effort", np.nan)),
-        "proxy_accept_seconds": 0.0,
+        "proxy_accept_seconds": _number(load_quick_review().cost(int(decision["n_pred"]))),
         "ood_score": _number(decision["ood_score"]),
         "route": decision["route"],
         "reason": decision["reason"],

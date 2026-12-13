@@ -55,7 +55,7 @@ DISCLAIMER = (
 )
 NO_DATA = "Chưa có dữ liệu"
 
-ROUTE_LABELS = {"ACCEPT": "Giữ nguyên", "CORRECTION": "Sửa nhãn", "MANUAL": "Gán nhãn từ đầu"}
+ROUTE_LABELS = {"ACCEPT": "Duyệt nhanh", "CORRECTION": "Sửa nhãn", "MANUAL": "Gán nhãn từ đầu"}
 BATCH_ROUTE_LABELS = {**ROUTE_LABELS, "ACCEPT": "Kiểm tra nhanh"}
 BATCH_WORKFLOWS = {
     "alce": "Phân luồng bằng ALCE",
@@ -308,7 +308,7 @@ def route_explanation(answer: dict) -> str:
     correction = answer.get("proxy_correction_seconds")
     manual = answer.get("proxy_manual_seconds")
     if route == "ACCEPT":
-        return "Bộ nhãn hiện tại đạt các điều kiện để giữ nguyên."
+        return "Bộ nhãn hiện tại đạt các điều kiện để duyệt nhanh."
     costs_available = pd.notna(correction) and pd.notna(manual)
     if route == "CORRECTION":
         if costs_available and correction < manual:
@@ -341,7 +341,7 @@ def cost_comparison_html(answer: dict) -> str:
         ("MANUAL", "Gán từ đầu", answer.get("proxy_manual_seconds")),
     ]
     if route == "ACCEPT":
-        rows.insert(0, ("ACCEPT", "Giữ nguyên", answer.get("proxy_accept_seconds", 0.0)))
+        rows.insert(0, ("ACCEPT", "Duyệt nhanh", answer.get("proxy_accept_seconds", 0.0)))
     known = [float(value) for _, _, value in rows if value is not None and not pd.isna(value)]
     largest = max(known) if known and max(known) > 0 else 1.0
     parts = ['<div class="alce-costs"><div class="title">Chi phí dự kiến (giây mô phỏng)</div>']
@@ -691,7 +691,9 @@ def show_overview(decisions_path: Path | None, results_path: Path | None, split:
         columns[0].metric("Số ảnh", f"{len(decisions):,}".replace(",", " "))
         columns[1].metric("Chất lượng Q trung bình", number_text(decisions["quality"].mean(), 3))
         columns[2].metric("Số lần gọi Jev", int(decisions["called_jev"].sum()))
-        columns[3].metric("Tỉ lệ giữ nguyên", percent_text((decisions["route"] == "ACCEPT").mean()))
+        columns[3].metric(
+            "Tỉ lệ duyệt nhanh", percent_text((decisions["route"] == "ACCEPT").mean())
+        )
         counts = decisions["route"].value_counts().reindex(ROUTES, fill_value=0)
         counts.index = [route_label(route) for route in counts.index]
         st.subheader("Số ảnh theo luồng")
@@ -827,12 +829,12 @@ def show_experiment_summary(results: pd.DataFrame, report: dict) -> None:
                 st.write(" ".join(filter(None, (comparison, manual_comparison))))
             if coverage == 0:
                 st.write(
-                    "ALCE chưa giữ nguyên ảnh nào trong lần đánh giá này, nên chưa có tỷ lệ "
-                    "giữ nhầm nhãn lỗi."
+                    "ALCE chưa đưa ảnh nào vào nhánh duyệt nhanh trong lần đánh giá này, "
+                    "nên chưa có tỷ lệ giữ nhầm nhãn lỗi."
                 )
             elif pd.notna(coverage):
                 st.write(
-                    f"ALCE giữ nguyên **{percent_text(coverage)}** số ảnh. "
+                    f"ALCE đưa vào nhánh duyệt nhanh **{percent_text(coverage)}** số ảnh. "
                     f"Tỷ lệ có lỗi nghiêm trọng trong nhóm này: **{percent_text(error_rate)}**."
                 )
 
@@ -852,7 +854,7 @@ def show_experiment_summary(results: pd.DataFrame, report: dict) -> None:
 def show_experiment_details(directory: Path, results_path: Path | None, report: dict) -> None:
     files = {
         "Kết quả đầy đủ theo phương án": results_path,
-        "Giữ nguyên thêm ảnh thì rủi ro thay đổi thế nào?": directory / "risk_coverage_curves.csv",
+        "Duyệt nhanh thêm ảnh thì rủi ro thay đổi thế nào?": directory / "risk_coverage_curves.csv",
         "Giữ được bao nhiêu ảnh ở từng mức rủi ro?": directory / "risk_coverage_levels.csv",
         "Khi chi phí sửa và gán mới gần bằng nhau": directory / "correction_manual_near_tie.csv",
     }
@@ -876,7 +878,7 @@ def show_experiment_details(directory: Path, results_path: Path | None, report: 
             details = pd.read_csv(path)
             if path.name == "risk_coverage_curves.csv":
                 st.caption(
-                    "Độ phủ là tỷ lệ ảnh được giữ nguyên. Rủi ro là tỷ lệ ảnh có lỗi nghiêm trọng "
+                    "Độ phủ là tỷ lệ ảnh được duyệt nhanh. Rủi ro là tỷ lệ ảnh có lỗi nghiêm trọng "
                     "trong nhóm đó."
                 )
                 st.line_chart(

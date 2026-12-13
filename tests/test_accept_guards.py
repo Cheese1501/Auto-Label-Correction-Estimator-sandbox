@@ -135,3 +135,11 @@ def test_demo_says_when_policy_is_not_calibrated(demo_page):
     _write_locked(directory, {"policy": {"bad_probability_maximum": 0.05}})
     reasons = module.blocking_accept_reasons(0.01, 0.0, 0.1)
     assert "chưa qua bước kiểm tra" in reasons[0]
+
+
+def test_accept_cost_terms_follow_targets():
+    from alce.evaluation.metrics import accept_cost_terms
+
+    assert accept_cost_terms(pd.DataFrame({"proxy_accept": [0.0, 0.0]})) == (0.0, 0.0)
+    cost_accept, catch_rate = accept_cost_terms(pd.DataFrame({"proxy_accept": [3.0, 4.5]}))
+    assert list(cost_accept) == [3.0, 4.5] and 0.0 <= catch_rate <= 1.0
