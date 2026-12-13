@@ -1,0 +1,33 @@
+# CVAT adapter (PROJECT_PLAN §9.2). Credentials only from the environment or .env:
+# ALCE_CVAT_URL, and ALCE_CVAT_ACCESS_TOKEN or ALCE_CVAT_USERNAME + ALCE_CVAT_PASSWORD.
+default_url: http://localhost:8080
+project_name: alce-inference
+sandbox_project_name: alce-sandbox-SIMULATED   # the only project that may receive GT
+segment_size: 50          # images per job; CVAT decides the jobs, never assume one image per job
+image_quality: 95
+maximum_retries: 3
+backoff_seconds: 2.0
+smoke_test_image_count: 20
+
+# V5 P6: only the sandbox project above is used. ALCE warnings travel as an extra rectangle
+# label and alce_* attributes; the final dataset export removes all of them.
+v5:
+  sandbox_project_id: 6            # every V5 write checks this id and the SIMULATED name
+  task_name_prefix: alce-v5p6
+  technical_manual_task_name: ALCE-V5-MANUAL-TECHNICAL-TEST   # test fixture, not a model route
+  export_format: CVAT for images 1.1
+  import_format: CVAT 1.1        # importer name of the same XML format (server 2.74)
+  round_trip_tolerance_pixels: 0.5
+  region_label: alce_check_region
+  box_flag_attribute: alce_flag
+  box_flag_values: [none, check_delete, check_resize, check_relabel, delete_duplicate, targeted]
+  error_probability_attribute: alce_error_probability
+  region_source_attribute: alce_source
+  region_source_values: [missing_region, missing_candidate]
+  expected_objects_attribute: alce_expected_objects
+  # v5-qc batches: one task per (batch, decision group, quality target). Each frame carries its
+  # own guidance as an image-level tag (decision, option, simulated workload, expected errors).
+  batch_task_name_prefix: alce-v5qc
+  guidance_label: alce_guidance
+  guidance_attributes: [alce_decision, alce_option, alce_predicted_seconds, alce_predicted_error_rate, alce_target]
+  batch_image_limit: 10            # demo scope only; the code has no structural limit

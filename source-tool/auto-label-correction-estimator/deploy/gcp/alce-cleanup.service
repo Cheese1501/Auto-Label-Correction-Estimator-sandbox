@@ -1,0 +1,7 @@
+[Unit]
+Description=Delete ALCE uploads and batches older than 7 days
+
+[Service]
+Type=oneshot
+User=alce
+ExecStart=/usr/bin/find /opt/alce/app/data/derived/v5/p6/uploads /opt/alce/app/data/derived/v5/p6/batches -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +

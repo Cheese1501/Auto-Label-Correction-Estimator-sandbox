@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "alce"
+version = "0.1.0"
+description = "Auto-Label Correction Estimator: compare AI-assisted and manual labeling by simulated cost"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+# Core stays light: Kaggle already ships torch, so heavy deps live in extras.
+dependencies = [
+    "pyyaml>=6",
+    "typer>=0.12",
+    "numpy>=1.26",
+    "scipy>=1.11",          # Hungarian assignment, Clopper-Pearson bound
+    "pandas>=2",
+    "pyarrow>=15",          # parquet tables (PROJECT_PLAN §7.2)
+    "pillow>=10",
+    "lightgbm>=4",          # estimators (PROJECT_PLAN §6.4)
+    "scikit-learn>=1.4",    # PCA, group folds, metrics
+]
+
+[project.optional-dependencies]
+# Versions are pinned after the smoke test on the real machine (PROJECT_PLAN §7.3).
+vision = ["torch", "torchvision", "ultralytics==8.4.227", "transformers>=4.56", "huggingface_hub"]
+cvat = ["cvat-sdk==2.74.1"]           # must match the CVAT server version
+api = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
+research = ["matplotlib>=3.8"]
+# the API is tested in CI with fake models: FastAPI + its test client, no torch
+dev = ["pytest>=8", "ruff>=0.6", "fastapi>=0.110", "httpx>=0.27", "python-multipart>=0.0.9"]
+
+[project.scripts]
+alce = "alce.pipeline:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/alce"]
+
+# Ship configs inside the wheel so a non-editable install (Kaggle) still finds them.
+[tool.hatch.build.targets.wheel.force-include]
+"configs" = "alce/_configs"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"   # Kaggle compatibility: no 3.12+ syntax
+src = ["src", "tests"]
+extend-exclude = ["*.md"]   # don't reformat code blocks inside docs / PROJECT_PLAN.md
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "NPY"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "slow: long-running test, skipped in CI",
+    "gpu: needs a CUDA GPU, skipped in CI",
+]

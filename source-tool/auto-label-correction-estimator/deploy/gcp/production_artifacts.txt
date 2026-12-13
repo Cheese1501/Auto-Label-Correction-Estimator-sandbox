@@ -1,0 +1,38 @@
+# Files the online server needs under the repository root (models/ and experiments/ are not in Git).
+# The API verifies their SHA-256 at start-up. Generated from a staging run that started and served
+# every page without BDD100K images or other data.
+experiments/v4/p6/challenge_membership.parquet
+experiments/v4/p6/evaluation_targets.parquet
+experiments/v4/p6/final_predictions.parquet
+experiments/v5/p1/diagnostics.json
+experiments/v5/p2/baselines.json
+experiments/v5/p3/ablation.json
+experiments/v5/p5/boxes_final_test.parquet
+experiments/v5/p5/demo_cases.json
+experiments/v5/p5/final_evaluation_report.json
+experiments/v5/p5/missing_kept_regions_final_test.parquet
+experiments/v5/p5/missing_merged_final_test.parquet
+experiments/v5/p5/per_image_final_test.parquet
+experiments/v5/qc/feasibility.json
+experiments/v5/qc_final/final_report.json
+experiments/v5/qc_final/per_image_final_test.parquet
+experiments/v5/review/equal_quality.json
+models/detector/yolo26s_bdd/results.csv
+models/detector/yolo26s_bdd/weights/best.pt
+models/v5/final/final_protocol.json
+models/v5/final/locked_protocol.json
+models/v5/final/retake_acceptance_protocol.json
+models/v5/final/severity_priors.json
+models/v5/final/severity_relabel_confusion.json
+models/v5/heads/candidate_head_handcrafted.joblib
+models/v5/heads/object_error_head_handcrafted.joblib
+models/v5/heads/region_head_without_dinov3.pt
+models/v5/p4/count_baseline_lightgbm.joblib
+models/v5/p4_2/hurdle_count.joblib
+models/v5/p4_2/object_error_head_handcrafted_plus_verifier.joblib
+models/v5/p4_2/object_error_head_handcrafted_plus_verifier_cal_a_maps.json
+models/v5/p4_2/severity_priors.json
+models/v5/p4_2/visual_verifier.pt
+models/v5/p4_2/visual_verifier_out_of_fold_estimator_train.parquet
+models/v5/qc/qc_protocol.json
+models/v5/serving/manifest.json

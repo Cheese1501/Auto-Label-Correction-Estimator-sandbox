@@ -1,0 +1,19 @@
+[Unit]
+Description=ALCE V5 API (locked v5-qc pipeline, CPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=alce
+Group=alce
+WorkingDirectory=/opt/alce/app
+Environment=ALCE_ROOT=/opt/alce/app
+Environment=PYTHONUTF8=1
+# CVAT writes are allowed by the API but restricted to the administrator by Caddy.
+ExecStart=/opt/alce/venv/bin/alce v5-serve --device cpu --host 127.0.0.1 --port 8000 --cvat-write
+Restart=on-failure
+RestartSec=5
+MemoryMax=6G
+
+[Install]
+WantedBy=multi-user.target

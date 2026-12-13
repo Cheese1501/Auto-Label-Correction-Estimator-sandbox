@@ -1,0 +1,51 @@
+# ALCE online demo: HTTPS (Let's Encrypt) in front of the ALCE API, the built frontend and CVAT.
+# setup_vm.sh renders this file to /etc/caddy/Caddyfile; the bcrypt hashes come from
+# `caddy hash-password` and never enter Git.
+
+__ALCE_SITE__ {
+	encode gzip
+
+	# One shared password for visitors (user "demo") and one for the administrator (user "admin").
+	basicauth {
+		demo __DEMO_HASH__
+		admin __ADMIN_HASH__
+	}
+
+	# 10 images of at most 25 MB each per batch.
+	request_body {
+		max_size 260MB
+	}
+
+	# Writes to CVAT, the BDD100K sample batch and the list of every visitor's batches are for the
+	# administrator only; the API itself is started with --cvat-write. `route` keeps this order:
+	# the check runs before the prefix is stripped and before the request reaches the API.
+	@administrator_only {
+		expression `{http.auth.user.id} != "admin" && ((method('POST') && path('/api/v5/batches/*/cvat', '/api/v5/batches/*/cvat/export', '/api/v5/cvat/tasks/*', '/api/v5/batches/sample')) || (method('GET') && path('/api/v5/batches')))`
+	}
+	handle /api/* {
+		route {
+			respond @administrator_only "Chức năng này chỉ dành cho quản trị viên." 403
+			uri strip_prefix /api
+			reverse_proxy 127.0.0.1:8000 {
+				transport http {
+					read_timeout 10m
+					write_timeout 10m
+				}
+			}
+		}
+	}
+
+	handle {
+		root * /opt/alce/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+__CVAT_SITE__ {
+	encode gzip
+	request_body {
+		max_size 1GB
+	}
+	reverse_proxy 127.0.0.1:8080
+}

@@ -1,0 +1,59 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.key
+kaggle.json
+
+# --- Data / weights / cache: never commit (PROJECT_PLAN §12) ---
+# Anchored to repo root: an unanchored "data/" would also hide src/alce/data/.
+/data/
+/datasets/
+/outputs/
+/models/
+/experiments/
+/runs/
+/mlruns/
+/mlartifacts/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.safetensors
+*.zarr/
+*.parquet
+!tests/fixtures/**/*.parquet
+
+# --- Local development files: kept on the developer machine, never distributed ---
+.claude/
+/CLAUDE.md
+/docs/PLAN_V5.md
+/docs/*.docx
+
+# --- Tools ---
+.ipynb_checkpoints/
+*.tsbuildinfo
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# --- Demo images (BDD100K): local only, redistribution rights not verified ---
+/docs/demo/images/
+/docs/demo/*.pptx
