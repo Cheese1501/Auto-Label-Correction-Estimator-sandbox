@@ -1,165 +1,215 @@
-# Kịch bản video demo ALCE (bản nháp để duyệt)
+# Kịch bản video demo ALCE (theo phong cách bài giảng AI.20K)
 
-- **Thời lượng dự kiến:** khoảng 6 phút 30 giây.
-- **Giọng:** một người đọc, chậm, rõ.
-- **Hình:** quay màn hình web demo, xen vài khung hình từ slide.
-- Chỗ ghi **[CHỜ]** là con số hoặc màn hình chỉ chốt được sau khi có kết quả cuối (B8/B9, `final_test`).
-- Chỗ ghi **[CHỌN ẢNH]** là ảnh cần chọn trước khi quay, xem phần "Chuẩn bị trước khi quay" ở cuối.
+Dec 13, 2026 · @Cheesy
 
----
+> Nội dung đã điền theo dự án ALCE. Các chỗ còn trong \[ngoặc vuông\] là phần chờ kết quả cuối hoặc thông tin nhóm. Thời lượng gợi ý: 6–8 phút.
 
-## Cảnh 1. Mở đầu (0:00 – 0:35)
+## 1. Phong cách video bài giảng (rút ra từ Day 23, Day 24)
 
-**Hình:** ảnh Times Square với 47 khung. Các khung hiện dần từng cái một, có bộ đếm tăng dần ở góc. Sau đó hiện chữ "≈ 8 phút / ảnh".
+Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung một khuôn:
 
-**Lời thoại:**
-> Đây là một bức ảnh bình thường trong bộ dữ liệu xe tự lái BDD100K. Để dạy máy nhìn đường, có người phải vẽ khung quanh từng vật: từng người đi bộ, từng chiếc xe, từng biển báo.
->
-> Riêng ảnh này có 47 khung, tức khoảng tám phút vẽ tay. Cả bộ dữ liệu có một trăm nghìn ảnh như vậy.
+- **Video hoạt hình kể chuyện, không quay người thật.** Hai nhân vật cố định: một trưởng nhóm giao việc và một kỹ sư trẻ thực hiện. Mỗi video mở bằng một tình huống "sự cố" cụ thể (ghế trẻ em đặt ngược ở ghế S4, xe phía trước bị đọc là "đang lùi").
+- **Khung hình 16:9 nền trắng.** Góc trên trái là tiêu đề cảnh có đánh số ("0.1 · …", "4.7 · …"), có nhãn chương nhỏ phía trên ("04 · QC TỰ ĐỘNG"); góc trên phải là logo.
+- **Bố cục hai panel.** Panel trái nền xanh navy: bối cảnh truyện, nhân vật, đồng hồ giờ và thẻ lịch (Thứ Hai… Thứ Sáu). Panel phải nền đen kiểu terminal: màn hình hệ thống, chữ monospace, các tag màu (đỏ = lỗi, xanh = đúng, vàng = ghi chú).
+- **Bong bóng thoại** có nhãn tên nhân vật, kèm lồng tiếng. Câu ngắn, đời thường.
+- **Câu hỏi khởi động**: 3 lựa chọn A/B/C, đồng hồ "Dừng lại nghĩ · 5 giây", sau đó lộ đáp án kèm giải thích, kết bằng câu móc: "Vì sao? Cùng xem trong buổi này."
+- **"Hồ sơ" xuyên suốt**: một thẻ checklist 5 ô được điền dần sau mỗi phần — đây là sợi chỉ nối cả video.
+- **Bản đồ chặng**: thanh tiến trình 5 bước, mỗi bước gắn với một ngày trong tuần; bước đang làm được tô sáng.
+- **Cảnh "trầm tư"**: các bong bóng suy nghĩ của kỹ sư nêu ra những câu hỏi mà video sẽ trả lời.
+- **Phần kỹ thuật**: danh sách đánh số có icon + sơ đồ minh hoạ bên phải; khối "Thử ngay · N phút" có bảng dữ liệu mẫu, lệnh chạy trong terminal và kết quả thật.
+- **Thanh chuyển cảnh** ở đáy: "VỪA XONG … → GIỜ …".
+- **Kết video**: ô trong hồ sơ được điền bằng số liệu cụ thể (VD: "quét 20.000 clip → 1.100 cờ → người xem…").
 
----
+## 2. Nhân vật và hồ sơ dự án
 
-## Cảnh 2. Vấn đề (0:35 – 1:15)
+- **Anh Kiên (mentor)** — người đặt bài toán, hỏi câu khó.
+- **Minh** — đại diện nhóm, người giải bài toán và chạy demo.
+- **Hồ sơ dự án ALCE** — 5 ô, điền dần qua video:
+  1. Bài toán
+  2. Dữ liệu
+  3. Giải pháp
+  4. Demo
+  5. Kết quả
 
-**Hình:** slide 2. Các thanh thời gian hiện lần lượt, rồi đến ô "thực tế của nhóm".
+## 3. Kịch bản chi tiết
 
-**Lời thoại:**
-> Cách quen thuộc để làm nhanh hơn là cho máy vẽ trước, người chỉ sửa. Các nghiên cứu đo được rằng sửa một khung có sẵn chỉ tốn khoảng một nửa thời gian vẽ mới, còn bấm "đúng" hay "sai" thì nhanh hơn nhiều lần.
->
-> Nhưng nhãn máy không phải lúc nào cũng đúng. Khi nhóm cho YOLO gán trước gần ba mươi nghìn ảnh, 99% ảnh có ít nhất một lỗi, và gần một phần tư số ảnh bỏ sót người đi bộ.
->
-> Vậy câu hỏi là: trước khi người gán nhãn mở một ảnh, mình có đoán được ảnh đó tốn bao nhiêu công sửa không?
+### Phần 0 · Mở đầu (≈ 1:30)
 
----
+**0.1 · Ảnh đúng hết mà bị chấm "khó" (0:00–0:25)**
 
-## Cảnh 3. Cách ALCE làm (1:15 – 2:05)
+- Trái: 8:15 sáng Thứ Hai, buổi gặp mentor ở phòng lab. Minh và anh Kiên ở hai góc, giữa là laptop đang mở bản demo cũ.
+- Phải: web ALCE bản V3, hai ảnh đặt cạnh nhau:
+  - Ảnh 30 xe, nhãn máy đúng hết → "Độ khó: **Khó**", tag đỏ "[lỗi]".
+  - Ảnh 4 xe, máy bỏ sót cả 4 → "Độ khó: **Dễ**", tag đỏ "[lỗi]".
+  - Dòng cuối terminal: `final_test: 9.991 / 10.000 ảnh → "AI hỗ trợ"`.
+- Thoại **anh Kiên**: "Minh xem này. Hệ thống đang chấm ảnh 30 xe đúng hết là khó, còn ảnh 4 xe bị bỏ sót sạch lại là dễ. Mười nghìn ảnh thì chín nghìn chín trăm chín mốt ảnh ra cùng một đáp án."
+- Chữ trên màn: "Chưa từng thấy: ảnh nào nhãn máy **sai**, chỉ thấy ảnh nào **đông**."
 
-**Hình:** sơ đồ pipeline chạy từ trái sang phải:
+**0.2 · Khởi động: ảnh nào tốn công sửa hơn? (0:25–0:50)**
 
-> Ảnh → YOLO gán trước → "ý kiến thứ hai" (YOLO 1280 px, ảnh lật) → LightGBM → **E** + mức Low/Medium/High + nguy cơ sót người → Giữ nguyên / Sửa / Gán lại → CVAT
+- Câu hỏi: "Máy đã gán nhãn trước. Ảnh nào người gán nhãn phải sửa lâu hơn?"
+  - A. Ảnh 30 xe, nhãn máy đúng hết (cách đếm độ đông)
+  - B. Ảnh 4 xe, máy bỏ sót cả 4 ✓
+  - C. Như nhau, ảnh nào cũng phải sửa hết
+- Đồng hồ "Dừng lại nghĩ · 5 giây" → lộ đáp án B. Giải thích:
+  - Ảnh A chỉ cần lướt qua xác nhận, gần như không phải sửa.
+  - Ảnh B phải vẽ lại cả 4 khung, tốn công như gán từ đầu.
+- Câu móc: "Vì sao hệ thống cũ chọn A? Cùng xem trong video này."
 
-**Lời thoại:**
-> ALCE nhận một ảnh và nhãn máy vừa gán. Ngoài lần chạy chính, nhóm cho cùng mô hình nhìn ảnh thêm vài lần: ở độ phân giải cao hơn, và trên ảnh lật ngang. Chỗ nào các lần nhìn không khớp nhau thường là chỗ máy đang bỏ sót.
->
-> Từ đó, một mô hình LightGBM đoán ra chỉ số công sửa E, từ 0 đến 1. E bằng 0 nghĩa là nhãn máy đúng hết, không phải sửa. E bằng 1 nghĩa là sửa tốn công như vẽ lại từ đầu.
->
-> Dựa trên E và nguy cơ sót người đi bộ, hệ thống đề xuất giữ nguyên, sửa, hay gán lại từ đầu, rồi tạo việc trên CVAT cho người gán nhãn.
+**0.3 · Anh Kiên giao việc (0:50–1:10)**
 
-**Ghi chú:** nếu nhóm không chọn B8/B9, bỏ ý "nhìn ảnh thêm vài lần" và sửa sơ đồ. **[CHỜ]**
+- Trái: phòng lab, thanh lịch Thứ Hai → Thứ Sáu, ô Thứ Sáu viền đỏ.
+- Phải: thẻ "HỒ SƠ DỰ ÁN ALCE" với 5 ô còn trống, tag "Demo · Thứ Sáu".
+- Thoại **anh Kiên**: "Thứ Sáu nhóm mình demo ALCE. Em làm đủ năm ô thì sẽ trả lời được câu hỏi sáng nay."
+- Thoại **Minh**: "Dạ, em nhận."
 
----
+**0.4 · Minh trầm tư (1:10–1:20)**
 
-## Cảnh 4. Demo: một ảnh dễ (2:05 – 2:40)
+- 4 bong bóng suy nghĩ lần lượt hiện:
+  - "Đo 'công sửa' bằng gì để không bị lệ thuộc vào độ đông?"
+  - "Lấy nhãn máy và nhãn đúng ở đâu để học?"
+  - "Mô hình nào đoán được công sửa trước khi người mở ảnh?"
+  - "Làm sao chứng minh nó không chỉ đang đếm số vật?"
+- Bên phải, các câu hỏi bay vào đúng ô của hồ sơ.
 
-**Hình:** trang **Phân tích ảnh** → chọn ảnh **[CHỌN ẢNH A: E thấp, mức Low]**. Bật/tắt lớp phủ nhãn máy, rồi chỉ vào ô E, ô mức và ô đề xuất.
+**0.5 · Bản đồ năm chặng (1:20–1:30)**
 
-**Lời thoại:**
-> Đây là trang phân tích. Bên trái là ảnh với nhãn máy. Bên phải là phần ALCE đánh giá.
->
-> Với ảnh này, E dự đoán chỉ khoảng [__], mức thấp: nhãn máy gần như đúng hết, người gán chỉ cần lướt qua.
->
-> Màn hình cũng cho biết dự kiến phải sửa gì: thêm bao nhiêu khung, chỉnh bao nhiêu khung.
+- Thanh tiến trình: Bài toán → Dữ liệu → Giải pháp → Demo → Kết quả → 🏁 Demo Thứ Sáu.
+- Năm thẻ xanh navy hiện lần lượt, mỗi thẻ một dòng:
+  - **Thứ Hai:** định nghĩa công sửa E.
+  - **Thứ Ba:** dựng dữ liệu từ BDD100K.
+  - **Thứ Tư:** mô hình và luật an toàn.
+  - **Thứ Năm:** chạy thử trên web.
+  - **Thứ Sáu:** báo cáo số liệu.
+- Băng tóm tắt: "HÔM NAY · ALCE — đoán trước mỗi ảnh tốn bao nhiêu công sửa, để người gán nhãn đặt công đúng chỗ."
 
----
+### Phần 1 · Bài toán (≈ 0:45)
 
-## Cảnh 5. Demo: ảnh đông nhưng đúng (2:40 – 3:15). Cảnh quan trọng nhất.
+**1.1 · Thứ Hai: công sửa thật sự là gì?**
 
-**Hình:** chọn **[CHỌN ẢNH B: rất đông vật (> 25), E thấp]**. Đặt cạnh **[CHỌN ẢNH C: ít vật nhưng sai nhiều, E cao]**.
+- Trái: ảnh Times Square với 47 khung tô màu. Số liệu lớn:
+  - "47 khung · ≈ 8 phút vẽ tay"
+  - "100.000 ảnh ≈ 5.400 giờ công — ai vẽ?"
+- Phải: bài toán dạng input → output:
+  - **Input:** ảnh + nhãn máy YOLO.
+  - **Output:** chỉ số công sửa **E ∈ [0, 1]**, mức Low / Medium / High, và đề xuất **Giữ nguyên / Sửa / Gán lại**.
+  - Hai mốc của E: E = 0 là nhãn máy đúng hết; E = 1 là sửa tốn như vẽ lại từ đầu.
+  - Chỉ số đánh giá chính:
+    - Spearman của E;
+    - QWK của mức;
+    - AUROC ảnh xấu và AUROC ảnh sót người đi bộ.
+- Thoại **Minh**: "Nếu làm tay thì mất khoảng 8 phút một ảnh. Sửa nhãn máy nhanh hơn gấp đôi, nhưng 99% ảnh có ít nhất một lỗi, và cứ 4 ảnh thì gần 1 ảnh sót người đi bộ."
+- Kết cảnh: ô ① Bài toán được điền "Đoán E (công sửa, 0–1) trước khi mở ảnh → Giữ / Sửa / Gán lại".
 
-**Lời thoại:**
-> Đây là điều nhóm muốn sửa so với bản đầu. Ảnh này rất đông, hơn [__] vật. Cách đo cũ sẽ coi nó là ảnh khó nhất.
->
-> Nhưng nhãn máy ở đây gần như đúng, nên E vẫn thấp.
->
-> Ngược lại, ảnh bên cạnh chỉ có vài vật nhưng máy bỏ sót gần hết, nên E cao. ALCE đo công sửa, không đo độ đông.
+### Phần 2 · Dữ liệu (≈ 1:00)
 
----
+**2.1 · Thứ Ba: dữ liệu từ đâu?**
 
-## Cảnh 6. Demo: sót người đi bộ (3:15 – 3:45)
+- Trái: nguồn dữ liệu là BDD100K (public, ảnh camera xe ở Mỹ). Các ca khó: ban đêm, mưa, phố đông người, vật nhỏ ở xa.
+- Phải: bảng tóm tắt:
 
-**Hình:** chọn **[CHỌN ẢNH D: có người đi bộ bị sót, p_critical_miss cao]**. Phóng to vào chỗ người bị sót, chỉ vào cảnh báo.
+  | Tập | Số ảnh | Vai trò |
+  |---|---|---|
+  | estimator_train | 11.963 | học mô hình |
+  | estimator_val | 3.972 | chọn ngưỡng |
+  | calibration | 3.926 | hiệu chỉnh độ tin cậy |
+  | final_test | 10.000 | khóa, chạy một lần |
 
-**Lời thoại:**
-> Ảnh này trông khá ổn, nhưng máy đã bỏ sót một người đi bộ ở đây.
->
-> Với xe tự lái, đây là lỗi nguy hiểm nhất. Vì vậy ALCE có một luật cứng: hễ nguy cơ sót người vượt 10%, ảnh không bao giờ được giữ nguyên, dù các chỉ số khác có tốt đến đâu.
+  Dưới bảng: "10 lớp · mức Low / Medium / High: 22% / 64% / 14%".
+- Danh sách đánh số có icon:
+  1. Fine-tune YOLO26s trên BDD100K (mAP50 0,53).
+  2. Cho YOLO gán trước mọi ảnh.
+  3. So nhãn máy với nhãn đúng (ghép cặp Hungarian): thêm, xóa, chỉnh, đổi lớp.
+  4. Tính E theo số giây trong các paper đo thời gian gán nhãn.
+  5. Chia tập theo chuyến đi để không rò rỉ.
+- Thanh chuyển cảnh: "VỪA XONG bài toán → GIỜ dữ liệu."
+- Kết cảnh: ô ② Dữ liệu điền "29.861 ảnh BDD100K · 10 lớp · nhãn máy YOLO26s · chia tập theo chuyến đi".
 
----
+### Phần 3 · Giải pháp (≈ 1:15)
 
-## Cảnh 7. Demo: ảnh quá tệ, gán lại từ đầu (3:45 – 4:10)
+**3.1 · Thứ Tư: pipeline ALCE**
 
-**Hình:** chọn **[CHỌN ẢNH E: E dự đoán ≥ 0,7]**. Chỉ vào đề xuất "Gán nhãn từ đầu".
+- Sơ đồ khối từng bước hiện ra:
+  1. Ảnh
+  2. YOLO 640 px (nhãn máy)
+  3. Ý kiến thứ hai: cùng YOLO nhìn lại ở 1280 px [và trên ảnh lật ngang]
+  4. LightGBM: E, mức, nguy cơ sót người
+  5. Luật an toàn: nguy cơ sót người > 10% thì không bao giờ giữ nguyên; E ≥ 0,7 thì gán lại từ đầu
+  6. Web + CVAT
+- Trái: Minh giải thích, mỗi khối sáng lên khi được nhắc tới.
+  - Thoại **Minh**: "Chỗ hai lần nhìn không khớp nhau, như khung mà bản 1280 px thấy còn nhãn máy thì không, thường là vật bị bỏ sót."
 
-**Lời thoại:**
-> Còn với ảnh này, nhãn máy sai quá nhiều. E dự đoán trên 0,7, nên hệ thống đề xuất bỏ nhãn máy và vẽ lại từ đầu: người gán đỡ mất công kiểm từng khung sai.
+**3.2 · Câu hỏi giữa video**
 
----
+- **Anh Kiên** hỏi: "Sao không cho một mô hình lớn nhìn ảnh rồi chấm luôn?"
+  - A. Mô hình ngôn ngữ–thị giác 4B chấm từng khung
+  - B. Thêm đặc trưng DINOv3
+  - C. Cho chính YOLO nhìn lại ở 1280 px ✓
+- Dừng lại nghĩ · 5 giây → đáp án C. Lý do, nhóm đã thử cả ba:
+  - Mô hình 4B tốn khoảng 49 giây GPU mỗi ảnh và không thêm tín hiệu.
+  - DINOv3 chậm gấp 4 lần mà không hơn.
+  - YOLO 1280 px chỉ khoảng 22 ms mỗi ảnh, và đưa AUROC phát hiện sót người từ 0,85 lên 0,89.
+- Kết cảnh: ô ③ Giải pháp được điền "YOLO 640 + ý kiến thứ hai 1280 px → LightGBM → E + luật an toàn".
 
-## Cảnh 8. Tải ảnh của mình lên (4:10 – 4:35)
+### Phần 4 · Demo trực tiếp (≈ 2:00) — phần quan trọng nhất
 
-**Hình:** bấm **Tải ảnh lên** → chọn một ảnh đường phố ngoài bộ dữ liệu → chờ kết quả.
+**4.1 · Thứ Năm · Thử ngay: chạy web ALCE trên ảnh BDD100K**
 
-**Lời thoại:**
-> ALCE cũng chạy trên ảnh mới, chưa có nhãn gốc. Tải ảnh lên, vài giây sau đã có nhãn máy, chỉ số E và đề xuất xử lý.
+- Bố cục "Thử ngay": trái là ảnh đầu vào kèm nhãn máy; phải là terminal và giao diện web ALCE.
+- Các bước đánh số trên màn:
+  1. Mở web ALCE (`alce serve`, trang "Phân tích ảnh").
+  2. Chọn một ảnh BDD100K hoặc bấm "Tải ảnh lên".
+  3. Chạy `alce compare-variants --candidate B8_second_opinion` trong terminal (cảnh ngắn, chỉ lướt qua dòng `"decision": "keep candidate"`).
+  4. Xem kết quả: E, mức, đề xuất xử lý, nguy cơ sót người, dự kiến số khung cần thêm/chỉnh. Sau đó bấm "Chuyển sang CVAT".
+- Chèn quay màn hình thật vào panel phải, có tag vàng "kết quả chạy thật trên estimator_val".
+- Phóng to 2–3 khoảnh khắc đáng giá:
+  - Ảnh trông ổn nhưng có **một người đi bộ bị sót**: cảnh báo đỏ, ảnh không được giữ nguyên.
+  - Ảnh nhãn máy **sai quá nhiều**: E ≥ 0,7, đề xuất gán lại từ đầu.
+- Quay lại đúng **sự cố mở màn ở 0.1**, tag chuyển từ đỏ sang xanh:
+  - Ảnh 30 xe đúng hết → E thấp, mức Low.
+  - Ảnh 4 xe bị sót hết → E cao.
+- Kết cảnh: ô ④ Demo được điền "Web phân tích từng ảnh + gửi việc sang CVAT".
 
-**Ghi chú:** API hiện chưa chạy bước YOLO 1280 px. Nếu nhóm chọn B8/B9 thì phải nối bước đó vào API trước khi quay cảnh này. **[CHỜ]**
+### Phần 5 · Kết quả & checkpoint (≈ 1:00)
 
----
+**5.1 · Thứ Sáu: báo cáo kết quả**
 
-## Cảnh 9. Cả lô và CVAT (4:35 – 5:15)
+- Panel số liệu:
 
-**Hình:**
-1. Trang **Tổng quan**: số ảnh theo từng luồng, tổng giây dự kiến.
-2. Bấm **Chuyển sang CVAT**.
-3. Mở CVAT: task đã có sẵn nhãn máy.
+  | Chỉ số | Trước | Sau |
+  |---|---|---|
+  | Tương quan với độ đông khi cùng mức hỏng | 1,00 (giây cũ) | **0,01–0,10** (E) |
+  | AUROC tách ảnh tốt / tệ của E dự đoán | — | **0,98** |
+  | AUROC phát hiện sót người | 0,85 (B5) | **0,89** (B8) |
+  | QWK mức effort | 0,45 | **0,49** |
 
-**Lời thoại:**
-> Ở quy mô cả lô, ALCE chia ảnh thành từng luồng và ước tính tổng công.
->
-> Một nút bấm là tạo việc trên CVAT: ảnh cần sửa được nạp sẵn nhãn máy, ảnh cần gán lại thì để trống. Người gán nhãn mở ra là làm được ngay.
+  [CHỜ: thêm kết quả B9 (ảnh lật) và số trên final_test]
+- Một biểu đồ cột đơn giản: E trung bình theo số vật trong ảnh, ở cùng một mức hỏng. Cột E đứng ngang, cột "giây cũ" tăng dần.
 
----
+**5.2 · Ô ⑤ của hồ sơ**
 
-## Cảnh 10. Kết quả, nói thẳng cả phần chưa làm được (5:15 – 6:10)
+- Hồ sơ hiện đầy đủ 5 ô, mỗi ô một dòng số liệu cụ thể. Ô ⑤: "E không lệ thuộc độ đông · bắt ảnh sót người AUROC 0,89 · tự động giữ nguyên ở rủi ro 5%: chưa đạt".
+- Thoại **anh Kiên**: "Giờ thì trả lời được câu hỏi sáng Thứ Hai rồi. Ảnh đông mà đúng không còn bị coi là khó."
+- Thoại **Minh**: "Nhưng vẫn còn hai chỗ chưa được.
+  - Tự động giữ nguyên ở rủi ro dưới 5% thì chưa đạt: ngay 50 ảnh an toàn nhất vẫn còn khoảng 10% có lỗi.
+  - E đang tính bằng số giây lấy từ paper, chưa đo trên người thật.
 
-**Hình:** trang **Kết quả thí nghiệm**. Ba biểu đồ lần lượt:
-1. E theo số vật khi cùng mức hỏng: đường phẳng, so với đường công thức cũ đi lên.
-2. B5 so với B8 (và B9) **[CHỜ]**: các thanh AUROC kèm khoảng tin cậy.
-3. Đường risk–coverage.
+  Bước tiếp theo, nhóm em sẽ thêm tín hiệu về vật bị sót, và đo thời gian sửa thật trên CVAT."
+- Màn kết: ALCE · Auto-Label Correction Estimator, thành viên [tên các thành viên], repo `github.com/Cheese1501/Auto-Label-Correction-Estimator-sandbox`.
 
-**Lời thoại:**
-> Ba kết quả chính.
->
-> Một: khi làm hỏng cùng một tỉ lệ vật, E gần như không đổi dù ảnh có bao nhiêu vật, còn cách đo cũ tăng đều theo độ đông.
->
-> Hai: cho mô hình nhìn ảnh thêm lần ở độ phân giải cao giúp phát hiện ảnh sót người đi bộ tốt hơn rõ rệt, AUROC từ 0,85 lên 0,89. [CHỜ: thêm kết quả lật ảnh và final_test]
->
-> Ba, và nhóm muốn nói thẳng: việc tự động giữ nguyên ảnh với rủi ro dưới 5% thì nhóm chưa làm được. Ngay cả nhóm ảnh an toàn nhất vẫn còn khoảng 10% ảnh có lỗi. Vì vậy hiện tại ALCE vẫn đưa người kiểm mọi ảnh, nhưng cho họ biết trước ảnh nào cần chú ý.
+## 4. Ghi chú dựng video
 
----
+- **Công cụ**: dựng cảnh hoạt hình bằng PowerPoint / Canva (hiệu ứng xuất hiện từng phần) hoặc trang HTML + screen record; ghép trong CapCut / DaVinci Resolve.
+- **Lồng tiếng**: dùng 2 giọng TTS tiếng Việt (một giọng nam cho anh Kiên, một giọng cho Minh tùy nhóm chọn) hoặc tự thu; luôn có phụ đề.
+- **Nhịp**: mỗi cảnh 10–25 giây, mỗi lần chỉ hiện một ý mới; giữ bố cục 2 panel cố định để người xem không bị rối.
+- **Màu sắc**: nền trắng, panel navy và đen; đỏ = lỗi, xanh lá = đạt, vàng = ghi chú.
+- **Font**: sans-serif đậm cho tiêu đề, monospace cho terminal và dữ liệu.
+- **Đánh số cảnh** (0.1, 0.2, 1.1…) giúp ghép và sửa dễ hơn.
 
-## Cảnh 11. Kết (6:10 – 6:30)
+## 5. Checklist trước khi dựng
 
-**Hình:** lại ảnh Times Square. Lần này mỗi khung tô màu theo mức E dự đoán, kèm tên nhóm.
-
-**Lời thoại:**
-> Gán nhãn sẽ luôn cần con người. Điều ALCE làm là giúp người đặt công sức vào đúng chỗ: ảnh nào lướt qua, ảnh nào cần sửa kỹ, ảnh nào nên vẽ lại. Cảm ơn mọi người đã theo dõi.
-
----
-
-## Chuẩn bị trước khi quay
-
-1. **Chốt mô hình:** B5, B8 hay B9. Cảnh 3, 8, 10 phụ thuộc vào việc này.
-2. **Kiểm web dùng mô hình mới:**
-   - Nhãn đề xuất phải là "Giữ nguyên / Sửa / Gán từ đầu", không còn "AI hỗ trợ" của bản V3.
-   - Mức hiển thị phải lấy từ E, không lấy từ độ đông.
-3. **Chọn 5 ảnh mẫu A–E** trên `estimator_val` hoặc `calibration`, **không** lấy từ `final_test`:
-   - A: E thấp, ít lỗi.
-   - B: rất đông (> 25 vật) nhưng E thấp.
-   - C: ít vật nhưng sót nhiều, E cao.
-   - D: có người đi bộ bị sót.
-   - E: E dự đoán ≥ 0,7.
-
-   Claude có thể lọc sẵn danh sách ảnh ứng viên từ file dự đoán khi có dữ liệu.
-4. **Dựng CVAT** để quay cảnh 9. Nếu chưa dựng được, quay màn hình đã chụp trước và nói rõ trong lời thoại.
-5. **Kiểm lại các con số trích từ paper** bằng PDF gốc (Su 2012, Adhikari 2018, Papadopoulos 2016).
+- [x] Viết 1 câu mô tả dự án và 1 "sự cố mở màn" cụ thể.
+- [ ] Chuẩn bị 1 file dữ liệu mẫu nhỏ để demo: chọn 5 ảnh trên estimator_val (ảnh 30 xe đúng hết, ảnh 4 xe sót hết, ảnh sót người đi bộ, ảnh E ≥ 0,7, một ảnh dễ). Không lấy từ final_test.
+- [ ] Quay màn hình demo thật (2–3 lần, chọn bản mượt nhất). Trước đó cần kiểm web dùng mô hình mới, không còn nhãn "AI hỗ trợ" của V3.
+- [x] Có ít nhất 3 con số kết quả để điền vào hồ sơ.
+- [ ] Viết lời thoại đầy đủ rồi mới tạo giọng đọc.
