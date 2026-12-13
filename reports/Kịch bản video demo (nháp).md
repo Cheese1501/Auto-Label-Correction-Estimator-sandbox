@@ -77,7 +77,7 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 - Năm thẻ xanh navy hiện lần lượt, mỗi thẻ một dòng:
   - **Thứ Hai:** công sửa thật sự nằm ở đâu.
   - **Thứ Ba:** dựng dữ liệu từ BDD100K.
-  - **Thứ Tư:** mô hình và luật an toàn.
+  - **Thứ Tư:** đoán lỗi và chọn cách kiểm.
   - **Thứ Năm:** chạy thử trên web.
   - **Thứ Sáu:** báo cáo số liệu.
 - Băng tóm tắt: "HÔM NAY · ALCE — đoán trước mỗi ảnh tốn bao nhiêu công sửa, để người gán nhãn đặt công đúng chỗ."
