@@ -60,6 +60,18 @@ def load_cost_profile(name: str | None = None) -> CostProfile:
     return CostProfile.from_mapping(name, configuration["profiles"][name])
 
 
+def cost_profile_mismatch(profile_names, expected: str, source: str) -> str | None:
+    """Message when `source` was made with another cost profile than `expected`, else None.
+    Seconds of different profiles must not be mixed in one tuning or report."""
+    found = sorted({str(name) for name in profile_names})
+    if found == [expected]:
+        return None
+    return (
+        f"{source} uses cost profile {', '.join(found) or 'none'} but the default is {expected}: "
+        "run `alce build-targets` and `alce train-estimator` again (or set default_profile)"
+    )
+
+
 def nonnegative_counts(*counts):
     values = [np.asarray(count, dtype=np.float64) for count in counts]
     if any(not np.isfinite(value).all() or (value < 0).any() for value in values):

@@ -8,6 +8,9 @@
 3. Predicted effort: E regression and Low / Medium / High agreement on the split.
 4. tau_manual: what the declared MANUAL rule costs in simulated seconds against the same policy
    without it (routes scored on GT targets).
+5. Predicted scores: checks 1-2 repeated on what the estimator outputs (predicted E, p_bad and
+   the old correction seconds / ratio it predicts), so the report shows the model, not only the
+   formula. Checks 1-2 on targets validate the formula: both sides come from GT there.
 """
 
 from __future__ import annotations
@@ -31,7 +34,42 @@ def score_columns(targets: pd.DataFrame) -> dict[str, np.ndarray]:
     }
 
 
-def good_bad_separation(targets: pd.DataFrame, good_f1: float, bad_f1: float) -> dict:
+PREDICTED_COLUMNS = {
+    "predicted_effort": "effort",
+    "predicted_p_bad": "p_bad",
+    "predicted_old_correction_seconds": "cost_correction",
+    "predicted_cost_manual": "cost_manual",
+}
+
+
+def with_predicted_scores(targets: pd.DataFrame, estimates: pd.DataFrame) -> pd.DataFrame:
+    """Targets (rows aligned with the estimates) plus the predicted score columns."""
+    if not (targets["image_id"].to_numpy() == estimates["image_id"].to_numpy()).all():
+        raise ValueError("targets and estimates must be aligned row by row")
+    frame = targets.copy()
+    for column, source in PREDICTED_COLUMNS.items():
+        frame[column] = estimates[source].to_numpy(np.float64)
+    return frame
+
+
+def predicted_score_columns(frame: pd.DataFrame) -> dict[str, np.ndarray]:
+    """What the estimator outputs: E, p_bad, and the old correction cost in seconds and as a
+    share of the predicted from-scratch cost (the score the mentor criticised)."""
+    correction = frame["predicted_old_correction_seconds"].to_numpy(np.float64)
+    manual = frame["predicted_cost_manual"].to_numpy(np.float64)
+    return {
+        "predicted_effort": frame["predicted_effort"].to_numpy(np.float64),
+        "predicted_p_bad": frame["predicted_p_bad"].to_numpy(np.float64),
+        "predicted_old_correction_seconds": correction,
+        "predicted_old_correction_ratio": np.divide(
+            correction, manual, out=np.ones_like(correction), where=manual > 0
+        ),
+    }
+
+
+def good_bad_separation(
+    targets: pd.DataFrame, good_f1: float, bad_f1: float, scores=score_columns
+) -> dict:
     from sklearn.metrics import roc_auc_score
 
     if not bad_f1 < good_f1:
@@ -40,7 +78,7 @@ def good_bad_separation(targets: pd.DataFrame, good_f1: float, bad_f1: float) ->
     good, bad = f1 >= good_f1, f1 <= bad_f1
     kept = good | bad
     result = {"good_images": int(good.sum()), "bad_images": int(bad.sum()), "auroc": {}}
-    for name, score in score_columns(targets).items():
+    for name, score in scores(targets).items():
         result["auroc"][name] = (
             float(roc_auc_score(bad[kept], score[kept])) if good.any() and bad.any() else None
         )
@@ -67,7 +105,9 @@ def bootstrap_spearman_interval(
     return float(low), float(high)
 
 
-def crowding_on_good_images(targets: pd.DataFrame, good_f1: float, seed: int = 0) -> dict:
+def crowding_on_good_images(
+    targets: pd.DataFrame, good_f1: float, seed: int = 0, scores=score_columns
+) -> dict:
     """Spearman(score, n_gt) on good images, overall and on images whose pre-label is exactly
     right (every error count zero: E = 0 there by construction, the old seconds are not)."""
     good = targets[targets["f1_50"] >= good_f1]
@@ -77,7 +117,7 @@ def crowding_on_good_images(targets: pd.DataFrame, good_f1: float, seed: int = 0
     result = {"good_images": len(good), "exact_images": len(exact), "spearman_with_n_gt": {}}
     for subset_name, subset in (("good", good), ("exact", exact)):
         counts = subset["n_gt"].to_numpy(np.float64)
-        for name, score in score_columns(subset).items():
+        for name, score in scores(subset).items():
             constant = len(subset) < 3 or np.ptp(score) == 0 or np.ptp(counts) == 0
             value = None if constant else float(spearmanr(score, counts).statistic)
             interval = (None, None) if constant else bootstrap_spearman_interval(

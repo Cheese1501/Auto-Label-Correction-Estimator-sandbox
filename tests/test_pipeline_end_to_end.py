@@ -136,6 +136,28 @@ def test_pipeline_runs_end_to_end(workspace, monkeypatch):
             metrics["estimator_val"]
         )
 
+    run(["retake-report", "--variant", "B5_operation"], root, monkeypatch)
+    retake = json.loads(
+        (root / "experiments" / "retake_report_estimator_val_B5_operation.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "predicted_effort" in retake["predicted_scores"]["good_bad_separation"]["auroc"]
+
+    # targets built with another cost profile are refused (seconds would mix two scales)
+    targets_path = root / "data" / "targets" / "targets.parquet"
+    original = targets_path.read_bytes()
+    stale = parquet.read_table(targets_path)
+    column = stale.schema.get_field_index("cost_profile")
+    stale = stale.set_column(column, "cost_profile", pa.array(["base_v1"] * stale.num_rows))
+    parquet.write_table(stale, targets_path)
+    monkeypatch.setenv("ALCE_PATH_DATA", str(root / "data"))
+    monkeypatch.setenv("ALCE_PATH_MODELS", str(root / "models"))
+    monkeypatch.setenv("ALCE_PATH_EXPERIMENTS", str(root / "experiments"))
+    refused = CliRunner().invoke(app, ["tune-gate", "--variant", "B5_operation"])
+    assert refused.exit_code != 0 and "build-targets" in refused.output
+    targets_path.write_bytes(original)
+
     run(["tune-gate", "--variant", "B5_operation"], root, monkeypatch)
     locked_path = root / "models" / "policy" / "locked_policy.json"
     assert json.loads(locked_path.read_text(encoding="utf-8"))["fusion_enabled"] is False

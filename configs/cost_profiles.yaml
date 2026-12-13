@@ -1,6 +1,10 @@
 # Cost simulator (PROJECT_PLAN §4.3, §8.4). All weights are assumptions, not measured human
 # times. Profile weights are simulated seconds (PROJECT_PLAN 4.3); 1 cost unit = 10 seconds.
-default_profile: base_v1
+# Retake (2026-12-13): routing seconds use literature_v2, the same table as the effort index E,
+# so the seconds and E in a report are on one scale (base_v1 was the plan v2 table). Changing
+# it means rebuilding targets and retraining: commands stop when the targets or an estimator
+# were made with another profile.
+default_profile: literature_v2
 seconds_per_cost_unit: 10
 
 # A wrong ACCEPT is found later and fixed then: rework = factor x min(C_c, C_m). With factor 1
@@ -74,11 +78,11 @@ sensitivity:
   # effort levels (relabel_effort_<variant>.csv) and routing on the default profile change.
   relabel_seconds_grid: [2.0, 3.1, 4.5, 5.2]
   # "Noisy pre-labels are hard to correct": checking a box (verify) and judging a false box
-  # (delete) cost more, other weights stay at the default profile. CORRECTION beats MANUAL
+  # (delete) cost more, other weights stay at the default profile (first row = no change). CORRECTION beats MANUAL
   # while (add - verify) * N_pred > (add + delete) * N_delete + resize * N_resize
   # + relabel * N_relabel; missed objects (ADD) cancel out. The sweep shows where MANUAL starts.
   noisy_prelabel_scenarios:
-    - {verify: 2.0, delete: 1.5}   # default profile
+    - {verify: 1.6, delete: 2.6}   # default profile (literature_v2)
     - {verify: 4.0, delete: 3.0}
     - {verify: 6.0, delete: 4.0}
     - {verify: 8.0, delete: 4.0}

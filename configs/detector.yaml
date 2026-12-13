@@ -21,7 +21,9 @@ predict:
   store_confidence_threshold: 0.05     # boxes below the pre-label threshold are kept as features
   # locked 2026-12-08 from detector_validation.csv (best.pt sha256 44a4b2e0..., mAP50 0.532):
   # keeping a box pays verify + (1 - p) * delete, dropping it pays p * add, so with base_v1
-  # a box is worth keeping above p ~ 0.30; 0.25 is the closest candidate (P 0.68, R 0.46)
+  # a box is worth keeping above p ~ 0.30; 0.25 is the closest candidate (P 0.68, R 0.46).
+  # With literature_v2 (default since 2026-12-13): 1.6 + 2.6 (1 - p) < 10.15 p gives p ~ 0.33,
+  # so 0.25 stays the closest candidate; the threshold is unchanged.
   prelabel_confidence_threshold: 0.25
   rows_per_part: 2000                  # parquet part size = resume unit
 
