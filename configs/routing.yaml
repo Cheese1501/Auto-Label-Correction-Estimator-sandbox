@@ -63,6 +63,10 @@ tuning:
 # first; recall = share of problem images found. A random queue finds `budget` of them.
 review_priority:
   budgets: [0.05, 0.1, 0.2, 0.3, 0.5]
+  # Missed-person warning in the review queue. Separate from the ACCEPT block (0.10), which
+  # flags 57% of estimator_val images. 0.3 on estimator_val (B5, 2026-12-14): flags 25% of
+  # images, 59% of them miss a person, 64% of the misses are flagged.
+  missed_person_warning_threshold: 0.3
 
 # Slices where the detector fails (slice-report): density = pre-label boxes per image.
 slices:
