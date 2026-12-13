@@ -473,3 +473,13 @@ Mỗi thay đổi được ghi một dòng ngay khi làm. Ghi chú: các dòng t
 - Cài thêm: Zephyrus bitsandbytes 0.51 + torchvision 0.21 (cu124), tắt kernel tải từ Hub (`USE_HUB_KERNELS=NO`, không có HF token thì bị 429); Pro torchvision 0.29.2; chép 7.898 ảnh đánh giá + code sang Zephyrus. Pro đặt ngủ sau 1 phút nên SSH chập chờn: job chạy trong `caffeinate -i`.
 - Tắt Docker Desktop (CVAT) trên Air sau buổi demo để lấy lại 8 GB RAM; dữ liệu CVAT nằm trong volume, bật lại Docker là chạy như cũ.
 - Đang chạy nhánh "VLM gốc" (Qwen3-VL-2B zero-shot, cùng prompt): Air chấm estimator_val (3.972 ảnh, ~2,6 s/ảnh), Pro chấm calibration (3.926 ảnh). Thử 4 ảnh: model gốc gần như luôn nói "không lỗi" (p ≈ 0,01–0,03).
+
+### 13/12/2026 23:36 — Ảnh estimator_train, bắt đầu huấn luyện judge trên 3 máy
+- Xuất ảnh estimator_train trên Kaggle (tài khoản kasdie, notebook `alce-openjev-export-images` version 3, CPU, 605 s): 11.963 ảnh, thiếu 0, tar 714,76 MB; kiểm tên file trong tar (chỉ `<id>.jpg`), giải nén vào `~/alce-train/images` (19.861 ảnh: estimator_train + estimator_val + calibration) trên Air, chép sang Pro và Zephyrus.
+- Lệnh mới `alce vlm-judge-report` (`src/alce/evaluation/vlm_judge_report.py`): chỉ số riêng của judge (AUROC/AP cho bad và critical, Spearman effort, QWK) + stacking K-fold với B5c (dùng lại `decision_stacking`), so các run trên cùng ảnh. Thử trên 700 ảnh estimator_val đầu tiên, Qwen3-VL-2B zero-shot: AUROC bad 0,55, critical 0,78, Spearman effort 0,12; ghép với B5c không thêm gì (gain ≈ 0 hoặc âm).
+- `score-vlm-judge` của một run đã train dùng đúng thiết lập lúc train (model, 4-bit, cỡ ảnh) lưu trong `run.json`.
+- Lịch chạy (tự nối tiếp, chạy tiếp được):
+  - Zephyrus: bản thử Qwen3-VL-2B QLoRA 4-bit, 2.000 mẫu chọn ngẫu nhiên có seed (1.875 ảnh), rồi chấm 1.000 ảnh estimator_val đầu tiên (`pilot2b_qlora_2k`).
+  - Pro: xong zero-shot calibration → bản thử Qwen3-VL-4B bf16 trên đúng 2.000 mẫu đó → chấm cùng 1.000 ảnh (`pilot4b_2k`).
+  - Air: xong zero-shot estimator_val → run chính Qwen3-VL-2B bf16 trên toàn bộ 35.785 mẫu (`main2b_full`, ~30 giờ).
+- Commit cục bộ f615962 (chưa push).
