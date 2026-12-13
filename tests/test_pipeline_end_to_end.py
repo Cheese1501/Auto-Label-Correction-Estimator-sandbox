@@ -318,3 +318,52 @@ def test_pipeline_with_jev_fusion_and_text_only_ablation(workspace, monkeypatch,
     assert jev_usage["token_usage_total"] == {"input_tokens": 960}
     assert report["compute"]["estimator_inference_ms_per_image"] > 0
     assert report["compute"]["stage_seconds_total"]["train-estimator"] > 0
+
+
+def test_second_opinion_variant_end_to_end(workspace, tmp_path, monkeypatch):
+    """1280 px run -> second-opinion features merged into the split features -> B8 trained and
+    compared with B5 by the paired group bootstrap (fake detector: GT boxes at confidence 0.8)."""
+    import shutil
+
+    root = tmp_path / "copy"
+    shutil.copytree(workspace, root)
+    run(["build-targets"], root, monkeypatch)
+    run(["extract-features", "--no-with-dinov3"], root, monkeypatch)
+    ground_truth = parquet.read_table(root / "data" / "targets" / "ground_truth.parquet")
+    ground_truth = ground_truth.to_pandas()
+    manifest = parquet.read_table(root / "data" / "manifests" / "manifest.parquet").to_pandas()
+    for split_name, rows in manifest.groupby("split"):
+        frames = []
+        for image_id in rows["image_id"]:
+            boxes = ground_truth[ground_truth["image_id"] == image_id]
+            frames.append(
+                prediction_rows(
+                    image_id,
+                    boxes[["x1", "y1", "x2", "y2"]].to_numpy(float),
+                    np.full(len(boxes), 0.8),
+                    boxes["class_id"].to_numpy(int),
+                    0.25,
+                    "test-detector-1280",
+                    1280,
+                    720,
+                )  # fmt: skip
+            )
+        directory = root / "data" / "predictions_second_opinion" / split_name
+        directory.mkdir(parents=True)
+        parquet.write_table(
+            to_predictions_table(pd.concat(frames, ignore_index=True)),
+            directory / "part-00000.parquet",
+        )
+    run(["extract-second-opinion-features"], root, monkeypatch)
+    run(["train-estimator", "--variants", "B5_operation,B8_second_opinion"], root, monkeypatch)
+    estimator_directory = root / "models" / "estimator" / "B8_second_opinion"
+    assert (estimator_directory / "predictions_final_test.parquet").is_file()
+    run(["compare-variants", "--resamples", "30"], root, monkeypatch)
+    result = json.loads(
+        (
+            root / "experiments" / "compare_B8_second_opinion_vs_B5_operation_out_of_fold.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert result["decision"] in ("keep candidate", "keep baseline")
+    assert result["images"] == 36
+    assert "bad_auroc" in result["metrics"]
