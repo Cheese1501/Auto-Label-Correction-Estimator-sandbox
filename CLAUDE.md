@@ -24,6 +24,7 @@ src/alce/
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
 dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
 kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb, train_estimator.ipynb (retake, CPU;
+                second_opinion.ipynb (GPU);
                 openjev_pilot.ipynb (GPU);
                 hướng dẫn README_*.md) (notebook mỏng gọi `alce ...`)
 tests/          pytest; tests/fixtures/bdd/ = 20 ảnh mẫu; test_pipeline_end_to_end chạy cả pipeline
@@ -42,6 +43,8 @@ alce build-targets                  # -> data/targets/targets.parquet
 alce build-controlled-sets --split estimator_val   # retake: ảnh tốt/tệ + pre-label làm hỏng dần
 alce retake-report --variant B5_operation          # retake: AUROC tốt/tệ, độ đông, mức effort dự đoán, giá của τ_manual
 alce extract-features --shard 1/2   # --no-with-dinov3 để chỉ chạy đặc trưng thủ công
+alce predict-second-opinion --shard 1/2 ; alce extract-second-opinion-features   # B8: YOLO 1280 px (GPU)
+alce compare-variants --candidate B8_second_opinion   # so cặp với B5 trên OOF, bootstrap theo nhóm
 alce train-estimator                # B4–B7, OOF 5 fold, dự đoán đóng băng cho val/cal/test
 alce collect-jev --limit 100 ; alce train-fusion    # cần TYPESAFE_API_KEY
 alce collect-jev --no-send-image ; alce train-fusion --no-send-image   # ablation Jev
@@ -91,6 +94,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - Kiểm độ đông: `build-controlled-sets --source ground_truth` (pre-label hoàn hảo rồi làm hỏng cùng tỉ lệ): E phẳng theo số vật; tương quan E–số vật trên ảnh YOLO "tốt" phản ánh lỗi thật nhiều hơn ở ảnh đông.
   - Estimator có head `effort` (cross-entropy trên E) khi target có cột `effort`; mức dự đoán dùng `predicted_effort_level` (p_critical_miss > 0,10 hoặc thiếu → tối thiểu Medium). Policy: ACCEPT cần E dự đoán ≤ `accept.effort_maximum` (0,2), MANUAL khi E ≥ `manual_effort_minimum` (τ_manual 0,7). Hai ngưỡng này cố định, không vào lưới tune (tune theo chi phí sẽ luôn tắt τ_manual); mặc định vô cực nên policy khóa trước đó không đổi. Web: `level`/`difficulty`/`effort` lấy từ E khi có, mật độ chỉ là dự phòng (`level_source`).
   - Chi phí giây định tuyến dùng `default_profile: literature_v2` (cùng bảng với E, từ 13/12/2026). `read_targets()` / `load_estimator()` trong pipeline dừng khi targets hoặc estimator làm bằng profile khác: chạy lại `build-targets` + `train-estimator`. `retake-report` có thêm `predicted_scores` (AUROC tốt/tệ và độ đông trên E dự đoán, `p_bad`, giây cũ dự đoán), vì kiểm trên target chỉ kiểm công thức.
+  - Ý kiến thứ hai (B8): cùng `best.pt` chạy 1280 px (`detector.yaml: second_opinion`), khung không trùng pre-label (IoU < 0,3) thành nhóm đặc trưng `second_opinion` (`features/second_opinion.py`, dùng chung trong `build_feature_frame`); `load_split_features` tự ghép `data/features_second_opinion/` nếu có. Giữ B8 chỉ khi `compare-variants` (OOF `estimator_train`, bootstrap theo nhóm) cho ít nhất một chỉ số chính tốt hơn có ý nghĩa và không chỉ số chính nào kém đi. API chưa chạy bước 1280 px.
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - `p_bad`/`p_critical_miss` hiệu chuẩn bằng logistic (`probability_calibration`, 13/12/2026): isotonic gom p_bad thành khoảng 55 bậc, các ảnh trùng điểm làm giảm chất lượng xếp hạng (AURC 0,655 so với 0,643).
   - D-LLM (openjev 0.8B LoRA trên state card chữ): không thêm gì so với B5 khi so với đối chứng `--feature-set base` (13/12/2026); card dựng từ chính đặc trưng của B5.

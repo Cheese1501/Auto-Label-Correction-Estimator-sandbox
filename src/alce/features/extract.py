@@ -29,6 +29,7 @@ FEATURE_GROUPS = (
     "image_statistics",
     "dinov3_global",
     "dinov3_dense",
+    "second_opinion",  # 1280 px YOLO run vs the 640 px pre-label (features/second_opinion.py)
     "metadata",
     "base",  # out-of-fold base estimator outputs (fusion only)
     "jev",  # normalized Jev judgments (fusion only)
@@ -98,12 +99,29 @@ def build_feature_frame(
     dinov3_batch_size: int = 16,
     with_dense: bool = True,
     context_ring_patches: int = 1,
+    second_opinion_predictions: pd.DataFrame | None = None,
+    second_opinion_settings=None,
 ) -> pd.DataFrame:
     """Feature rows of some images: the one definition shared by `extract-features` and the
-    serving API, so a served image gets exactly the columns the estimator was trained on."""
+    serving API, so a served image gets exactly the columns the estimator was trained on.
+    With `second_opinion_predictions` (the 1280 px run), the second-opinion group is added."""
     frame = build_handcrafted_features(
         manifest_rows, predictions, prelabel_threshold, include_metadata
     )
+    if second_opinion_predictions is not None:
+        from alce.features.second_opinion import (
+            SecondOpinionSettings,
+            build_second_opinion_features,
+        )
+
+        second = build_second_opinion_features(
+            manifest_rows["image_id"],
+            predictions,
+            second_opinion_predictions,
+            prelabel_threshold,
+            second_opinion_settings or SecondOpinionSettings.from_configuration(),
+        )
+        frame = frame.merge(second, on="image_id", how="left", validate="one_to_one")
     if dinov3_runner is not None:
         prelabels = predictions[predictions["confidence"] >= prelabel_threshold]
         dinov3_frame = dinov3_feature_frame(
@@ -204,6 +222,54 @@ def extract_features(
         temporary.replace(part_file)
         if show_progress:
             print(f"features {min(start + rows_per_part, len(manifest_rows))}/{len(manifest_rows)}")
+    return part_files
+
+
+def extract_second_opinion_features(
+    image_ids,
+    predictions: pd.DataFrame,
+    second_predictions: pd.DataFrame,
+    prelabel_threshold: float,
+    settings,
+    output_directory: Path,
+    show_progress: bool = False,
+) -> list[Path]:
+    """Second-opinion feature parts (resumable, atomic writes, one version per directory)."""
+    from alce.features.second_opinion import (
+        SECOND_OPINION_FEATURE_VERSION,
+        build_second_opinion_features,
+    )
+
+    output_directory = Path(output_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    image_ids = sorted(image_ids)
+    version = f"{SECOND_OPINION_FEATURE_VERSION}+{settings.image_size}+{prelabel_threshold:g}"
+    part_files = []
+    for part_index, start in enumerate(range(0, len(image_ids), settings.rows_per_part)):
+        part_file = output_directory / f"part-{part_index:05d}.parquet"
+        part_files.append(part_file)
+        part_ids = image_ids[start : start + settings.rows_per_part]
+        if part_file.exists():
+            metadata = parquet.read_schema(part_file).metadata or {}
+            if metadata.get(b"feature_version") != version.encode():
+                raise ValueError(f"{part_file}: other second-opinion version; use a new directory")
+            continue
+        frame = build_second_opinion_features(
+            part_ids,
+            predictions[predictions["image_id"].isin(part_ids)],
+            second_predictions[second_predictions["image_id"].isin(part_ids)],
+            prelabel_threshold,
+            settings,
+        )
+        frame.insert(1, "feature_version", version)
+        table = pa.Table.from_pandas(frame, preserve_index=False)
+        table = table.replace_schema_metadata({"feature_version": version})
+        temporary = part_file.with_suffix(".tmp")
+        parquet.write_table(table, temporary)
+        temporary.replace(part_file)
+        if show_progress:
+            done = min(start + settings.rows_per_part, len(image_ids))
+            print(f"second-opinion features {done}/{len(image_ids)}")
     return part_files
 
 
