@@ -1983,6 +1983,11 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
         },
     )  # fmt: skip
 
+    review_priority = write_review_priority(
+        locked, split, features, split_targets, split_manifest["group_id"],
+        class_scores[split]["risk"].to_numpy(np.float64), output, resamples,
+    )  # fmt: skip
+
     # primary comparison declared up front: B10 vs B7 (or the best available pair)
     comparisons = {}
     group_ids = split_manifest["group_id"]
@@ -2020,6 +2025,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "paired_comparisons": comparisons,
             "compute": compute_summary(locked["variant"], split, features),
             "risk_coverage": risk_coverage,
+            "review_priority": review_priority,
             "correction_manual_near_tie": json.loads(near_tie.to_json(orient="records")),
             "disclaimer": "Simulated costs from GT-derived operations, not human annotation time",
         },
@@ -2151,6 +2157,53 @@ def write_risk_coverage(
             output / "risk_coverage_levels.csv", index=False
         )
     return summary
+
+
+def write_review_priority(
+    locked: dict,
+    split: str,
+    features: pd.DataFrame,
+    split_targets: pd.DataFrame,
+    group_ids,
+    class_calibrated_risk: np.ndarray,
+    output: Path,
+    resamples: int,
+) -> list[dict]:
+    """Recall at an inspection budget for the review queues (review_priority.csv); the
+    report keeps the locked variant against the class-calibrated baseline."""
+    from alce.evaluation.policy_replay import CONFIDENCE_COLUMN
+    from alce.evaluation.review_priority import review_priority_table
+
+    settings = load_configuration("routing")["review_priority"]
+    reference = "B2b_class_calibrated_confidence"
+    queues = {
+        reference: class_calibrated_risk,
+        "B2_low_confidence": -features[CONFIDENCE_COLUMN].to_numpy(np.float64),
+    }
+    variant = locked["variant"]
+    path = model_path("estimator", variant, f"predictions_{split}.parquet")
+    if path.exists():
+        estimates = aligned(features, read_table(path))
+        queues[f"{variant}__p_bad"] = estimates["p_bad"].to_numpy(np.float64)
+        if "p_critical_miss" in estimates:
+            queues[f"{variant}__p_critical_miss"] = estimates["p_critical_miss"].to_numpy(
+                np.float64
+            )
+        if "effort" in estimates:
+            queues[f"{variant}__effort"] = estimates["effort"].to_numpy(np.float64)
+    problems = {
+        "bad": split_targets["bad"].to_numpy(bool),
+        "critical_miss": split_targets["critical_miss"].to_numpy(bool),
+    }
+    if "effort_level" in split_targets:
+        problems["effort_high"] = (split_targets["effort_level"] == "High").to_numpy(bool)
+    table = review_priority_table(
+        queues, problems, group_ids, [float(value) for value in settings["budgets"]],
+        reference=reference, resamples=resamples,
+    )  # fmt: skip
+    table.to_csv(output / "review_priority.csv", index=False)
+    main = table["queue"].str.startswith(variant) | (table["queue"] == reference)
+    return json.loads(table[main].to_json(orient="records"))
 
 
 def evaluated_variants(locked_variant: str) -> list[str]:
@@ -2288,9 +2341,70 @@ def sensitivity(split: str = "final_test", variant: str = "") -> None:
 # --- 9. decisions and CVAT -----------------------------------------------------------------------
 
 
+@app.command("slice-report")
+def slice_report_command(
+    split: str = "calibration",
+    source: str = typer.Option(
+        "predictions", help="predictions (no GT, any batch) or targets (offline, reads GT)"
+    ),
+    variant: str = "",
+    minimum_images: int = typer.Option(0, help="0 = slices.minimum_images in routing.yaml"),
+) -> None:
+    """Slices of images (time of day, weather, scene, density) where the detector fails most."""
+    from alce.evaluation.slices import SLICE_ATTRIBUTES, slice_frame, slice_table
+
+    if source not in ("predictions", "targets"):
+        stop(f"unknown source {source!r}: use predictions or targets")
+    if split == "final_test" and source == "targets":
+        stop("slice-report on final_test with GT is part of evaluate, not a tuning tool")
+    settings = load_configuration("routing")["slices"]
+    features = load_split_features(split)
+    manifest = aligned(features, load_manifest())
+    frame = slice_frame(
+        manifest, features["box_geometry__prelabel_count"], settings["density_edges"]
+    )
+    if source == "targets":
+        split_targets = aligned(features, read_table(data_path("targets", "targets.parquet")))
+        frame["bad"] = split_targets["bad"].to_numpy(float)
+        frame["critical_miss"] = split_targets["critical_miss"].to_numpy(float)
+        frame["effort"] = split_targets["effort"].to_numpy(float)
+        rate_columns, mean_columns = ["bad", "critical_miss"], ["effort"]
+    else:
+        variant = variant or locked_variant_or_default()
+        path = model_path("estimator", variant, f"predictions_{split}.parquet")
+        if not path.exists():
+            stop(f"missing {path}: run train-estimator first")
+        estimates = aligned(features, read_table(path))
+        frame["p_bad"] = estimates["p_bad"].to_numpy(float)
+        frame["p_critical_miss"] = estimates["p_critical_miss"].to_numpy(float)
+        frame["effort"] = estimates["effort"].to_numpy(float)
+        rate_columns, mean_columns = ["p_bad", "p_critical_miss"], ["effort"]
+    output = experiment_path(split)
+    output.mkdir(parents=True, exist_ok=True)
+    for rate_column in rate_columns:
+        table = slice_table(
+            frame, SLICE_ATTRIBUTES, rate_column,
+            mean_columns=[name for name in rate_columns + mean_columns if name != rate_column],
+            minimum_images=minimum_images or int(settings["minimum_images"]),
+        )  # fmt: skip
+        table.to_csv(output / f"slices_{source}_{rate_column}.csv", index=False)
+        typer.echo(f"\n{rate_column}: overall {frame[rate_column].mean():.3f}")
+        if not table.empty:
+            shown = ["slice", "image_count", f"{rate_column}_rate", "rate_ratio", "above_average"]
+            typer.echo(table[shown].head(10).to_string(index=False))
+
+
+def locked_variant_or_default() -> str:
+    path = model_path("policy", "locked_policy.json")
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))["variant"]
+    return load_configuration("estimator")["proposed_variant"]
+
+
 @app.command()
 def decide(split: str = "final_test", limit: int | None = None) -> None:
     """decisions.parquet with the locked pipeline (no GT is read)."""
+    from alce.evaluation.review_priority import review_queue
     from alce.routing.decide import build_decisions, decisions_table
     from alce.routing.gate import RuleGate
     from alce.routing.policy import locked_routing_policy
@@ -2309,7 +2423,18 @@ def decide(split: str = "final_test", limit: int | None = None) -> None:
     path = data_path("decisions", f"decisions_{split}.parquet")
     path.parent.mkdir(parents=True, exist_ok=True)
     parquet.write_table(decisions_table(frame), path)
+    policy = locked_routing_policy(locked)
+    queue = review_queue(frame, policy.critical_miss_probability_maximum)
+    queue_columns = [
+        "review_rank", "image_id", "route", "missed_person_warning", "p_critical_miss", "p_bad",
+        "quality", "n_pred", "cost_correction", "cost_manual", "reason",
+    ]  # fmt: skip
+    queue[queue_columns].to_csv(path.with_name(f"review_queue_{split}.csv"), index=False)
     typer.echo(frame["route"].value_counts().to_string())
+    typer.echo(
+        f"review queue: {len(queue)} images, "
+        f"{int(queue['missed_person_warning'].sum())} with a missed-person warning"
+    )
 
 
 @app.command("export-cvat")

@@ -87,6 +87,7 @@ PAGES = {
     "results": "Số liệu: Kết quả mô hình",
     "evidence": "Số liệu: Cách tính & dẫn chứng",
     "batch": "Lô gán nhãn",
+    "review": "Hàng đợi kiểm tra & nhóm ảnh khó",
     "analysis": "Kiểm tra ảnh",
     "history": "Ảnh đã phân tích",
     "overview": "Tổng quan",
@@ -1499,6 +1500,121 @@ def load_demo_module():
     return demo_page
 
 
+# ---------------------------------------------------------------- review queue and slices
+SLICE_SOURCES = {
+    "slices_predictions_p_bad.csv": "Dự đoán (không cần nhãn gốc): khả năng có lỗi nặng",
+    "slices_predictions_p_critical_miss.csv": "Dự đoán: khả năng sót người",
+    "slices_targets_bad.csv": "Đối chiếu nhãn gốc: tỉ lệ ảnh có lỗi nặng",
+    "slices_targets_critical_miss.csv": "Đối chiếu nhãn gốc: tỉ lệ ảnh sót người",
+}
+
+
+def show_review_queue(data_directory: Path, split: str) -> None:
+    queue_path = existing(data_directory / "decisions" / f"review_queue_{split}.csv")
+    st.subheader("Kiểm tra ảnh nào trước?")
+    if queue_path is None:
+        st.info(f"Chưa có hàng đợi. Chạy `alce decide --split {split}`.")
+        return
+    queue = pd.read_csv(queue_path)
+    budget = st.slider("Ngân sách kiểm tra (% số ảnh của lô)", 1, 100, 20, key="review_budget")
+    inspected = queue.head(max(1, round(len(queue) * budget / 100)))
+    columns = st.columns(3)
+    columns[0].metric("Số ảnh trong lô", f"{len(queue):,}")
+    columns[1].metric("Cảnh báo nghi sót người", f"{int(queue['missed_person_warning'].sum()):,}")
+    columns[2].metric("Ảnh kiểm tra với ngân sách này", f"{len(inspected):,}")
+    shown = inspected.rename(
+        columns={
+            "review_rank": "Thứ tự",
+            "image_id": "Ảnh",
+            "route": "Hướng xử lý",
+            "missed_person_warning": "Nghi sót người",
+            "p_critical_miss": "Khả năng sót người",
+            "p_bad": "Khả năng có lỗi nặng",
+        }
+    )
+    shown["Hướng xử lý"] = shown["Hướng xử lý"].map(route_label)
+    st.dataframe(
+        shown[["Thứ tự", "Ảnh", "Hướng xử lý", "Nghi sót người", "Khả năng sót người",
+               "Khả năng có lỗi nặng"]],
+        hide_index=True,
+        width="stretch",
+    )  # fmt: skip
+    st.caption(
+        "Ảnh nghi sót người luôn đứng đầu; các ảnh còn lại xếp theo khả năng có lỗi nặng. "
+        "Hệ thống không đọc nhãn gốc khi xếp hàng."
+    )
+
+
+def show_review_priority_evidence(directory: Path) -> None:
+    path = existing(directory / "review_priority.csv")
+    if path is None:
+        return
+    table = pd.read_csv(path)
+    st.subheader("Xếp hàng như vậy tìm được bao nhiêu ảnh lỗi?")
+    problem_labels = {
+        "bad": "Ảnh có lỗi nặng",
+        "critical_miss": "Ảnh sót người",
+        "effort_high": "Ảnh tốn nhiều công sửa",
+    }
+    problem = st.selectbox(
+        "Loại ảnh cần tìm",
+        [name for name in problem_labels if name in set(table["problem"])],
+        format_func=problem_labels.__getitem__,
+        key="review_problem",
+    )
+    chosen = table[table["problem"] == problem]
+    chart = chosen.pivot_table(index="budget", columns="queue", values="recall")
+    chart["Ngẫu nhiên"] = chart.index
+    st.line_chart(chart.rename_axis("Ngân sách kiểm tra").reset_index(), x="Ngân sách kiểm tra")
+    st.caption(
+        "Trục dọc: tỉ lệ ảnh lỗi tìm được khi kiểm tra trước phần ảnh rủi ro nhất. "
+        "Đường 'Ngẫu nhiên' là khi kiểm tra theo thứ tự bất kỳ. Khoảng tin cậy của chênh lệch "
+        "so với B2b nằm trong file review_priority.csv."
+    )
+
+
+def show_slices(directory: Path) -> None:
+    st.subheader("Detector hay sai ở nhóm ảnh nào?")
+    files = {
+        label: directory / name
+        for name, label in SLICE_SOURCES.items()
+        if (directory / name).is_file()
+    }
+    if not files:
+        st.info("Chưa có bảng nhóm ảnh. Chạy `alce slice-report --split <tập>`.")
+        return
+    choice = st.selectbox("Nguồn số liệu", list(files), key="slice_source")
+    table = pd.read_csv(files[choice])
+    rate_column = next(name for name in table.columns if name.endswith("_rate"))
+    shown = table.head(15).rename(
+        columns={
+            "slice": "Nhóm ảnh",
+            "image_count": "Số ảnh",
+            rate_column: "Tỉ lệ",
+            "rate_ratio": "Gấp mấy lần trung bình",
+            "above_average": "Chắc chắn cao hơn trung bình",
+        }
+    )
+    st.dataframe(
+        shown[["Nhóm ảnh", "Số ảnh", "Tỉ lệ", "Gấp mấy lần trung bình",
+               "Chắc chắn cao hơn trung bình"]],
+        hide_index=True,
+        width="stretch",
+    )  # fmt: skip
+    st.caption(
+        "Nhóm theo thời điểm, thời tiết, loại đường và số khung pre-label (một thuộc tính hoặc "
+        "cặp hai thuộc tính). 'Chắc chắn cao hơn' khi cận dưới khoảng tin cậy 95% vẫn trên "
+        "mức trung bình."
+    )
+
+
+def show_review_page(data_directory: Path, experiments_directory: Path, split: str) -> None:
+    st.title(PAGES["review"])
+    show_review_queue(data_directory, split)
+    show_review_priority_evidence(experiments_directory / split)
+    show_slices(experiments_directory / split)
+
+
 # ---------------------------------------------------------------- layout
 st.set_page_config(page_title="ALCE · Lô gán nhãn", layout="wide")
 st.markdown(STYLES, unsafe_allow_html=True)
@@ -1548,5 +1664,7 @@ elif page == "evaluation":
     show_offline_evaluation(data, decisions_path)
 elif page == "experiments":
     show_experiments(experiments, results_path, split)
+elif page == "review":
+    show_review_page(data, experiments, split)
 else:
     show_batch(data, experiments)

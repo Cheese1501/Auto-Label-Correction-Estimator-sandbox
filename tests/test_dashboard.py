@@ -26,6 +26,7 @@ STORED_PAGES = (
     ("evaluation", "Đối chiếu nhãn gốc"),
     ("experiments", "Thí nghiệm"),
     ("batch", "Lô gán nhãn"),
+    ("review", "Hàng đợi kiểm tra & nhóm ảnh khó"),
 )
 
 
