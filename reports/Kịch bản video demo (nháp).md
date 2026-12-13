@@ -75,7 +75,7 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 
 - Thanh tiến trình: Bài toán → Dữ liệu → Giải pháp → Demo → Kết quả → 🏁 Demo Thứ Sáu.
 - Năm thẻ xanh navy hiện lần lượt, mỗi thẻ một dòng:
-  - **Thứ Hai:** định nghĩa công sửa E.
+  - **Thứ Hai:** công sửa thật sự nằm ở đâu.
   - **Thứ Ba:** dựng dữ liệu từ BDD100K.
   - **Thứ Tư:** mô hình và luật an toàn.
   - **Thứ Năm:** chạy thử trên web.
@@ -91,14 +91,11 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
   - "100.000 ảnh ≈ 5.400 giờ công — ai vẽ?"
 - Phải: bài toán dạng input → output:
   - **Input:** ảnh + nhãn máy YOLO.
-  - **Output:** chỉ số công sửa **E ∈ [0, 1]**, mức Low / Medium / High, và đề xuất **Giữ nguyên / Sửa / Gán lại**.
-  - Hai mốc của E: E = 0 là nhãn máy đúng hết; E = 1 là sửa tốn như vẽ lại từ đầu.
-  - Chỉ số đánh giá chính:
-    - Spearman của E;
-    - QWK của mức;
-    - AUROC ảnh xấu và AUROC ảnh sót người đi bộ.
-- Thoại **Minh**: "Nếu làm tay thì mất khoảng 8 phút một ảnh. Sửa nhãn máy nhanh hơn gấp đôi, nhưng 99% ảnh có ít nhất một lỗi, và cứ 4 ảnh thì gần 1 ảnh sót người đi bộ."
-- Kết cảnh: ô ① Bài toán được điền "Đoán E (công sửa, 0–1) trước khi mở ảnh → Giữ / Sửa / Gán lại".
+  - **Output:** lỗi nằm ở đâu (khung nào sai, vùng nào sót vật) và **cách kiểm cho từng ảnh**: **Duyệt nhanh / Chỉnh sửa / Gán từ đầu**.
+  - Ràng buộc: cả lô ảnh sau khi kiểm còn **không quá 5% lỗi**.
+  - Chỉ số đánh giá chính: thời gian kiểm trung bình mỗi ảnh (giây mô phỏng) và tỉ lệ lỗi còn lại của cả lô.
+- Thoại **Minh**: "Nếu làm tay thì mất khoảng 8 phút một ảnh. Sửa nhãn máy nhanh hơn, nhưng 99% ảnh có ít nhất một lỗi, và cứ 4 ảnh thì gần 1 ảnh sót người đi bộ. Vậy kiểm ảnh nào kỹ, ảnh nào lướt?"
+- Kết cảnh: ô ① Bài toán được điền "Đoán lỗi ở đâu trước khi mở ảnh → chọn cách kiểm rẻ nhất mà cả lô vẫn ≤ 5% lỗi".
 
 ### Phần 2 · Dữ liệu (≈ 1:00)
 
@@ -114,12 +111,12 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
   | calibration | 3.926 | hiệu chỉnh độ tin cậy |
   | final_test | 10.000 | khóa, chạy một lần |
 
-  Dưới bảng: "10 lớp · mức Low / Medium / High: 22% / 64% / 14%".
+  Dưới bảng: "10 lớp · nhãn YOLO chưa kiểm còn 38,8% lỗi (có trọng số mức nghiêm trọng)".
 - Danh sách đánh số có icon:
   1. Fine-tune YOLO26s trên BDD100K (mAP50 0,53).
   2. Cho YOLO gán trước mọi ảnh.
   3. So nhãn máy với nhãn đúng (ghép cặp Hungarian): thêm, xóa, chỉnh, đổi lớp.
-  4. Tính E theo số giây trong các paper đo thời gian gán nhãn.
+  4. Đánh dấu từng lỗi để làm đáp án học: khung thừa, khung lệch, sai lớp, vật bị sót và vị trí của nó.
   5. Chia tập theo chuyến đi để không rò rỉ.
 - Thanh chuyển cảnh: "VỪA XONG bài toán → GIỜ dữ liệu."
 - Kết cảnh: ô ② Dữ liệu điền "29.861 ảnh BDD100K · 10 lớp · nhãn máy YOLO26s · chia tập theo chuyến đi".
@@ -129,72 +126,70 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 **3.1 · Thứ Tư: pipeline ALCE**
 
 - Sơ đồ khối từng bước hiện ra:
-  1. Ảnh
-  2. YOLO 640 px (nhãn máy)
-  3. Ý kiến thứ hai: cùng YOLO nhìn lại ở 1280 px [và trên ảnh lật ngang]
-  4. LightGBM: E, mức, nguy cơ sót người
-  5. Luật an toàn: nguy cơ sót người > 10% thì không bao giờ giữ nguyên; E ≥ 0,7 thì gán lại từ đầu
-  6. Web + CVAT
+  1. Ảnh + nhãn máy YOLO26s
+  2. **Head A**: khung nào sai? (xác suất lỗi của từng khung)
+  3. **Head B1 + B2**: vùng nào sót vật, sót mấy vật? (bản đồ theo lưới vùng)
+  4. **Gộp lỗi + chọn phương án**: 1 trong 513 cách kiểm (quét bao lâu, soi mỗi khung bao lâu, soi thêm mấy vùng, hay gán từ đầu), lấy cách tốn ít thời gian nhất mà cả lô vẫn ≤ 5% lỗi
+  5. Web + CVAT
 - Trái: Minh giải thích, mỗi khối sáng lên khi được nhắc tới.
-  - Thoại **Minh**: "Chỗ hai lần nhìn không khớp nhau, như khung mà bản 1280 px thấy còn nhãn máy thì không, thường là vật bị bỏ sót."
+  - Thoại **Minh**: "Thay vì đoán một con số độ khó cho cả ảnh, tụi em đoán lỗi nằm ở đâu. Lỗi bỏ sót là lỗi nhìn nhãn máy không bao giờ thấy, nên phải có head riêng để đoán vùng nào có vật bị sót."
 
 **3.2 · Câu hỏi giữa video**
 
 - **Anh Kiên** hỏi: "Sao không cho một mô hình lớn nhìn ảnh rồi chấm luôn?"
-  - A. Mô hình ngôn ngữ–thị giác 4B chấm từng khung
-  - B. Thêm đặc trưng DINOv3
-  - C. Cho chính YOLO nhìn lại ở 1280 px ✓
+  - A. Mô hình ngôn ngữ–thị giác chấm từng khung
+  - B. Thêm đặc trưng ảnh DINOv3
+  - C. Đặc trưng đơn giản từ chính YOLO, đoán theo từng khung và từng vùng ✓
 - Dừng lại nghĩ · 5 giây → đáp án C. Lý do, nhóm đã thử cả ba:
-  - Mô hình 4B tốn khoảng 49 giây GPU mỗi ảnh và không thêm tín hiệu.
-  - DINOv3 chậm gấp 4 lần mà không hơn.
-  - YOLO 1280 px chỉ khoảng 22 ms mỗi ảnh, và đưa AUROC phát hiện sót người từ 0,85 lên 0,89.
-- Kết cảnh: ô ③ Giải pháp được điền "YOLO 640 + ý kiến thứ hai 1280 px → LightGBM → E + luật an toàn".
+  - Mô hình ngôn ngữ–thị giác tốn hàng chục giây GPU mỗi ảnh và chưa thêm tín hiệu rõ.
+  - DINOv3 không hơn đặc trưng đơn giản ở head nào, nên bản khóa không dùng.
+  - Đặc trưng từ YOLO rẻ, chạy được trên CPU, và đủ để chọn cách kiểm cho từng ảnh.
+- Kết cảnh: ô ③ Giải pháp được điền "Head A (khung sai) + B1/B2 (vùng sót) → chọn 1/513 cách kiểm, lô ≤ 5% lỗi".
 
 ### Phần 4 · Demo trực tiếp (≈ 2:00) — phần quan trọng nhất
 
 **4.1 · Thứ Năm · Thử ngay: chạy web ALCE trên ảnh BDD100K**
 
-- Bố cục "Thử ngay": trái là ảnh đầu vào kèm nhãn máy; phải là terminal và giao diện web ALCE.
+- Bố cục "Thử ngay": trái là ảnh đầu vào kèm nhãn máy; phải là giao diện web ALCE V5.
 - Các bước đánh số trên màn:
-  1. Mở web ALCE (`alce serve`, trang "Phân tích ảnh").
-  2. Chọn một ảnh BDD100K hoặc bấm "Tải ảnh lên".
-  3. Chạy `alce compare-variants --candidate B8_second_opinion` trong terminal (cảnh ngắn, chỉ lướt qua dòng `"decision": "keep candidate"`).
-  4. Xem kết quả: E, mức, đề xuất xử lý, nguy cơ sót người, dự kiến số khung cần thêm/chỉnh. Sau đó bấm "Chuyển sang CVAT".
-- Chèn quay màn hình thật vào panel phải, có tag vàng "kết quả chạy thật trên estimator_val".
+  1. Mở trang **Kế hoạch lô ảnh**, chọn một lô ảnh mẫu BDD và mục tiêu chất lượng **5%**.
+  2. Xem kế hoạch của cả lô: lỗi ban đầu → lỗi sau kế hoạch, tổng thời gian mô phỏng, phân bổ Chỉnh sửa / Gán từ đầu / Duyệt nhanh.
+  3. Bấm vào một ảnh → trang **Kiểm tra ảnh**: khung bị đánh dấu nghi sai, vùng nghi sót vật, và phương án được chọn.
+  4. Bấm **Tạo task CVAT cho lô** → mở CVAT, thấy task kèm vùng cần soi (`alce_check_region`).
+- Chèn quay màn hình thật vào panel phải, có tag vàng "giây mô phỏng, không phải giờ đo".
 - Phóng to 2–3 khoảnh khắc đáng giá:
-  - Ảnh trông ổn nhưng có **một người đi bộ bị sót**: cảnh báo đỏ, ảnh không được giữ nguyên.
-  - Ảnh nhãn máy **sai quá nhiều**: E ≥ 0,7, đề xuất gán lại từ đầu.
+  - Ảnh trông ổn nhưng có **một người đi bộ bị sót**: vùng đó được tô, ảnh được đưa vào Chỉnh sửa có dẫn hướng vùng.
+  - Ảnh nhãn máy **sai quá nhiều**: đề xuất Gán từ đầu, vì sửa còn lâu hơn vẽ lại.
 - Quay lại đúng **sự cố mở màn ở 0.1**, tag chuyển từ đỏ sang xanh:
-  - Ảnh 30 xe đúng hết → E thấp, mức Low.
-  - Ảnh 4 xe bị sót hết → E cao.
-- Kết cảnh: ô ④ Demo được điền "Web phân tích từng ảnh + gửi việc sang CVAT".
+  - Ảnh 30 xe đúng hết → ít khung bị nghi, kiểm nhanh.
+  - Ảnh 4 xe bị sót hết → nhiều vùng nghi sót, kiểm kỹ hoặc gán từ đầu.
+- Kết cảnh: ô ④ Demo được điền "Kế hoạch cho cả lô + soi từng ảnh + gửi task sang CVAT".
 
 ### Phần 5 · Kết quả & checkpoint (≈ 1:00)
 
 **5.1 · Thứ Sáu: báo cáo kết quả**
 
-- Panel số liệu:
+- Panel số liệu (10.000 ảnh kiểm tra, mục tiêu 5%):
 
-  | Chỉ số | Trước | Sau |
+  | Cách làm | Thời gian/ảnh (mô phỏng) | Lỗi còn lại của lô |
   |---|---|---|
-  | Tương quan với độ đông khi cùng mức hỏng | 1,00 (giây cũ) | **0,01–0,10** (E) |
-  | AUROC tách ảnh tốt / tệ của E dự đoán | — | **0,98** |
-  | AUROC phát hiện sót người | 0,85 (B5) | **0,89** (B8) |
-  | QWK mức effort | 0,45 | **0,49** |
+  | Gán tay toàn bộ | 271,2 s | 1,98% |
+  | Một cách kiểm cho mọi ảnh | 183,2 s | 4,84% |
+  | **ALCE (chọn riêng từng ảnh)** | **169,8 s** | **4,53%** |
+  | Biết trước đáp án (cận trên) | 138,7 s | 4,63% |
 
-  [CHỜ: thêm kết quả B9 (ảnh lật) và số trên final_test]
-- Một biểu đồ cột đơn giản: E trung bình theo số vật trong ảnh, ở cùng một mức hỏng. Cột E đứng ngang, cột "giây cũ" tăng dần.
+- Một biểu đồ cột đơn giản: mức giảm thời gian so với một cách kiểm cố định ở ba mục tiêu: −11% (10%), −7% (5%), −17% (2%).
 
 **5.2 · Ô ⑤ của hồ sơ**
 
-- Hồ sơ hiện đầy đủ 5 ô, mỗi ô một dòng số liệu cụ thể. Ô ⑤: "E không lệ thuộc độ đông · bắt ảnh sót người AUROC 0,89 · tự động giữ nguyên ở rủi ro 5%: chưa đạt".
-- Thoại **anh Kiên**: "Giờ thì trả lời được câu hỏi sáng Thứ Hai rồi. Ảnh đông mà đúng không còn bị coi là khó."
+- Hồ sơ hiện đầy đủ 5 ô, mỗi ô một dòng số liệu cụ thể. Ô ⑤: "Mục tiêu 5%: 169,8 s/ảnh, lỗi 4,53% · nhanh hơn cách kiểm cố định 7% · đạt cả ba mục tiêu 10% / 5% / 2%".
+- Thoại **anh Kiên**: "Giờ thì trả lời được câu hỏi sáng Thứ Hai rồi. Ảnh đông mà đúng thì lướt, ảnh vắng mà sai thì soi kỹ."
 - Thoại **Minh**: "Nhưng vẫn còn hai chỗ chưa được.
-  - Tự động giữ nguyên ở rủi ro dưới 5% thì chưa đạt: ngay 50 ảnh an toàn nhất vẫn còn khoảng 10% có lỗi.
-  - E đang tính bằng số giây lấy từ paper, chưa đo trên người thật.
+  - Thời gian là mô phỏng, tính từ nhãn gốc và đơn giá trong các paper, chưa đo trên người thật.
+  - Mục tiêu 5% chỉ đúng cho cả lô: vẫn có khoảng 10% số ảnh còn trên 10% lỗi. So với trường hợp biết trước đáp án, ALCE mới lấy được khoảng 30% phần tiết kiệm tối đa.
 
-  Bước tiếp theo, nhóm em sẽ thêm tín hiệu về vật bị sót, và đo thời gian sửa thật trên CVAT."
-- Màn kết: ALCE · Auto-Label Correction Estimator, thành viên [tên các thành viên], repo `github.com/Cheese1501/Auto-Label-Correction-Estimator-sandbox`.
+  Bước tiếp theo, nhóm em sẽ thêm tín hiệu về vật bị sót, như cho YOLO nhìn lại ảnh ở 1280 px, và đo thời gian sửa thật trên CVAT."
+- Màn kết: ALCE · Auto-Label Correction Estimator, thành viên [tên các thành viên], repo [link repo nhóm].
 
 ## 4. Ghi chú dựng video
 
@@ -208,7 +203,7 @@ Các video Day 23 (Cabin-Data-QC) và Day 24 (Point cloud / cuboid) dùng chung 
 ## 5. Checklist trước khi dựng
 
 - [x] Viết 1 câu mô tả dự án và 1 "sự cố mở màn" cụ thể.
-- [ ] Chuẩn bị 1 file dữ liệu mẫu nhỏ để demo: chọn 5 ảnh trên estimator_val (ảnh 30 xe đúng hết, ảnh 4 xe sót hết, ảnh sót người đi bộ, ảnh E ≥ 0,7, một ảnh dễ). Không lấy từ final_test.
-- [ ] Quay màn hình demo thật (2–3 lần, chọn bản mượt nhất). Trước đó cần kiểm web hiển thị mức theo E và đề xuất Giữ nguyên / Sửa / Gán lại.
+- [ ] Chuẩn bị 1 file dữ liệu mẫu nhỏ để demo: chọn 5 ảnh (ảnh 30 xe đúng hết, ảnh 4 xe sót hết, ảnh sót người đi bộ, ảnh được đề xuất Gán từ đầu, một ảnh dễ) từ bộ ảnh tiêu biểu của web V5.
+- [ ] Quay màn hình demo thật (2–3 lần, chọn bản mượt nhất). Quay trên máy có bản V5 (artifact V5 chỉ có trên máy Hiếu): web V5 phải hiển thị quyết định v5-qc ở mục tiêu 5%, và CVAT phải chạy.
 - [x] Có ít nhất 3 con số kết quả để điền vào hồ sơ.
 - [ ] Viết lời thoại đầy đủ rồi mới tạo giọng đọc.
