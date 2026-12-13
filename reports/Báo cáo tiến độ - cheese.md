@@ -150,3 +150,18 @@ alce compare-variants --candidate B8_second_opinion --baseline B5_operation
 alce tune-gate --variant B8_second_opinion ; alce calibrate
 alce retake-report --variant B8_second_opinion --split calibration
 ```
+
+## Bổ sung 13/12: TTA lật ảnh (B9 = B8 + `flip_opinion`)
+
+Kaggle `alce-train-estimator` version 5 (12 phút, CPU), `alce-flip-opinion` (GPU T4 x2). So B9 với B8 trên OOF `estimator_train` (11.963 ảnh, 8.827 nhóm, bootstrap theo nhóm):
+
+| Chỉ số chính | B8 | B9 | Chênh lệch | Khoảng 95% | Kết luận |
+|---|---|---|---|---|---|
+| AUROC `critical_miss` | 0,891 | 0,899 | +0,008 | [+0,005; +0,011] | tốt hơn |
+| Spearman số vật sót | 0,682 | 0,684 | +0,001 | [−0,000; +0,003] | không khác |
+| AUROC `bad` | 0,841 | 0,842 | +0,001 | [−0,001; +0,003] | không khác |
+| Spearman E | 0,647 | 0,650 | +0,002 | [−0,001; +0,006] | không khác |
+
+- Theo luật đặt trước, kết luận là giữ B9, nhưng mức lợi nhỏ và chỉ ở việc nhận ra ảnh sót người.
+- **Không giúp ACCEPT:** nhóm 50 / 100 / 200 ảnh an toàn nhất có tỉ lệ ảnh xấu 12% / 15% / 21% (B8: 10% / 15% / 19%); cận Clopper-Pearson vẫn trên 22%.
+- Nhóm đã chọn V5-QC làm bài nộp, nên B8/B9 chỉ là hướng tiếp theo (xem `reports/Ghép thành phần vào V5 QC.md`).
