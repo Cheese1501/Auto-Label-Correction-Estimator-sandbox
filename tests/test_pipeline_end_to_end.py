@@ -355,7 +355,31 @@ def test_second_opinion_variant_end_to_end(workspace, tmp_path, monkeypatch):
             directory / "part-00000.parquet",
         )
     run(["extract-second-opinion-features"], root, monkeypatch)
-    run(["train-estimator", "--variants", "B5_operation,B8_second_opinion"], root, monkeypatch)
+    # flip opinion: the pre-label itself plays the mirrored run (every box confirmed)
+    for split_name in manifest["split"].unique():
+        source = root / "data" / "predictions" / split_name
+        directory = root / "data" / "predictions_flip_opinion" / split_name
+        directory.mkdir(parents=True)
+        for part in source.glob("*.parquet"):
+            (directory / part.name).write_bytes(part.read_bytes())
+    run(["extract-second-opinion-features", "--kind", "flip"], root, monkeypatch)
+    run(
+        ["train-estimator", "--variants", "B5_operation,B8_second_opinion,B9_flip_opinion"],
+        root,
+        monkeypatch,
+    )
+    flip_out_of_fold = parquet.read_table(
+        root / "models" / "estimator" / "B9_flip_opinion" / "out_of_fold_estimator_train.parquet"
+    )
+    assert flip_out_of_fold.num_rows == 36
+    run(
+        ["compare-variants", "--candidate", "B9_flip_opinion", "--baseline",
+         "B8_second_opinion", "--resamples", "20"],
+        root, monkeypatch,
+    )  # fmt: skip
+    assert (
+        root / "experiments" / "compare_B9_flip_opinion_vs_B8_second_opinion_out_of_fold.json"
+    ).is_file()
     estimator_directory = root / "models" / "estimator" / "B8_second_opinion"
     assert (estimator_directory / "predictions_final_test.parquet").is_file()
     run(["compare-variants", "--resamples", "30"], root, monkeypatch)

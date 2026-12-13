@@ -387,15 +387,21 @@ def predict_second_opinion_command(
     splits: str = ",".join(ESTIMATOR_SPLITS),
     shard: ShardOption = "1/1",
     device: DeviceOption = "0",
+    kind: Annotated[str, typer.Option(help="second (1280 px) | flip (mirrored image, TTA)")] = (
+        "second"
+    ),
 ) -> None:
-    """The same detector at the second-opinion input size (1280 px) -> resumable parts in
-    data/predictions_second_opinion/<split>/ (features only, never a pre-label)."""
+    """The same detector as a second opinion (`second`: 1280 px; `flip`: mirrored image) ->
+    resumable parts in data/predictions_<group>/<split>/ (features only, never a pre-label)."""
     from dataclasses import replace
 
     from alce.detectors.infer import PredictionSettings, run_detector
-    from alce.features.second_opinion import SecondOpinionSettings
+    from alce.features.second_opinion import OPINION_KINDS, SecondOpinionSettings
 
-    second = SecondOpinionSettings.from_configuration()
+    if kind not in OPINION_KINDS:
+        raise typer.BadParameter(f"kind must be one of {sorted(OPINION_KINDS)}")
+    second = SecondOpinionSettings.from_configuration(kind)
+    folder = f"predictions_{OPINION_KINDS[kind][2]}"
     settings = replace(
         PredictionSettings.from_configuration(),
         image_size=second.image_size,
@@ -411,23 +417,32 @@ def predict_second_opinion_command(
             resolve_path("detector_weights"),
             [Path(path) for path in rows["path"]],
             settings,
-            data_path("predictions_second_opinion", split_name),
+            data_path(folder, split_name),
             device=device,
             part_prefix=f"shard{shard_index}of{shard_count}",
             show_progress=True,
+            horizontal_flip=second.horizontal_flip,
         )
-        typer.echo(f"{split_name}: {len(rows)} images at {second.image_size} px")
+        typer.echo(f"{split_name}: {len(rows)} images, {kind} opinion at {second.image_size} px")
 
 
 @app.command("extract-second-opinion-features")
-def extract_second_opinion_features_command(splits: str = ",".join(ESTIMATOR_SPLITS)) -> None:
-    """Second-opinion features (1280 px run vs the 640 px pre-label) -> resumable parts in
-    data/features_second_opinion/<split>/; merged into the split features when present."""
+def extract_second_opinion_features_command(
+    splits: str = ",".join(ESTIMATOR_SPLITS),
+    kind: Annotated[str, typer.Option(help="second (1280 px) | flip (mirrored image, TTA)")] = (
+        "second"
+    ),
+) -> None:
+    """Second-opinion features (that run vs the 640 px pre-label) -> resumable parts in
+    data/features_<group>/<split>/; merged into the split features when present."""
     from alce.detectors.infer import read_parts
     from alce.features.extract import extract_second_opinion_features
-    from alce.features.second_opinion import SecondOpinionSettings
+    from alce.features.second_opinion import OPINION_KINDS, SecondOpinionSettings
 
-    settings = SecondOpinionSettings.from_configuration()
+    if kind not in OPINION_KINDS:
+        raise typer.BadParameter(f"kind must be one of {sorted(OPINION_KINDS)}")
+    settings = SecondOpinionSettings.from_configuration(kind)
+    suffix = OPINION_KINDS[kind][2]
     threshold = float(load_configuration("detector")["predict"]["prelabel_confidence_threshold"])
     manifest = load_manifest()
     for split_name in parse_splits(splits):
@@ -435,13 +450,13 @@ def extract_second_opinion_features_command(splits: str = ",".join(ESTIMATOR_SPL
         extract_second_opinion_features(
             image_ids,
             load_predictions(split_name),
-            read_parts(data_path("predictions_second_opinion", split_name)),
+            read_parts(data_path(f"predictions_{suffix}", split_name)),
             threshold,
             settings,
-            data_path("features_second_opinion", split_name),
+            data_path(f"features_{suffix}", split_name),
             show_progress=True,
         )
-        typer.echo(f"{split_name}: second-opinion features for {len(image_ids)} images")
+        typer.echo(f"{split_name}: {kind} opinion features for {len(image_ids)} images")
 
 
 # --- 3. targets ----------------------------------------------------------------------------------
@@ -653,12 +668,15 @@ def load_split_features(split_name: str) -> pd.DataFrame:
         # caches extracted before the prelabel_context group: columns from extract-context-features
         context = read_table(context_path)
         frame = frame.merge(context, on="image_id", how="left", validate="one_to_one")
-    second_opinion = data_path("features_second_opinion", split_name)
-    if second_opinion.is_dir() and any(second_opinion.glob("part-*.parquet")):
-        extra = read_features(second_opinion).drop(columns=["feature_version"])
-        if set(extra["image_id"]) != set(frame["image_id"]):
-            raise ValueError(f"second-opinion features of {split_name} do not match its images")
-        frame = frame.merge(extra, on="image_id", how="left", validate="one_to_one")
+    from alce.features.second_opinion import OPINION_KINDS
+
+    for _, _, suffix in OPINION_KINDS.values():  # second / flip opinion groups, when extracted
+        opinion = data_path(f"features_{suffix}", split_name)
+        if opinion.is_dir() and any(opinion.glob("part-*.parquet")):
+            extra = read_features(opinion).drop(columns=["feature_version"])
+            if set(extra["image_id"]) != set(frame["image_id"]):
+                raise ValueError(f"{suffix} features of {split_name} do not match its images")
+            frame = frame.merge(extra, on="image_id", how="left", validate="one_to_one")
     return frame
 
 
