@@ -128,3 +128,21 @@ Nếu nút bị mờ: di chuột lên nút đọc lý do, rồi nói "lô này e
 | Mentor hỏi số trên màn hình khác số trong slide | "Số trên web là của lô nhỏ vài ảnh; mục tiêu 5% đảm bảo trung bình cho tập lớn, lô nhỏ có thể lệch lên hoặc xuống." |
 
 Câu hỏi khó và cách trả lời: xem mục 2 của `reports/Hướng dẫn demo với mentor.md`.
+
+## D. Vật bị sót thật trong lô demo (đối chiếu nhãn chuẩn BDD, 13/12)
+
+Ghép khung máy với nhãn chuẩn (IoU < 0,3 coi là sót):
+
+| Ảnh | Nhãn chuẩn | Máy vẽ | Sót thật | ALCE đoán sót | Vật sót (cạnh, px) |
+|---|---|---|---|---|---|
+| 1 · đường đông `b7a8e795` | 43 | 39 | 8 | 12,6 | car 27, **người 25**, car 20, biển/đèn 8–14 |
+| 2 · 4 xe gần `bfef4a55` | 21 | 21 | 1 | 3,0 | **người 31** |
+| 3 · ban đêm `ba087e53` | 11 | 8 | 4 | 5,0 | biển/đèn 8–16 |
+| 4 · mưa `bf2fac72` | 16 | 15 | 5 | 3,1 | car 19–22, đèn 9 |
+| 5 · ban đêm `c64d742b` | 19 | 14 | 5 | 4,4 | **người 38**, biển 29–34, đèn 7–8 |
+
+- Vật sót đều **rất nhỏ** (7–38 px trên ảnh 1280 × 720): mắt thường khó thấy, nên nhìn qua tưởng "không sót gì". Đây chính là loại lỗi người gán nhãn hay bỏ qua.
+- ALCE đoán số vật sót cùng bậc nhưng **ước lượng thừa** ở ảnh 1 và 2, thiếu ở ảnh 4.
+- **Khoảnh khắc nên demo:** ảnh 5 (frame 4/4 của task #3): một **người đi bộ trong bóng tối** bị máy bỏ sót, nằm trong vùng nghi sót ALCE khoanh. Trong CVAT: phóng to vùng giữa ảnh, chỉ người đi bộ cạnh cột đèn, nhấn **N**, chọn **pedestrian**, vẽ khung, **Ctrl+S**.
+- Ảnh 1: người (bên trái, cạnh xe vàng) và xe con giữa ảnh bị sót, cũng nằm trong vùng khoanh.
+- Lưu ý: 5 ảnh này có thể nằm trong tập huấn luyện YOLO (lấy từ thư mục test của repo, chưa kiểm), nên YOLO có thể làm tốt hơn bình thường trên chúng.
