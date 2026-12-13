@@ -1,0 +1,38 @@
+# Paths per environment. Pick with env var ALCE_ENV (default: local).
+# Relative paths resolve against ALCE_ROOT if set, otherwise the current working directory.
+# Any key can be overridden with ALCE_PATH_<KEY>, e.g. ALCE_PATH_DETECTOR_WEIGHTS.
+# BDD labels: 2018 release (bdd100k_labels_images_{train,val}.json), PROJECT_PLAN §3.
+local:
+  bdd_images_train: data/bdd100k/images/100k/train
+  bdd_images_val: data/bdd100k/images/100k/val
+  bdd_labels_train: data/bdd100k/labels/bdd100k_labels_images_train.json
+  bdd_labels_val: data/bdd100k/labels/bdd100k_labels_images_val.json
+  data: data                       # manifests/ predictions/ targets/ features/ jev/ yolo_dataset/
+  models: models                   # detector/ estimator/ fusion/ policy/
+  experiments: experiments         # metrics, reports, sensitivity
+  pretrained_weights: data/weights # yolo26s.pt from Ultralytics
+  detector_weights: models/detector/yolo26s_bdd/weights/best.pt
+
+kaggle:   # dataset solesensei/solesensei_bdd100k attached as input
+  # This copy spreads train images over train/, test/trainA, test/trainB...: both splits point
+  # at the images/100k root and `prepare` finds every labelled file name under it.
+  bdd_images_train: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k
+  bdd_images_val: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k/bdd100k/images/100k
+  bdd_labels_train: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k_labels_release/bdd100k/labels/bdd100k_labels_images_train.json
+  bdd_labels_val: /kaggle/input/datasets/solesensei/solesensei_bdd100k/bdd100k_labels_release/bdd100k/labels/bdd100k_labels_images_val.json
+  data: /kaggle/working/data
+  models: /kaggle/working/models
+  experiments: /kaggle/working/experiments
+  pretrained_weights: /kaggle/input/alce-weights
+  detector_weights: /kaggle/working/models/detector/yolo26s_bdd/weights/best.pt
+
+server:
+  bdd_images_train: /srv/alce/data/bdd100k/images/100k/train
+  bdd_images_val: /srv/alce/data/bdd100k/images/100k/val
+  bdd_labels_train: /srv/alce/data/bdd100k/labels/bdd100k_labels_images_train.json
+  bdd_labels_val: /srv/alce/data/bdd100k/labels/bdd100k_labels_images_val.json
+  data: /srv/alce/data
+  models: /srv/alce/models
+  experiments: /srv/alce/experiments
+  pretrained_weights: /srv/alce/weights
+  detector_weights: /srv/alce/models/detector/yolo26s_bdd/weights/best.pt

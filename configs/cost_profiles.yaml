@@ -1,0 +1,85 @@
+# Cost simulator (PROJECT_PLAN §4.3, §8.4). All weights are assumptions, not measured human
+# times. Profile weights are simulated seconds (PROJECT_PLAN 4.3); 1 cost unit = 10 seconds.
+default_profile: base_v1
+seconds_per_cost_unit: 10
+
+# A wrong ACCEPT is found later and fixed then: rework = factor x min(C_c, C_m). With factor 1
+# a wrong ACCEPT would cost exactly what the oracle pays, so always-ACCEPT would tie the oracle;
+# > 1 covers finding the image again and the delay (assumption, varied in sensitivity).
+false_acceptance_penalty_factor: 2.0
+
+profiles:
+  base_v1:   {scan: 5, verify: 2, add: 10, delete: 1.5, resize: 4, relabel: 2.5}
+  fast:      {scan: 3, verify: 1, add: 7,  delete: 1,   resize: 2, relabel: 1}
+  careful:   {scan: 10, verify: 4, add: 25, delete: 3,  resize: 8, relabel: 5}
+  # Retake: per-operation seconds taken from the literature where it measured them.
+  #   scan 7.8     whole-image "are all objects boxed?" check, median (Su et al. 2012, Table 1)
+  #   verify 1.6   yes/no check of one machine box (Papadopoulos et al. CVPR 2016)
+  #   add 10.15    draw one box by hand (Adhikari et al. 2018, arXiv 1807.03142; to re-check)
+  #   delete 2.6   = verify + 1.0 s keystroke              (design assumption)
+  #   resize 5.66  = verify + 0.4 x add, drag the corners  (design assumption)
+  #   relabel 3.1  = verify + 1.5 s class pick             (design assumption)
+  #     No study times a relabel-only edit. Evidence brackets it at ~2-5.2 s: reviewing one
+  #     class label 1.3-3.5 s vs 6.3-11.6 s to draw or review a box (arXiv 2609.21822, preprint);
+  #     "about 2 s" to change a class (Superb AI blog, vendor); correcting a pre-label by adding
+  #     or removing boxes 5.20 s (Adhikari 2018), a heavier edit, so an upper bound. Finding
+  #     which classes an image holds is slower (COCO interface 11.5 s per label, Gygli & Ferrari
+  #     arXiv 1811.09461) but is not the same task. Consequence, kept on purpose: an image whose
+  #     every box has the wrong class gets E ~ 3.1 / 10.15 ~ 0.3 (Medium), because fixing it
+  #     really is ~3x cheaper than redrawing. Danger is handled elsewhere: a cross-group
+  #     relabel is `bad` (blocks ACCEPT), a person boxed as another class is `critical_miss`.
+  #     High would need ~5.5 s (10 objects), i.e. the cost of a resize. Swept in sensitivity.
+  literature_v2: {scan: 7.8, verify: 1.6, add: 10.15, delete: 2.6, resize: 5.66, relabel: 3.1}
+
+# Retake effort index E in [0, 1] (simulator/effort.py): severity-weighted correction seconds
+# relative to drawing the image from scratch. The numerator has no scan / verify-per-box term,
+# so a perfect pre-label gives E = 0 for any object count, and an empty pre-label gives E = 1.
+#   E = min(1, (W_err + R) / (scan + add * sum_GT w))
+#   W_err = add * sum_ADD w + delete * sum_DELETE w + resize * sum_RESIZE w + relabel * sum_RELABEL w
+#   R = scan when N_add / N_GT > recheck_missing_fraction
+#       or N_relabel_cross / N_GT > recheck_relabel_fraction with N_GT >= minimum objects
+#       (re-check the whole image)
+#   N_relabel_cross = RELABEL outside one similar class group (car -> truck does not count)
+effort:
+  profile: literature_v2
+  recheck_missing_fraction: 0.5   # design assumption
+  # Most boxes with a wrong class: the annotator stops trusting the pre-label and scans the
+  # whole image again (design assumption, no annotation study measures it; trust-in-automation
+  # work, e.g. Dzindolet et al. 2003, is a rationale still to check). Fully mislabeled image:
+  # 3 objects 0.24 -> 0.45 (still Medium), 10 objects 0.28 -> 0.35, 25 objects 0.30 -> 0.33.
+  recheck_relabel_fraction: 0.5   # design assumption
+  # 1-2 objects: the boxes are the whole image, no extra scan (else 1 object 0.17 -> 0.61 High,
+  # 2 objects 0.22 -> 0.50). Stays 0.17 / 0.22, Low; a person boxed as another class is still
+  # critical_miss, so at least Medium. Design assumption.
+  recheck_relabel_minimum_objects: 3
+  # Low: E <= 0.2 ~ verify / draw = 1.6 / 10.15 = 0.16 and 7 / 34.5 = 0.20 (Papadopoulos 2017).
+  # Medium: E <= 0.5 ~ correct / draw = 5.20 / 10.15 = 0.51 (Adhikari 2018). Else High.
+  low_maximum: 0.2
+  medium_maximum: 0.5
+  # A missed pedestrian / rider that matters is never Low: normalising by the whole image would
+  # dilute it in a crowded scene (27 correct cars + 3 missed people gives E ~ 0.14).
+  critical_miss_minimum_level: Medium
+
+sensitivity:
+  sample_count: 1000
+  seed: 42
+  lower_profile: fast       # each weight drawn uniformly between these two profiles
+  upper_profile: careful
+  correlated_fraction: 0.5  # share of samples drawn with one shared speed factor for all weights
+  density_scan_seconds_per_box: 0.2   # extra scenario: scan grows with the predicted box count
+  matching_minimum_iou_grid: [0.1, 0.2, 0.3, 0.5]
+  keep_iou_grid: [0.7, 0.85, 0.9]
+  false_acceptance_penalty_grid: [1.0, 1.5, 2.0, 3.0]
+  # Relabel seconds (assumed 3.1 in literature_v2, evidence range ~2-5.2 s, see above): how
+  # effort levels (relabel_effort_<variant>.csv) and routing on the default profile change.
+  relabel_seconds_grid: [2.0, 3.1, 4.5, 5.2]
+  # "Noisy pre-labels are hard to correct": checking a box (verify) and judging a false box
+  # (delete) cost more, other weights stay at the default profile. CORRECTION beats MANUAL
+  # while (add - verify) * N_pred > (add + delete) * N_delete + resize * N_resize
+  # + relabel * N_relabel; missed objects (ADD) cancel out. The sweep shows where MANUAL starts.
+  noisy_prelabel_scenarios:
+    - {verify: 2.0, delete: 1.5}   # default profile
+    - {verify: 4.0, delete: 3.0}
+    - {verify: 6.0, delete: 4.0}
+    - {verify: 8.0, delete: 4.0}
+    - {verify: 9.5, delete: 5.0}

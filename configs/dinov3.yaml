@@ -1,0 +1,17 @@
+# Frozen DINOv3 feature branch (PROJECT_PLAN §6.2). Gated weights: accept the DINOv3 License
+# on Hugging Face and set HF_TOKEN. Revision and sha256 pinned; a mismatch stops the run.
+model_name: facebook/dinov3-vits16-pretrain-lvd1689m
+revision: 114c1379950215c8b35dfcd4e90a5c251dde0d32
+sha256: 4610ad75edef83e75afdebf162d148dc628045ea6cbb83d67d4708c709c4f91d   # model.safetensors
+patch_size: 16
+register_token_count: 4      # last_hidden_state = [CLS, 4 registers, patches]
+# Direct resize of the whole image (no crop, no padding): 1280x720 -> 640x352 = 40 x 22 patches.
+input_width: 640
+input_height: 352
+batch_size: 16
+rows_per_part: 2000
+
+dense:
+  enabled: true
+  context_ring_patches: 1      # ring around a box used as its context
+  small_box_patches: 1.0       # box narrower than this many patches -> soft ROI (nearest patch)

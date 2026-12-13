@@ -1,0 +1,51 @@
+# Jev-style text decision scorer ("D-LLM" from the mentor report) fine-tuned on openjev
+# (AlexWortega/openjev, Qwen3.5 3-class NLI cross-encoder: 0=contradiction, 1=entailment,
+# 2=neutral).
+#
+# Purpose:
+#   Score compact text state cards (derived from handcrafted image and pre-label features) against
+#   fixed decision hypotheses to produce per-image probabilities (`openjev_decision__p_<name>`),
+#   compared directly against LightGBM under the same calibration layer.
+#
+# Leakage rule:
+#   Train on estimator_train only, choose checkpoints and settings on estimator_val, calibrate on
+#   calibration, and never tune or inspect on final_test. State cards read only inference-safe
+#   handcrafted features (yolo_confidence__, box_geometry__, image_statistics__) and never read
+#   targets, ground truth, oracle columns, DINOv3 embeddings, or human-annotated BDD metadata.
+
+state_card_version: v1
+# v3 cards: how many least-confident boxes and uncovered candidates are listed. Shorter cards
+# train faster (8 / 4 is about 25% fewer tokens than 12 / 6).
+state_card_v3:
+  maximum_boxes: 8
+  maximum_candidates: 4
+hypotheses:
+  - acceptable
+  - effort_low
+  - effort_medium
+  - effort_high
+  - missed_person
+
+repository: AlexWortega/openjev
+base_checkpoints:
+  - qwen3.5-0.8b-nli-v2s-long
+  - qwen3.5-2b-nli-v5
+  - qwen3.5-4b-nli-v5
+maximum_length: 512
+
+training:
+  learning_rate: 2.0e-4  # LoRA adapters need a larger step than full fine-tuning
+  epochs: 1
+  # 16 x 512 ran out of MPS memory (20 GB) on a 16 GB M5: the reference gated delta rule
+  # kernel keeps large activations. Effective batch stays 32.
+  batch_size: 4
+  gradient_accumulation: 8
+  gradient_checkpointing: true
+  warmup_ratio: 0.05
+  seed: 13
+  save_every_steps: 50
+
+lora:
+  rank: 16
+  alpha: 32
+  dropout: 0.05

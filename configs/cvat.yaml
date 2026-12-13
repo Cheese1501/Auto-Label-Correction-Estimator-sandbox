@@ -1,0 +1,10 @@
+# CVAT adapter (PROJECT_PLAN §9.2). Credentials only from the environment or .env:
+# ALCE_CVAT_URL, and ALCE_CVAT_ACCESS_TOKEN or ALCE_CVAT_USERNAME + ALCE_CVAT_PASSWORD.
+default_url: http://localhost:8080
+project_name: alce-inference
+sandbox_project_name: alce-sandbox-SIMULATED   # the only project that may receive GT
+segment_size: 50          # images per job; CVAT decides the jobs, never assume one image per job
+image_quality: 95
+maximum_retries: 3
+backoff_seconds: 2.0
+smoke_test_image_count: 20

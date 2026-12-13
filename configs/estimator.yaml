@@ -1,0 +1,61 @@
+# LightGBM estimators (PROJECT_PLAN §6.3-6.5, §7.1). Fitted on estimator_train only,
+# early stopping / tuning on estimator_val, intervals calibrated on calibration.
+seed: 42
+fold_count: 5                  # out-of-fold base predictions for fusion
+early_stopping_fraction: 0.1   # inner hold-out inside each fold
+early_stopping_rounds: 100
+maximum_boosting_rounds: 3000
+lightgbm:
+  learning_rate: 0.03
+  number_of_leaves: 31
+  minimum_data_in_leaf: 20
+  feature_fraction: 0.8
+  bagging_fraction: 0.8
+  bagging_frequency: 1
+  l2_regularization: 1.0
+  thread_count: 0              # 0 = LightGBM default
+delta_quantiles: [0.05, 0.95]  # nominal 90% interval of the simulated benefit, CQR-calibrated
+interval_coverage: 0.9
+# Retake effort heads: E (cross-entropy on [0, 1]) and the Low / Medium / High level
+# (multiclass). "balanced" weights each training row by n / (3 x rows of its level), computed
+# on the training rows of each fit, so the rare High level is not ignored; "none" = unweighted.
+effort_level_class_weight: balanced
+effort_quantiles: [0.05, 0.95]   # nominal 90% interval of E, CQR-calibrated per group
+# Map from raw LightGBM p_bad / p_critical_miss to calibrated probabilities, fitted on the
+# out-of-fold rows of estimator_train. logistic (Platt on the logit) keeps the ranking;
+# isotonic pooled p_bad into ~55 steps and lost ranking quality (calibration split, B5:
+# AURC 0.655 isotonic vs 0.643 logistic, ECE about equal; 2026-12-13).
+probability_calibration: logistic   # isotonic | logistic
+effort_interval:
+  dark_brightness_maximum: 0.22   # image_statistics__brightness_mean below -> "dark"
+  sparse_prelabel_maximum: 5      # box_geometry__prelabel_count at most -> "sparse"
+  minimum_group_size: 100         # smaller calibration groups use the pooled offset
+dinov3_pca_components: 32      # PCA fitted on the training rows of each fit, never on val/test
+
+# Feature groups (columns in features.parquet are prefixed with the group name).
+# Variants = rows of the baseline table §8.1 that need a trained estimator.
+variants:
+  B4_direct:
+    kind: direct
+    feature_groups: [yolo_confidence, box_geometry, image_statistics]
+  B5_operation:
+    kind: operation
+    feature_groups: [yolo_confidence, box_geometry, image_statistics]
+  B5c_context:
+    kind: operation
+    feature_groups: [yolo_confidence, box_geometry, image_statistics, prelabel_context]
+  B6_dinov3_global:
+    kind: operation
+    feature_groups: [yolo_confidence, box_geometry, image_statistics, dinov3_global]
+  B7_dinov3_dense:
+    kind: operation
+    feature_groups: [yolo_confidence, box_geometry, image_statistics, dinov3_global, dinov3_dense]
+# Retake (2026-12-12): B5 is proposed. On estimator_val B6 / B7 add nothing over B5 (V3: same
+# regret, B7-B5 MAE interval contains 0; v4: effort MAE 0.099 vs 0.099, level QWK 0.364 vs 0.363)
+# at ~4x CPU latency and a GPU feature step. B6 / B7 stay as ablation rows of the baseline table.
+proposed_variant: B5_operation
+
+fusion:
+  kind: lightgbm                 # lightgbm | linear
+  development_image_count: 3000  # representative Jev subset of estimator_train (§6.6)
+  minimum_successful_judgments: 200
