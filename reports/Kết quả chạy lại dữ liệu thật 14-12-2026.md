@@ -130,3 +130,31 @@ Tập `estimator_val`: 3.972 ảnh. Phần dư lấy từ tập calibration.
 - **Cần trưởng nhóm quyết:**
   1. Có bỏ luật effort Low cho nhánh duyệt nhanh không. Lỗi đã được giới hạn bằng luật lô 2%.
   2. Chọn mô hình đề xuất: B5c (rẻ, không cần GPU thêm) hay B12/B13 (tiết kiệm hơn khoảng 1 s/ảnh, cần GPU).
+
+## 11. Cấu hình đã chốt: B13, bỏ luật effort Low, luật lô 2% (chạy lại đầy đủ)
+- **Ngưỡng:** chọn trên `estimator_val`, ra `p_bad` ≤ 0,225.
+- **Kiểm luật lô trên `calibration`:**
+  - 671 ảnh duyệt nhanh, 94 trong số đó có lỗi;
+  - tỉ lệ ảnh lọt lỗi trong cả lô 1,68%, cận trên 1,98%. Vừa đạt, sát ngưỡng 2%.
+- **Chi phí trên `calibration`** (bootstrap ghép cặp, 2.000 lần lấy mẫu):
+
+| | Chi phí (s/ảnh) | Tiết kiệm so với luôn sửa | Duyệt nhanh | Vật nặng lọt / tổng vật |
+|---|---|---|---|---|
+| Luôn sửa (B1) | 106,28 | 0 | 0 | 0 |
+| B2b | 105,60 | 0,6% | 4,8% | 0,08% |
+| B5 | 102,38 | 3,7% | 10,3% | 0,06% |
+| B5c | 100,19 | 5,7% | 14,7% | 0,10% |
+| **B13** | **98,91** | **6,9%** [6,1; 7,8] | 17,1% | 0,12% |
+| Oracle | 70,38 | 33,8% | 46% | 0 |
+
+- B13 rẻ hơn B2b 6,3% [5,5; 7,2]. Mô hình đóng được 19% khoảng cách giữa B2b và oracle.
+- **Hàng đợi kiểm tra với B13** (kiểm trước 20% ảnh, so với B2b):
+  - xếp theo `p_critical_miss`: tìm được 68% số ca sót người, hơn B2b 33 điểm [29; 38];
+  - xếp theo `effort`: tìm được 64% số ảnh tốn công, hơn B2b 44 điểm.
+- **Lô `estimator_val`:**
+  - phân luồng: 662 duyệt nhanh, 3.275 sửa, 35 vẽ lại; 1.050 ảnh có cảnh báo nghi sót người;
+  - công dự đoán 109,5 giờ (khoảng 90%: 107,5–109,7), so với 110,6 giờ mô phỏng thật. Sai 1%, nhưng khoảng 90% vẫn hẹp quá với lô lớn.
+- **Việc còn mở:**
+  - API và trang demo trực tiếp chưa chạy thêm hai lần YOLO (1280 px và ảnh lật). Muốn dùng B13 trực tuyến phải nối thêm phần này.
+  - Tỉ lệ người duyệt bắt được lỗi (30%) và số giây duyệt nhanh vẫn là giả định, chờ pilot.
+  - Chạy `final_test` đúng một lần để lấy số chính thức.
