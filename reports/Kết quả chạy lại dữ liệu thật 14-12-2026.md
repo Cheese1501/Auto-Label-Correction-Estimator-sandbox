@@ -103,3 +103,30 @@ Tập `estimator_val`: 3.972 ảnh. Phần dư lấy từ tập calibration.
   - AUROC lỗi tăng 0,011, AUROC sót người tăng 0,038;
   - trong 50 ảnh an toàn nhất, tỉ lệ ảnh lỗi giảm từ 20% xuống 10% (theo định nghĩa lỗi cũ).
   - Chưa ghép với B5c, và chưa chạy theo luật mới.
+
+## 10. Ghép B8 (ý kiến thứ hai) với B5c
+- **Code:** cherry-pick B8 và B9 từ nhánh `sandbox-cheese`, thêm hai biến thể:
+  - `B12_context_second_opinion` = B5c + YOLO chạy lại ở 1280 px;
+  - `B13_context_both_opinions` = B12 + YOLO chạy trên ảnh lật.
+- **Dữ liệu:** đặc trưng tải từ output Kaggle `alce-second-opinion` và `alce-flip-opinion`, không cần GPU.
+- **So sánh ghép cặp out-of-fold** (`compare-variants`, `estimator_train`, 11.963 ảnh):
+  - B12 so với B5c tốt hơn ở cả 5 chỉ số, khoảng tin cậy đều không chứa 0. AUROC lỗi 0,816 → 0,825; AUROC sót người 0,898 → 0,910; Spearman số vật bị sót 0,656 → 0,683.
+  - B13 so với B12 gần như không thêm gì: AUROC lỗi tăng 0,001, khoảng tin cậy chứa 0.
+- **Luật lô 2%** (lưới `p_bad` bước 0,025; chọn ngưỡng trên `estimator_val`, kiểm trên `calibration`):
+
+| | Tiết kiệm, luật effort Low đang bật | Tiết kiệm khi bỏ luật effort Low | So với B5c khi bỏ luật (s/ảnh, khoảng 95%) |
+|---|---|---|---|
+| B5 | 2,6% | 4,7% | |
+| B5c | **3,9%** | 5,7% | |
+| B8 | 3,4% | | |
+| B12 | 3,5% | 6,5% | −0,80 [−1,38; −0,20] |
+| B13 | 3,8% | **6,9%** | −1,28 [−1,90; −0,67] |
+
+- Mọi dòng đều đạt ngân sách 2% (cận trên khoảng 1,7%).
+- **Đọc kết quả:**
+  - Khi luật "effort dự đoán phải Low" còn bật, mô hình tốt hơn không đổi thành tiết kiệm. Luật này chặn trước phần lớn ảnh, và B12/B13 có lợi ít hơn B5c: so với B5c, B12 tốn hơn 0,47 s/ảnh, khoảng [−0,01; 0,90].
+  - Bỏ luật effort thì thứ tự đi theo khả năng phân biệt, và B12/B13 rẻ hơn B5c có ý nghĩa thống kê.
+  - B12/B13 cần thêm một lần chạy YOLO trên GPU cho mỗi ảnh (1280 px, và ảnh lật với B13).
+- **Cần trưởng nhóm quyết:**
+  1. Có bỏ luật effort Low cho nhánh duyệt nhanh không. Lỗi đã được giới hạn bằng luật lô 2%.
+  2. Chọn mô hình đề xuất: B5c (rẻ, không cần GPU thêm) hay B12/B13 (tiết kiệm hơn khoảng 1 s/ảnh, cần GPU).
