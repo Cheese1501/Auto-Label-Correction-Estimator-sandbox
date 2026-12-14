@@ -181,3 +181,15 @@ def test_accept_guarantee_options_pick_the_limit():
               "minimum_accepted_for_bound": 30}  # fmt: skip
     assert accept_guarantee_options(accept, 0.3)["limit"] == 0.02
     assert accept_guarantee_options(accept | {"guarantee": "per_image"}, 0.3)["limit"] == 0.1
+
+
+def test_correction_time_baselines_use_only_the_prelabel_count():
+    import pandas as pd
+
+    from alce.evaluation.metrics import correction_time_baselines
+
+    train = pd.DataFrame({"n_pred": [0, 10, 20, 30], "proxy_corr": [10.0, 30.0, 50.0, 70.0]})
+    split = pd.DataFrame({"n_pred": [5, 25], "proxy_corr": [20.0, 60.0]})
+    baselines = correction_time_baselines(train, split)
+    assert baselines["prelabel_count_linear"]["mae"] < 1e-9
+    assert abs(baselines["constant_median"]["mae"] - 20.0) < 1e-9

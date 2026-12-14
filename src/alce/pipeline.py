@@ -1946,6 +1946,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
     from alce.evaluation.metrics import (
         classification_metrics,
         correction_manual_regret_by_predicted_gap,
+        correction_time_baselines,
         per_image_route_costs,
         regression_metrics,
         subgroup_table,
@@ -2015,6 +2016,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
 
     policy = locked_routing_policy(locked)
     estimate_metrics = {}
+    time_baselines = correction_time_baselines(aligned(train_features, targets), split_targets)
     for variant in evaluated_variants(locked["variant"]):
         path = model_path("estimator", variant, f"predictions_{split}.parquet")
         if not path.exists():
@@ -2151,6 +2153,7 @@ def evaluate(split: str = "final_test", resamples: int = 2000) -> None:
             "evaluated_at": now(),
             "locked_policy": locked,
             "estimator_metrics": estimate_metrics,
+            "correction_time_baselines": time_baselines,
             "paired_comparisons": comparisons,
             "compute": compute_summary(locked["variant"], split, features),
             "risk_coverage": risk_coverage,
@@ -3002,6 +3005,7 @@ def export_web_bundle_command(split: str = "calibration") -> None:
         if workload_path.is_file()
         else None,
         "estimator_metrics": report.get("estimator_metrics"),
+        "correction_time_baselines": report.get("correction_time_baselines"),
         "disclaimer": "Simulated seconds from GT-derived operations, not human annotation time",
     }
     output = resolve_path("models") / "web_bundle"

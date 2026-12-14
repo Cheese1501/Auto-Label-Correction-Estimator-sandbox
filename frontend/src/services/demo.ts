@@ -56,6 +56,7 @@ export type AcceptCheck = {
   escaped_share?: number; upper_bound?: number; limit?: number; catch_rate?: number
   accept_kept: boolean; reason?: string
 }
+export type RegressionScore = { mae: number; rmse: number; mean_bias: number; spearman: number | null }
 export type Bundle = {
   exported_at: string; split: string; image_count: number
   locked_policy: {
@@ -66,6 +67,8 @@ export type Bundle = {
   quick_review: { image_seconds: number; box_seconds: number; catch_rate: number; false_acceptance_penalty_factor: number }
   policy_results: PolicyRow[]; review_priority: PriorityRow[]
   slices: Record<string, SliceRow[]>
+  estimator_metrics?: Record<string, { proxy_corr?: RegressionScore; quality?: RegressionScore }> | null
+  correction_time_baselines?: Record<string, RegressionScore> | null
   workload: null | { held_out_batch_check?: { batch_size: number; coverage: number; confidence: number; median_relative_error: number } | null }
   disclaimer: string
 }

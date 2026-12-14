@@ -28,11 +28,31 @@ export default function Evidence() {
   if (!bundle) return <State title="Chưa có số liệu" description="Chạy `alce export-web-bundle` trên máy có kết quả evaluate rồi khởi động lại máy chủ." />
   return <div className="demo-page">
     <PageHeader title="Số liệu kiểm chứng" subtitle={`Đo trên tập ${bundle.split} (${bundle.image_count.toLocaleString('vi-VN')} ảnh BDD100K có nhãn chuẩn), không phải trên ảnh tải lên. Giây là giây mô phỏng từ số thao tác, chưa phải giờ đo.`} />
+    <OutputsPanel bundle={bundle} />
     <AcceptPanel bundle={bundle} />
     <PolicyPanel bundle={bundle} />
     <PriorityPanel rows={bundle.review_priority} variant={bundle.locked_policy.variant} />
     <SlicesPanel slices={bundle.slices} />
   </div>
+}
+
+function OutputsPanel({ bundle }: { bundle: Bundle }) {
+  const variant = bundle.locked_policy.variant
+  const scores = bundle.estimator_metrics?.[variant]
+  const baselines = bundle.correction_time_baselines
+  const cost = (method: string) => bundle.policy_results.find(row => row.method === method)?.cost_per_image
+  const alce = cost(variant), manual = cost('B0_always_manual'), correction = cost('B1_always_correction')
+  if (!scores?.proxy_corr) return null
+  return <Panel title="Đầu ra theo đề bài" subtitle="Điểm chất lượng và công sửa dự đoán cho từng ảnh; MAE thời gian sửa so với baseline; thời gian tiết kiệm.">
+    <dl className="demo-facts demo-facts-wide">
+      {scores.quality && <div><dt>Điểm chất lượng Q <Info text="Sai số tuyệt đối trung bình và tương quan thứ hạng giữa Q dự đoán và Q tính từ nhãn chuẩn (thang 0–1)." /></dt><dd>MAE {number(scores.quality.mae, 3)} · Spearman {number(scores.quality.spearman ?? 0, 2)}</dd></div>}
+      <div><dt>MAE thời gian sửa (giây/ảnh)</dt><dd><strong>ALCE {number(scores.proxy_corr.mae, 1)}</strong>
+        {baselines?.prelabel_count_linear && <> · theo số khung YOLO {number(baselines.prelabel_count_linear.mae, 1)}</>}
+        {baselines?.constant_median && <> · một số cố định {number(baselines.constant_median.mae, 1)}</>}</dd></div>
+      {alce != null && manual != null && correction != null && <div><dt>Thời gian tiết kiệm</dt><dd>{percent(1 - alce / manual, 1)} so với vẽ tay toàn bộ · {percent(1 - alce / correction, 1)} so với luôn sửa nhãn máy</dd></div>}
+      <div><dt>Còn chờ pilot</dt><dd>các số trên là giây mô phỏng; MAE so với giây đo thật cần pilot (trang Pilot đo giờ)</dd></div>
+    </dl>
+  </Panel>
 }
 
 function AcceptPanel({ bundle }: { bundle: Bundle }) {
