@@ -31,6 +31,23 @@ def regression_metrics(observed, predicted) -> dict[str, float]:
     }
 
 
+def correction_time_baselines(train_targets, split_targets) -> dict[str, dict]:
+    """MAE of the simulated correction time for two reference predictors fitted on
+    estimator_train: one constant (the median) and a line on the number of pre-label boxes.
+    Both read only the pre-label count, never ground truth, on the evaluated split."""
+    observed = split_targets["proxy_corr"].to_numpy(np.float64)
+    train_time = train_targets["proxy_corr"].to_numpy(np.float64)
+    train_count = train_targets["n_pred"].to_numpy(np.float64)
+    slope, intercept = np.polyfit(train_count, train_time, 1)
+    split_count = split_targets["n_pred"].to_numpy(np.float64)
+    return {
+        "constant_median": regression_metrics(
+            observed, np.full_like(observed, np.median(train_time))
+        ),
+        "prelabel_count_linear": regression_metrics(observed, slope * split_count + intercept),
+    }
+
+
 def expected_calibration_error(observed, probability, bin_count: int = 10) -> float:
     observed = np.asarray(observed, dtype=np.float64)
     probability = np.asarray(probability, dtype=np.float64)
