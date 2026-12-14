@@ -41,6 +41,7 @@ def test_pilot_plan_mixes_tasks_and_annotators():
         "correction": 30, "quick_review": 21, "manual": 9
     }  # fmt: skip
     assert plan.groupby("annotator")["task"].nunique().min() >= 2
+    assert plan["route"].notna().all() and plan["risk_tercile"].notna().all()
     review = plan[plan["task"] == "quick_review"].merge(targets, on="image_id")
     assert review["bad"].mean() == pytest.approx(0.5, abs=0.05)
     with pytest.raises(ValueError):
