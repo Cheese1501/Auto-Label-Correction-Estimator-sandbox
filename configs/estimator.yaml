@@ -72,7 +72,10 @@ variants:
 # Retake (2026-12-12): B5 is proposed. On estimator_val B6 / B7 add nothing over B5 (V3: same
 # regret, B7-B5 MAE interval contains 0; v4: effort MAE 0.099 vs 0.099, level QWK 0.364 vs 0.363)
 # at ~4x CPU latency and a GPU feature step. B6 / B7 stay as ablation rows of the baseline table.
-proposed_variant: B5_operation
+# 2026-12-14 (team decision): B13 = B5c + 1280 px and mirrored-image YOLO opinions. Under the
+# batch_escape guarantee without the effort-Low rule it saves 6.9% vs always-correction on
+# calibration (B5c 5.7%; B13 - B5c = -1.28 s/image [-1.90; -0.67]). Needs two extra YOLO runs.
+proposed_variant: B13_context_both_opinions
 
 fusion:
   kind: lightgbm                 # lightgbm | linear

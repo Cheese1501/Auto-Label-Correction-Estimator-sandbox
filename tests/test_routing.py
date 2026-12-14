@@ -192,5 +192,5 @@ def test_effort_rules_are_off_by_default_and_for_old_locked_policies():
     assert old_policy.decide(estimates)["route"].tolist() == ["ACCEPT"]
     assert old_policy.decide(_effort_estimates([0.95]))["route"].tolist() == ["ACCEPT"]
     configured = RoutingPolicy.from_configuration()
-    assert configured.effort_accept_maximum == 0.2
+    assert configured.effort_accept_maximum == float("inf")  # rule off since 2026-12-14
     assert configured.effort_manual_minimum == 0.7

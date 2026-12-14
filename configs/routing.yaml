@@ -12,10 +12,12 @@ accept:
   # missed) is above this. A fixed safety level, not tuned for cost.
   critical_miss_probability_maximum: 0.10
   ood_quantile: 0.99               # OOD score above this training quantile -> never ACCEPT
-  # Retake: ACCEPT only when the predicted effort E is Low (= effort.low_maximum in
-  # cost_profiles.yaml). A declared rule, not tuned for cost; null = off. Estimators without an
-  # effort head skip it.
-  effort_maximum: 0.2
+  # Retake: ACCEPT only when the predicted effort E is Low (tune-gate then uses the locked Low
+  # cut). null = off. Off since 2026-12-14 (team decision): ACCEPT is a quick review and its
+  # errors are bounded by the batch_escape guarantee; the rule blocked most clean images and
+  # hid the gain of better estimators (B13 vs B5c, calibration: 6.9% vs 5.7% saving when off,
+  # 3.8% vs 3.9% when on).
+  effort_maximum: null
   # Which guarantee keeps ACCEPT (quick review) on, checked by tune-gate, calibrate and evaluate:
   # - batch_escape (2026-12-14): the one-sided upper bound of the share of ALL images that leave
   #   with an uncaught bad pre-label, P(ACCEPT and bad) x (1 - quick_review.catch_rate), is at
