@@ -2,7 +2,7 @@
 
 Giao diện React tiếng Việt cho bốn trang Tổng quan, Phân tích ảnh, Kho dữ liệu và Kết quả thí nghiệm. Chọn **Sáng** hoặc **Tối** ở góc trên bên phải. Trình duyệt lưu lựa chọn cho lần mở tiếp theo.
 
-Khi FastAPI chạy với `--demo` (policy 3 tuyến B13), giao diện tự chuyển sang ba trang **Lô ảnh**, **Số liệu kiểm chứng** và **Pilot đo giờ**: xem `docs/DEPLOY_CLOUD_RUN.md` ở gốc repo.
+Khi FastAPI chạy với `--demo` (policy 3 tuyến B13), giao diện tự chuyển sang ba trang **Lô ảnh**, **Số liệu kiểm chứng** và **Pilot đo giờ**: xem `docs/DEPLOY_HUGGINGFACE.md` (hoặc `docs/DEPLOY_CLOUD_RUN.md`) ở gốc repo.
 
 ## Mở web
 
