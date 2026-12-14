@@ -546,3 +546,20 @@ Mỗi thay đổi được ghi một dòng ngay khi làm. Ghi chú: các dòng t
   - VLM gốc ghép vào: ≈ 0 hoặc âm trên cả hai tập.
 - Nhận xét: fine-tune đầy đủ cải thiện rõ so với bản thử và VLM gốc, nhưng riêng nó vẫn kém B5c. Khi ghép, phần thêm đáng kể duy nhất là **critical_miss (sót/nhầm người) +0,006 đến +0,009 AUROC**, cùng chiều trên cả hai tập; bad và effort thêm rất ít. Lần đầu một judge đọc ảnh cho tín hiệu riêng ngoài B5c ổn định trên hai tập.
 - Việc tiếp theo đề xuất: bootstrap ghép cặp theo ảnh cho gain critical; xem gain có giữ khi đưa vào `p_critical_miss` của policy (chặn ACCEPT) không; chi phí chạy (≈ 2 s/ảnh trên Mac) so với gate chỉ gọi judge cho ảnh chưa chắc. Chưa đưa vào fusion / `proposed_variant` (cần trưởng nhóm duyệt).
+
+### 14/12/2026 15:13 — Judge VLM fine-tune trên B5c: kiểm theo ảnh, qua policy, và gate
+Cách làm theo đúng quy trình D-LLM ngày 13/12: các head logistic fit ngoài fold trên estimator_val, rồi áp lên calibration (dữ liệu chưa dùng để fit). Đối chứng là `base` (cùng head, chỉ trên đầu ra B5c); bản thử là `base_plus_openjev` (B5c + 4 điểm của judge). Thư mục `models/e2e_vlm_{base,base_plus_openjev,openjev}`; script `experiments/e2e_vlm.sh` và `experiments/vlm_steps.py` (kết quả ở `experiments/vlm_judge_steps_main2b_full.json`).
+
+- **Bước 1 – bootstrap ghép cặp theo ảnh (2.000 lần), có judge so với đối chứng:**
+
+  | | estimator_val (OOF) | calibration (giữ riêng) |
+  |---|---|---|
+  | AUROC critical_miss | 0,887 → 0,894, **+0,0064 [+0,0034; +0,0095]** | 0,896 → 0,905, **+0,0081 [+0,0050; +0,0115]** |
+  | AUPRC critical_miss | **+0,0058 [+0,0011; +0,0106]** | **+0,0067 [+0,0020; +0,0115]** |
+  | AUROC bad | −0,0007 [−0,0017; +0,0003] | +0,0011 [+0,0003; +0,0020] |
+  | MAE effort | −0,0002 (≈ 0) | −0,0003 (≈ 0) |
+
+  Gain ở sót/nhầm người là thật: khoảng không chứa 0 trên cả hai tập, kể cả trên calibration là tập judge và các head chưa thấy. bad và effort ≈ 0.
+- **Bước 2 – qua policy (tune-gate / calibrate / evaluate trên calibration):** chi phí mỗi ảnh 106,37 s (đối chứng) so với 106,38 s (có judge); luôn CORRECTION là 106,28 s. Cả hai đều ACCEPT 0 ảnh, kể cả ở mức rủi ro 30%: nhánh ACCEPT bị khóa vì nhãn `bad` (82% ảnh là bad), không phải vì `p_critical_miss`. Nên **hiện tại judge không đổi chi phí**. Tác dụng thấy được ở chính chỗ chặn `p_critical_miss` ≤ 0,10 (điều kiện cần để ACCEPT): trong số ảnh qua chặn (khoảng 55%), tỉ lệ ảnh thật ra sót người giảm 5,21% → 4,46% (estimator_val, −0,0075 [−0,0119; −0,0036]) và 4,39% → 3,86% (calibration, −0,0053 [−0,0091; −0,0017]), tức khoảng 12–14% ít ảnh sót người lọt qua hơn (calibration: 96 → 83 ảnh). Đổi lại, số ảnh qua chặn ít hơn khoảng 0,9 điểm %. Lợi ích này chỉ thành tiền khi nhánh ACCEPT được mở (định nghĩa bad hoặc mức rủi ro, cần trưởng nhóm quyết).
+- **Bước 3 – gate (chỉ gọi judge cho ảnh có `p_critical_miss` của B5c gần 0,10 nhất), tỉ lệ gọi chọn trên estimator_val:** gọi 30% ảnh giữ gần đủ tác dụng ở chỗ chặn: estimator_val −0,0076 [−0,0120; −0,0037] (gọi cho mọi ảnh: −0,0075), calibration −0,0049 [−0,0086; −0,0014] (mọi ảnh: −0,0053). Với AUROC toàn cục thì gate 30% chỉ giữ khoảng 40% phần tăng (calibration +0,0034 so với +0,0081), vì phần tăng trải đều trên các ảnh. Chi phí judge: 2,1 s/ảnh trên Mac M5; gate 30% còn khoảng 0,6 s/ảnh trung bình.
+- **Kết luận:** judge VLM fine-tune là thành phần đầu tiên đọc ảnh mà cho tín hiệu riêng ngoài B5c, kiểm bằng bootstrap theo ảnh trên tập giữ riêng. Tác dụng khớp đúng vai trò của nó trong policy (chặn ACCEPT khi có thể sót người), và gate 30% giữ được tác dụng đó với khoảng 1/3 chi phí. Nhưng chừng nào nhánh ACCEPT còn đóng vì `bad`, nó không đổi quyết định hay chi phí. Đề xuất lên trưởng nhóm: (1) có mở nhánh ACCEPT không (vd. ACCEPT theo effort Low + chặn critical), khi đó judge đáng thêm vào qua gate; (2) chưa đổi `proposed_variant` hay fusion.
