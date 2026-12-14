@@ -198,6 +198,8 @@ def test_demo_batch_queue_workload_and_timing(demo_client):
     client.post("/demo/timing", json={**timed, "task": "correction", "seconds": 60})
     timing = client.get("/demo/timing").json()
     assert {item["task"] for item in timing["summary"]} == {"quick_review", "correction"}
+    downloaded = client.get("/demo/timing.csv")
+    assert downloaded.status_code == 200 and downloaded.text.startswith("recorded_at,")
     log = pd.read_csv(demo_directory / "demo_batches" / "pilot_log.csv")
     assert list(log["task"]) == ["quick_review", "correction"]
     assert set(log["image_id"]) <= {row.image_id for row in rows}  # the BDD id, for the fit

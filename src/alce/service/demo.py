@@ -11,6 +11,7 @@ Endpoints under /demo, used by the React frontend in three-route mode:
     GET  /demo/batches/{id}/files/{image}      the image file
     POST /demo/batches/{id}/cvat               send the batch to CVAT (when enabled)
     GET  /demo/timing ; POST /demo/timing      timed tasks of the pilot (one row per task)
+    GET  /demo/timing.csv                      the pilot log, for `alce fit-pilot-seconds`
 
 Uploaded images have no GT: the page shows estimates only. The stored evidence (policy
 results, review-queue recall, failure slices, workload residuals) comes from the web bundle
@@ -401,6 +402,13 @@ def create_demo_router(
             "rows": json.loads(log.tail(200).to_json(orient="records")),
             "summary": timing_summary(log),
         }
+
+    @router.get("/timing.csv")
+    def timing_file() -> FileResponse:
+        path = root / TIMING_LOG
+        if not path.is_file():
+            raise HTTPException(404, "No timed task yet.")
+        return FileResponse(path, media_type="text/csv", filename=TIMING_LOG)
 
     @router.post("/timing")
     def record_timing(body: TimedTask) -> dict:

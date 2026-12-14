@@ -68,7 +68,7 @@ type Prediction = {
 export type Health = {
   status: string; model_version: string; uses_dinov3: boolean; web_extensions?: boolean; cvat?: string
   jev?: 'Disabled' | 'Configured' | 'Unavailable'; jev_sends_image?: boolean
-  experiment_version?: string
+  experiment_version?: string; demo?: boolean
 }
 const reasons: Record<string, string> = {
   ASSISTED_LOWER_COST: 'Kiểm tra toàn ảnh với nhãn AI có chi phí dự kiến thấp hơn.',
