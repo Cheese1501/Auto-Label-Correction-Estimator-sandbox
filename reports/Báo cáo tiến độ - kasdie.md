@@ -576,3 +576,10 @@ Người dùng muốn đưa lên git để cả nhóm xem và dùng được mod
 
 ### 14/12/2026 16:51 — Push demo web lên sandbox
 - Người dùng đồng ý. Push 4 commit (`1c8c309` đến `9be2d8e`) lên nhánh `sandbox`. Gói model `outputs/alce-model-package-B5c_context.zip` (SHA-256 `d1aa2a54…dbc0`) không vào git; người dùng tự gửi cho nhóm.
+
+### 14/12/2026 17:33 — B5c thành biến thể chính, slide thuyết trình
+- **Quyết định của người dùng:** lấy B5c làm biến thể chính nếu là bản tốt nhất. Đã kiểm: trên calibration B5c hơn B5 (AUROC critical 0,861 → 0,896, AUROC bad 0,829 → 0,837, khoảng bootstrap không chứa 0); hai bản thử sau (rescorer `v8`, dense context `v9`) chỉ ngang B5c trong sai số (AUROC critical OOF 0,890 / 0,892 so với 0,889), bản dense cần GPU. Đổi `proposed_variant: B5c_context` trong `configs/estimator.yaml`, cập nhật CLAUDE.md. ruff sạch, 375 test qua.
+- **Ý kiến của Claude, người dùng hỏi:** (1) giữ ACCEPT đóng: trên calibration nới giới hạn rủi ro tới 30% vẫn 0 ảnh qua kiểm định; mở khi chưa chắc làm tăng chi phí vì λ = 2. (2) Không đưa judge (gate 30%) vào hệ thống chính: chi phí không đổi khi ACCEPT đóng, và judge không được chạy trên final_test nên không thể nằm trong protocol khóa; giữ làm module nghiên cứu.
+- **Jev:** người hướng dẫn gợi ý dùng openjev thay Jev; mục benchmark judge của Definition of Done tính bằng openjev 4B, D-LLM 0,8B và judge Qwen3-VL-2B.
+- **Slide thuyết trình (22 slide, tiếng Việt):** artifact riêng tư trên claude.ai. Nội dung: bài toán, kiến trúc, dữ liệu, YOLO26s, ghép Hungarian, 3 ảnh mẫu calibration vẽ bằng hàm ghép của dự án, bộ mô phỏng chi phí, chỉ số E, bad/critical_miss, 132 đặc trưng, 13 head LightGBM, độ quan trọng đặc trưng (gain), policy, kết quả B5 → B5c, chi phí, vì sao ACCEPT đóng, nghiên cứu judge, sản phẩm, giới hạn. Số liệu lấy từ configs, `experiments/v7_context2/calibration`, `models/v7_context2` và báo cáo judge.
+- **Chờ người dùng:** đồng ý chạy final_test một lần; đồng ý tải image CVAT (Docker chưa chạy) để thử CVAT thật; push.

@@ -53,7 +53,11 @@ variants:
 # Retake (2026-12-12): B5 is proposed. On estimator_val B6 / B7 add nothing over B5 (V3: same
 # regret, B7-B5 MAE interval contains 0; v4: effort MAE 0.099 vs 0.099, level QWK 0.364 vs 0.363)
 # at ~4x CPU latency and a GPU feature step. B6 / B7 stay as ablation rows of the baseline table.
-proposed_variant: B5_operation
+# 2026-12-14: B5c is proposed (approved by the user). On calibration it beats B5 (AUROC critical
+# 0.861 -> 0.896, AUROC bad 0.829 -> 0.837, paired bootstrap intervals exclude 0); the later
+# rescorer and dense-context trials matched it within noise (OOF AUROC critical 0.890 / 0.892 vs
+# 0.889) and the dense one needs a GPU. B5 stays as the ablation row without prelabel_context.
+proposed_variant: B5c_context
 
 fusion:
   kind: lightgbm                 # lightgbm | linear
