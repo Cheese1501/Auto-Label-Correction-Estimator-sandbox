@@ -1,6 +1,8 @@
-# Đưa web demo lên Hugging Face Spaces (miễn phí, không cần thẻ)
+# Đưa web demo lên Hugging Face Spaces (cần gói PRO)
 
-Web demo 3 tuyến (B13) chạy trên một Space kiểu Docker: 2 CPU, 16 GB RAM, miễn phí. Khoảng
+Web demo 3 tuyến (B13) chạy trên một Space kiểu Docker: 2 CPU, 16 GB RAM. Từ 12/2026
+Hugging Face chỉ cho tài khoản PRO chạy Space Docker (tài khoản miễn phí bị lỗi 402 ở bước tạo
+Space). Khoảng
 1 giây mỗi ảnh. Model và trọng số YOLO nằm trong một repo model **private**; Space đọc chúng lúc
 khởi động bằng secret `HF_TOKEN`, nên người xem Space không tải được trọng số.
 

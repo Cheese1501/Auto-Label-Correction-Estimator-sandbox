@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -82,7 +83,9 @@ def main() -> None:
     user = api.whoami()["name"]
     space_id = f"{user}/{arguments.space}"
     model_id = f"{user}/{arguments.model_repository or arguments.space + '-models'}"
-    password = getpass.getpass("Password for the demo web page: ")
+    password = os.environ.get("ALCE_DEMO_PASSWORD") or getpass.getpass(
+        "Password for the demo web page: "
+    )
     if len(password) < 6:
         sys.exit("choose a password of at least 6 characters")
 
