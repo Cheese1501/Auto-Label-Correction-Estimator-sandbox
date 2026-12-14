@@ -958,7 +958,7 @@ def compare_variants_command(
         stop(f"{baseline} and {candidate} predicted different images: train both again")
     first = first.sort_values("image_id").reset_index(drop=True)
     second = second.sort_values("image_id").reset_index(drop=True)
-    targets = aligned(first, read_targets())
+    targets = aligned(first, read_table(data_path("targets", "targets.parquet")))
     groups = aligned(first, load_manifest())["group_id"]
     result = compare_variants(
         targets, first, second, groups, resamples, int(load_configuration("estimator")["seed"])
