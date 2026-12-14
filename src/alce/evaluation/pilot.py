@@ -79,12 +79,11 @@ def pilot_plan(
         if not counts.get(task):
             continue
         # stratified by route and risk tercile, proportional to the candidates
-        strata = available.groupby(["route", "risk_tercile"], group_keys=False)
+        # (a loop, not groupby.apply, which drops the grouping columns in recent pandas)
         fraction = counts[task] / len(available)
-        picked = strata.apply(
-            lambda members, fraction=fraction: members.sample(
-                int(np.ceil(len(members) * fraction)), random_state=seed
-            )
+        picked = pd.concat(
+            members.sample(int(np.ceil(len(members) * fraction)), random_state=seed)
+            for _, members in available.groupby(["route", "risk_tercile"])
         )
         picked = picked.sample(min(counts[task], len(picked)), random_state=seed)
         chosen.append(picked.assign(task=task))
