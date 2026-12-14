@@ -1,0 +1,70 @@
+{
+  "title": "Judge VLM đọc ảnh (Qwen3-VL-2B fine-tune)",
+  "summary": "Một mô hình ngôn ngữ–hình ảnh nhỏ được fine-tune trên 35.785 ảnh của estimator_train để nhìn ảnh có vẽ sẵn các khung pre-label và trả lời: nhãn có lỗi đáng kể không, có người đi bộ bị sót không, mức công sửa. Train trên 3 máy (2 Mac M5 + 1 laptop RTX 3050) khoảng 11 giờ.",
+  "standalone": {
+    "title": "Đứng riêng (calibration, 3.926 ảnh)",
+    "rows": [
+      {
+        "model": "VLM gốc (chưa fine-tune)",
+        "bad": 0.533,
+        "critical": 0.788,
+        "effort": 0.11
+      },
+      {
+        "model": "Judge fine-tune",
+        "bad": 0.711,
+        "critical": 0.88,
+        "effort": 0.366
+      },
+      {
+        "model": "B5c (mô hình chính)",
+        "bad": 0.837,
+        "critical": 0.895,
+        "effort": 0.63
+      }
+    ],
+    "note": "AUROC cho ảnh có lỗi (bad) và sót người (critical); tương quan Spearman cho mức công sửa. Riêng nó judge vẫn kém B5c."
+  },
+  "combined": {
+    "title": "Ghép với B5c (fit trên estimator_val, kiểm trên calibration; bootstrap ghép cặp 2.000 lần theo ảnh)",
+    "rows": [
+      {
+        "measure": "Phát hiện sót / nhầm người (AUROC)",
+        "before": 0.896,
+        "after": 0.905,
+        "difference": "+0,008 [+0,005; +0,012]",
+        "significant": true
+      },
+      {
+        "measure": "Độ chính xác cảnh báo sót người (AUPRC)",
+        "before": 0.784,
+        "after": 0.791,
+        "difference": "+0,007 [+0,002; +0,012]",
+        "significant": true
+      },
+      {
+        "measure": "Phát hiện ảnh có lỗi đáng kể (AUROC)",
+        "before": 0.838,
+        "after": 0.839,
+        "difference": "+0,001 [+0,0003; +0,002] (rất nhỏ)",
+        "significant": true
+      },
+      {
+        "measure": "Sai số công sửa (MAE)",
+        "before": 0.0949,
+        "after": 0.0946,
+        "difference": "−0,0003 [−0,0007; +0,0001]",
+        "significant": false
+      }
+    ]
+  },
+  "policy": {
+    "title": "Ở chỗ chặn ACCEPT (p_critical_miss ≤ 0,10)",
+    "points": [
+      "Số ảnh sót người lọt qua chỗ chặn giảm 96 → 83 trên calibration và 118 → 100 trên estimator_val (khoảng 12–14%).",
+      "Chỉ gọi judge cho 30% ảnh có p_critical_miss gần 0,10 nhất vẫn giữ gần đủ tác dụng này; chi phí judge giảm từ 2,1 s xuống khoảng 0,6 s mỗi ảnh (Mac M5).",
+      "Hiện policy chưa ACCEPT ảnh nào (82% ảnh có lỗi đáng kể theo định nghĩa bad), nên judge chưa đổi chi phí. Tác dụng chỉ thành tiền khi nhánh ACCEPT được mở."
+    ]
+  },
+  "status": "Kết quả nghiên cứu, chưa có trong API: judge cần khoảng 4 GB bộ nhớ và 2 giây mỗi ảnh."
+}

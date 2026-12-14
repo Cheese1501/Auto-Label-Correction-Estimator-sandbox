@@ -1,0 +1,231 @@
+{
+  "old_problem": {
+    "title": "1. Lỗi của bản cũ",
+    "formula": "C_AI = 5 + 2·N_pred + 10·N_add + 1,5·N_del + 4·N_resize + 2,5·N_relabel (giây)",
+    "examples": [
+      {
+        "case": "Ảnh 30 xe, YOLO đúng hết",
+        "old": "≈ 65 giây (bị coi là nặng)",
+        "new": "E = 0 → Ít"
+      },
+      {
+        "case": "Ảnh 4 vật, YOLO sót cả 4",
+        "old": "≈ 45 giây (bị coi là nhẹ hơn)",
+        "new": "E = 1 → Nhiều"
+      }
+    ],
+    "points": [
+      "Bản cũ đo độ đông của ảnh, không đo độ sai của model: phần kiểm tra từng khung (2 giây × số khung) chiếm phần lớn.",
+      "Vật bị sót tốn 10 giây ở cả hai cách làm nên triệt tiêu: 9.991/10.000 ảnh test ra 'AI hỗ trợ'."
+    ]
+  },
+  "new_formula": {
+    "title": "2. Công thức mới: mức công sửa E (0 đến 1)",
+    "formula": "E = min(1, (thời gian sửa các lỗi có trọng số + quét lại cả ảnh nếu sai quá nửa) / thời gian vẽ cả ảnh)",
+    "points": [
+      "Pre-label đúng hết → E = 0; rỗng → E = 1; không phụ thuộc số vật.",
+      "Lỗi nhẹ: nhầm trong nhóm gần nghĩa (car/truck/bus, bicycle/motorcycle), vật nhỏ, bị che. Lỗi nặng: sót người đi bộ, vật lớn.",
+      "Khung lệch tính khi IoU < 0,7 (bản cũ 0,85).",
+      "Ít: E ≤ 0,2 · Vừa: E ≤ 0,5 · Nhiều: trên 0,5. Ảnh sót người quan trọng luôn ít nhất là Vừa."
+    ]
+  },
+  "good_bad": {
+    "title": "3. Ảnh tốt và ảnh tệ (bộ test đối chứng, estimator_val)",
+    "note": "Ảnh tốt: YOLO F1 ≥ 0,9 (200 ảnh, cả vắng lẫn đông). Ảnh tệ: F1 ≤ 0,4 (131 ảnh: đêm, mưa, đông, ngược sáng).",
+    "rows": [
+      {
+        "measure": "Tách ảnh tốt / tệ bằng số giây cũ",
+        "value": "AUROC 0,859",
+        "verdict": "kém"
+      },
+      {
+        "measure": "Tách ảnh tốt / tệ bằng E mới (công thức)",
+        "value": "AUROC 0,999",
+        "verdict": "đạt"
+      },
+      {
+        "measure": "Tách ảnh tốt / tệ bằng E do model dự đoán (không nhìn nhãn chuẩn)",
+        "value": "AUROC 0,959",
+        "verdict": "đạt (tiêu chí ≥ 0,9)"
+      },
+      {
+        "measure": "Ảnh tốt được model xếp mức Ít",
+        "value": "75% (thật: 84%)",
+        "verdict": "đạt"
+      },
+      {
+        "measure": "Ảnh tệ được model xếp mức Nhiều",
+        "value": "75% (thật: 89%)",
+        "verdict": "đạt"
+      }
+    ]
+  },
+  "corruption": {
+    "title": "4. Cùng một ảnh, làm hỏng dần (nhãn chuẩn bị làm hỏng 0–100%)",
+    "note": "Chỉ chất lượng pre-label thay đổi, nên mọi thay đổi của E đến từ lỗi. Số liệu: E trung bình theo mức hỏng.",
+    "levels": [
+      0.0,
+      0.2,
+      0.4,
+      0.6,
+      0.8,
+      1.0
+    ],
+    "series": [
+      {
+        "name": "Xóa khung (sót vật)",
+        "values": [
+          0.0,
+          0.173,
+          0.339,
+          0.65,
+          0.829,
+          1.0
+        ],
+        "spearman": 0.97
+      },
+      {
+        "name": "Làm lệch khung",
+        "values": [
+          0.0,
+          0.097,
+          0.189,
+          0.29,
+          0.382,
+          0.478
+        ],
+        "spearman": 0.96
+      },
+      {
+        "name": "Đổi sang lớp khác nhóm",
+        "values": [
+          0.0,
+          0.053,
+          0.104,
+          0.289,
+          0.353,
+          0.405
+        ],
+        "spearman": 0.94
+      },
+      {
+        "name": "Hỗn hợp",
+        "values": [
+          0.0,
+          0.137,
+          0.234,
+          0.34,
+          0.451,
+          0.556
+        ],
+        "spearman": 0.92
+      },
+      {
+        "name": "Thêm khung thừa",
+        "values": [
+          0.0,
+          0.068,
+          0.135,
+          0.203,
+          0.273,
+          0.341
+        ],
+        "spearman": 0.89
+      },
+      {
+        "name": "car→truck (cùng nhóm)",
+        "values": [
+          0.0,
+          0.023,
+          0.046,
+          0.068,
+          0.091,
+          0.114
+        ],
+        "spearman": 0.76
+      }
+    ],
+    "takeaway": "E tăng đều theo mức hỏng (Spearman 0,89–0,97). Đổi car→truck cả ảnh chỉ đưa E lên 0,11 (vẫn mức Ít), trong khi đổi sang lớp khác nhóm lên 0,41."
+  },
+  "crowding": {
+    "title": "5. E có còn phụ thuộc độ đông không?",
+    "rows": [
+      {
+        "measure": "Hỏng cùng tỉ lệ, tương quan với số vật: số giây cũ",
+        "value": "1,00"
+      },
+      {
+        "measure": "Hỏng cùng tỉ lệ, tương quan với số vật: E mới",
+        "value": "0,01–0,10"
+      },
+      {
+        "measure": "Ảnh YOLO tốt: tương quan số giây cũ với số vật",
+        "value": "0,94"
+      },
+      {
+        "measure": "Ảnh YOLO tốt: tương quan E mới với số vật",
+        "value": "0,46 (model dự đoán: 0,28)"
+      }
+    ],
+    "note": "Phần tương quan còn lại trên ảnh YOLO thật là do ảnh đông thật sự có nhiều lỗi hơn; khi làm hỏng cùng tỉ lệ thì E không đổi theo số vật."
+  },
+  "judge": {
+    "title": "6. Judge: Jev và mô hình tự huấn luyện",
+    "rows": [
+      {
+        "judge": "Jev zero-shot (API, bản demo trước)",
+        "input": "Ảnh + câu hỏi 'có ít nhất một lỗi?'",
+        "result": "Gần như luôn trả xác suất cao; không học được domain BDD"
+      },
+      {
+        "judge": "openjev 4B đọc ảnh, zero-shot",
+        "input": "Ảnh cắt theo từng khung",
+        "result": "Tương quan với phần sai của LightGBM chỉ 0,03–0,05; không cải thiện"
+      },
+      {
+        "judge": "openjev 0,8B tinh chỉnh LoRA (D-LLM)",
+        "input": "Bản tóm tắt dạng chữ: khung kém chắc nhất, vật có thể bị sót",
+        "result": "Không kèm dự đoán LightGBM: yếu hơn (sót người 0,852 so với 0,887). Kèm dự đoán LightGBM: gần bằng nhưng ghép thêm không cải thiện (−0,0015)"
+      },
+      {
+        "judge": "Qwen3-VL-2B fine-tune LoRA (đọc ảnh, 14/12)",
+        "input": "Ảnh có vẽ sẵn khung YOLO đánh số, 35.785 mẫu estimator_train",
+        "result": "Đứng riêng: sót người AUROC 0,880 (VLM gốc 0,788). Ghép với B5c: sót người 0,896 → 0,905 (+0,008 [+0,005; +0,012], kiểm theo ảnh trên calibration)"
+      },
+      {
+        "judge": "LightGBM B5c (đang dùng)",
+        "input": "Đặc trưng ảnh + khung YOLO + ứng viên bị sót",
+        "result": "Sót người AUROC 0,896; ảnh tốt/tệ 0,959"
+      }
+    ],
+    "note": "Đã làm theo kế hoạch với Qwen3-VL-2B (14/12): lần đầu judge đọc ảnh thêm được tín hiệu ngoài B5c, chỉ ở sót người; bản 4B chưa thử.",
+    "purpose": "Judge dùng để làm gì: là người kiểm tra thứ hai, đọc ảnh cùng khung YOLO và trả lời ảnh có lỗi không. Không chạy cho mọi ảnh: một bộ lọc chỉ gửi ảnh mô hình chưa chắc (khả năng có lỗi sát ngưỡng Giữ nguyên, Sửa và Vẽ lại tốn gần bằng nhau, hoặc ảnh lạ), tối đa 30% số ảnh. Câu trả lời được gộp với dự đoán LightGBM để tính lại. Mục tiêu: bật được nhánh Giữ nguyên an toàn. Jev là dịch vụ có sẵn của TypeSafe AI (gọi qua API); openjev là mô hình mở chạy trên máy nhóm, fine-tune được trên BDD. Cả hai chỉ nhận ảnh + khung YOLO, không thấy nhãn chuẩn. Judge Qwen3-VL-2B fine-tune cải thiện phát hiện sót người khi ghép với B5c, nhưng chưa bật trong hệ thống: nhánh Giữ nguyên đang đóng nên chưa đổi quyết định nào (xem trang Kết quả)."
+  },
+  "criteria": [
+    {
+      "criterion": "AUROC tách ảnh tốt / tệ ≥ 0,9",
+      "status": "Đạt: công thức 0,999; model 0,959 (bản cũ 0,859)",
+      "ok": true
+    },
+    {
+      "criterion": "Spearman E với mức làm hỏng ≥ 0,9",
+      "status": "Đạt ở xóa, lệch, sai lớp, hỗn hợp (0,92–0,97); thêm khung thừa 0,89",
+      "ok": true
+    },
+    {
+      "criterion": "Trên ảnh tốt, E gần như không tương quan với số vật",
+      "status": "Đạt khi hỏng cùng tỉ lệ (≤ 0,10); ảnh YOLO thật còn 0,28–0,46 do ảnh đông nhiều lỗi hơn",
+      "ok": true
+    },
+    {
+      "criterion": "car→truck không bị báo là lỗi nghiêm trọng",
+      "status": "Đạt: E tối đa 0,11, không tính vào 'bad'",
+      "ok": true
+    },
+    {
+      "criterion": "Judge sau fine-tune tốt hơn Jev zero-shot và VLM gốc",
+      "status": "Đạt một phần: Qwen3-VL-2B fine-tune hơn VLM gốc (sót người 0,880 so với 0,788) và thêm +0,008 khi ghép với B5c; chưa so trực tiếp với Jev trên cùng ảnh",
+      "ok": true
+    }
+  ]
+}

@@ -1,78 +1,244 @@
-import { Activity, Box, ChartNoAxesCombined, CircleHelp, Focus, Images, LayoutDashboard, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plug, RotateCw, ScanLine, Sun, X } from 'lucide-react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { useWorkspace } from '../../hooks/workspace'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import {
+  Activity,
+  BookOpen,
+  ChartNoAxesCombined,
+  EyeOff,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ScanLine,
+  ScanSearch,
+  Sun,
+  X,
+} from 'lucide-react'
+import { alceApi } from '../../services/api'
+import { useTheme } from '../../hooks/theme'
+import { useRedact } from '../../hooks/redact'
 import { Badge, Button } from '../ui'
 
-const links = [
-  { to: '/', name: 'Tổng quan', icon: LayoutDashboard },
-  { to: '/analysis', name: 'Phân tích ảnh', icon: Focus },
-  { to: '/dataset', name: 'Kho dữ liệu', icon: Images },
-  { to: '/experiments', name: 'Kết quả thí nghiệm', icon: ChartNoAxesCombined },
-]
-const apiStatus = { demo: 'API mô phỏng', connected: 'API đã kết nối', checking: 'Đang kiểm tra API', offline: 'API mất kết nối' }
-const cvatStatus: Record<string, string> = { Configured: 'đã cấu hình', Connected: 'đã kết nối', Unavailable: 'chưa sẵn sàng', Disabled: 'đã tắt', Offline: 'mất kết nối' }
+const NAV_ITEMS = [
+  { to: '/', label: 'Phân tích ảnh', icon: ScanSearch },
+  { to: '/results', label: 'Kết quả', icon: ChartNoAxesCombined },
+  { to: '/how-it-works', label: 'Cách hoạt động', icon: BookOpen },
+] as const
+
 export function Shell() {
-  const { theme, setTheme, health, healthState, healthRefreshing, retryHealth } = useWorkspace()
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('alce-sidebar') === 'collapsed')
-  const [mobile, setMobile] = useState(false)
-  const [about, setAbout] = useState(false)
+  const { theme, setTheme } = useTheme()
+  const { redacted, withRedact } = useRedact()
   const location = useLocation()
-  const current = links.find(link => link.to !== '/' && location.pathname.startsWith(link.to)) ?? links[0]
-  useEffect(() => { setMobile(false); window.scrollTo(0, 0); document.title = current.name + ' · Auto-Label Correction Estimator' }, [location.pathname, current.name])
-  const collapse = () => setCollapsed(old => { localStorage.setItem('alce-sidebar', old ? 'expanded' : 'collapsed'); return !old })
-  const cvat = healthState === 'connected' ? health?.cvat ?? 'Unavailable' : 'Offline'
-  return <div className={'shell' + (collapsed ? ' collapsed' : '') + (mobile ? ' mobile-open' : '')}>
-    <a href="#main" className="skip-link">Đến nội dung chính</a>
-    {mobile && <button className="mobile-overlay" aria-label="Đóng menu" onClick={() => setMobile(false)} />}
-    <aside className="sidebar">
-      <NavLink to="/" className="brand" title="Auto-Label Correction Estimator"><span className="brand-icon"><ScanLine size={23} /></span><span className="brand-copy"><strong>ALCE<span>.</span></strong><small>Đánh giá nhãn AI</small></span></NavLink>
-      <div className="nav-group">
-        <p className="nav-label">KHÔNG GIAN LÀM VIỆC</p>
-        <nav aria-label="Điều hướng chính">{links.map(({ to, name, icon: Icon }) => <NavLink key={to} to={to} end={to === '/'} title={name}><Icon size={18} /><span>{name}</span></NavLink>)}</nav>
-      </div>
-      <div className="sidebar-bottom">
-        <button className="nav-action" onClick={() => setAbout(true)} title="Giới thiệu ALCE"><CircleHelp size={18} /><span>Giới thiệu ALCE</span></button>
-        <button className="nav-action collapse-button" onClick={collapse} title={collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}<span>Thu gọn thanh bên</span></button>
-      </div>
-    </aside>
-    <div className="frame">
-      <header className="topbar">
-        <div className="breadcrumb">
-          <Button size="icon" className="mobile-menu" onClick={() => setMobile(!mobile)} aria-label="Bật hoặc tắt menu" aria-expanded={mobile}><Menu size={19} /></Button>
-          <span className="project">Auto-Label Correction Estimator</span><span className="slash">/</span><span className="current">{current.name}</span>
-        </div>
-        <div className="top-meta">
-          <span className="meta-tag dataset-tag" title="Bộ dữ liệu nghiên cứu"><Box size={14} /> BDD100K</span>
-          <span className="meta-tag model-tag" title={health?.model_version ?? 'Chưa tải mô hình'}>{health?.experiment_version === 'v3' ? 'V3' : '—'}</span>
-          <span className="connection"><i className={healthState} />{apiStatus[healthState]}</span>
-          <span className="connection cvat-status"><Plug size={14} /> CVAT {cvatStatus[cvat] ?? 'chưa rõ trạng thái'}</span>
-          <div className="theme-switch" role="group" aria-label="Giao diện sáng hoặc tối">
-            <button type="button" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}><Sun size={15} aria-hidden="true" /> Sáng</button>
-            <button type="button" aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}><Moon size={15} aria-hidden="true" /> Tối</button>
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('alce-sidebar') === 'collapsed'
+    } catch {
+      return false
+    }
+  })
+  const [mobileOpen, setMobileOpen] = useState(false)
+
+  const healthQuery = useQuery({
+    queryKey: ['health'],
+    queryFn: alceApi.health,
+    retry: false,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  })
+
+  const healthState: 'connected' | 'offline' | 'checking' = healthQuery.isError
+    ? 'offline'
+    : healthQuery.data?.status === 'ok'
+      ? 'connected'
+      : healthQuery.isPending
+        ? 'checking'
+        : 'offline'
+
+  const currentNav =
+    NAV_ITEMS.find(item => (item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to))) ??
+    null
+
+  useEffect(() => {
+    setMobileOpen(false)
+    window.scrollTo(0, 0)
+    document.title = currentNav ? `${currentNav.label} · ALCE` : 'ALCE · Phân luồng nhãn AI'
+  }, [location.pathname, currentNav])
+
+  const toggleSidebar = () => {
+    setCollapsed(prev => {
+      const next = !prev
+      try {
+        localStorage.setItem('alce-sidebar', next ? 'collapsed' : 'expanded')
+      } catch {
+        // Ignore storage errors.
+      }
+      return next
+    })
+  }
+
+  const shortModel = healthQuery.data?.model_version?.split('@')[0]
+
+  return (
+    <div className={`shell${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
+      <a href="#main-content" className="skip-link">
+        Chuyển tới nội dung chính
+      </a>
+
+      {mobileOpen && (
+        <button
+          type="button"
+          className="mobile-backdrop"
+          aria-label="Đóng thanh điều hướng"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      <aside className="sidebar" aria-label="Thanh điều hướng chính">
+        <div className="sidebar-inner">
+          <div className="sidebar-brand">
+            <NavLink to={withRedact('/')} className="brand-link" title="ALCE — Phân luồng nhãn AI">
+              <span className="brand-mark" aria-hidden="true">
+                <ScanLine size={19} />
+              </span>
+              <span className="brand-copy">
+                <strong>ALCE</strong>
+                <small>Phân luồng nhãn AI</small>
+              </span>
+            </NavLink>
+            {mobileOpen && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="mobile-close"
+                aria-label="Đóng menu"
+                onClick={() => setMobileOpen(false)}
+              >
+                <X size={18} />
+              </Button>
+            )}
+          </div>
+
+          <nav className="sidebar-nav" aria-label="Các trang chính">
+            <p className="sidebar-section-label">KHÔNG GIAN DEMO</p>
+            {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={withRedact(to)}
+                end={to === '/'}
+                title={label}
+                className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+              >
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="sidebar-foot">
+            <div className="sidebar-meta-note">
+              <span className="meta-dot" />
+              <span>3 nhánh · BDD100K</span>
+            </div>
+            <button
+              type="button"
+              className="nav-item collapse-toggle"
+              onClick={toggleSidebar}
+              title={collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+            >
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+              <span>Thu gọn thanh bên</span>
+            </button>
           </div>
         </div>
-      </header>
-      <main id="main" className="main">
-        {(healthState === 'checking' || healthState === 'offline') && <section className="panel connection-notice" aria-label="Kết nối máy chủ">
-          <div>
-            <h2>{healthState === 'checking' ? 'Đang kiểm tra kết nối API' : 'Không kết nối được FastAPI'}</h2>
-            <p>{healthState === 'checking' ? 'Máy chủ có thể cần một lúc để tải mô hình.' : 'Hãy khởi động FastAPI rồi thử kết nối lại.'}</p>
+      </aside>
+
+      <div className="shell-frame">
+        <header className="topbar">
+          <div className="topbar-left">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="mobile-menu-btn"
+              aria-label="Mở menu điều hướng"
+              aria-expanded={mobileOpen}
+              onClick={() => setMobileOpen(v => !v)}
+            >
+              <Menu size={18} />
+            </Button>
+            <div className="breadcrumb">
+              <span className="breadcrumb-root">ALCE</span>
+              <span className="breadcrumb-sep">/</span>
+              <span className="breadcrumb-current">{currentNav?.label ?? 'Không tìm thấy trang'}</span>
+            </div>
           </div>
-          <div className="connection-actions">
-            <Button onClick={retryHealth} disabled={healthRefreshing}><RotateCw size={15} /> {healthRefreshing ? 'Đang kết nối…' : 'Thử kết nối lại'}</Button>
+
+          <div className="topbar-right">
+            {redacted && (
+              <Badge tone="purple">
+                <EyeOff size={12} aria-hidden="true" /> Chế độ ẩn ảnh
+              </Badge>
+            )}
+
+            {shortModel && healthState === 'connected' && (
+              <span className="topbar-chip mono" title={healthQuery.data?.model_version ?? undefined}>
+                {shortModel}
+              </span>
+            )}
+
+            <span
+              className={`status-pill status-${healthState}`}
+              title={
+                healthState === 'connected'
+                  ? 'Đã kết nối máy chủ FastAPI'
+                  : healthState === 'checking'
+                    ? 'Đang kiểm tra kết nối máy chủ'
+                    : 'Chưa kết nối được máy chủ FastAPI'
+              }
+            >
+              <i aria-hidden="true" />
+              <span>
+                {healthState === 'connected'
+                  ? 'Máy chủ sẵn sàng'
+                  : healthState === 'checking'
+                    ? 'Đang kết nối…'
+                    : 'Ngoại tuyến'}
+              </span>
+            </span>
+
+            <div className="theme-switch" role="group" aria-label="Chế độ giao diện sáng tối">
+              <button
+                type="button"
+                aria-pressed={theme === 'light'}
+                onClick={() => setTheme('light')}
+              >
+                <Sun size={14} aria-hidden="true" />
+                <span>Sáng</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={theme === 'dark'}
+                onClick={() => setTheme('dark')}
+              >
+                <Moon size={14} aria-hidden="true" />
+                <span>Tối</span>
+              </button>
+            </div>
           </div>
-        </section>}
-        {health?.status === 'ok' && (health.experiment_version === 'v3' ? <Outlet /> : <section className="panel connection-notice"><div><h2>Máy chủ đang dùng phiên bản cũ</h2><p>Hãy chạy lại FastAPI với cấu hình V3.</p></div></section>)}
-      </main>
-      <footer className="footer"><span><Activity size={14} /> Không gian đánh giá nhãn AI</span><span>Thời gian và chi phí gán nhãn đều là số liệu mô phỏng</span></footer>
+        </header>
+
+        <main id="main-content" className="shell-main">
+          <Outlet />
+        </main>
+
+        <footer className="shell-footer">
+          <span className="footer-brand">
+            <Activity size={13} aria-hidden="true" />
+            ALCE · Ước lượng công sửa và phân luồng 3 nhánh cho nhãn sơ bộ YOLO
+          </span>
+          <span>Mọi số giây đều là thời gian mô phỏng từ mô hình chi phí, không phải thời gian đo trên người thật.</span>
+        </footer>
+      </div>
     </div>
-    {about && <div className="dialog-backdrop" onClick={() => setAbout(false)}><section className="panel dialog" role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') setAbout(false) }}>
-      <header><h2 id="about-title">Giới thiệu ALCE</h2><Button autoFocus size="icon" variant="ghost" aria-label="Đóng" onClick={() => setAbout(false)}><X size={18} /></Button></header>
-      <Badge tone="blue">ALCE V3</Badge>
-      <p>ALCE đánh giá nhãn do AI tạo, ước tính công sửa và phân luồng ảnh trước khi chuyển sang CVAT.</p>
-      <p>Người gán nhãn kiểm tra toàn bộ ảnh, với khung AI có sẵn hoặc bắt đầu từ ảnh trống.</p>
-      <p>Thời gian và chi phí gán nhãn đều là số liệu mô phỏng. Trong trang Phân tích ảnh, dùng phím mũi tên trái và phải để chuyển ảnh.</p>
-    </section></div>}
-  </div>
+  )
 }

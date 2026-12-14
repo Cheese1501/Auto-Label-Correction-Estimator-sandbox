@@ -23,6 +23,8 @@ src/alce/
   service/      inference (một ảnh qua pipeline đã khóa), api (FastAPI: /health /predict /metrics)
   pipeline.py   lệnh `alce` = `python -m alce.pipeline`
 dashboard/app.py  Streamlit; trang "Live demo" gọi API (ALCE_API_URL)
+frontend/       React/Vite demo 3 nhánh (Phân tích ảnh, Kết quả, Cách hoạt động; `?redact=1` che ảnh BDD),
+                gọi `alce serve --legacy --web`; số liệu nghiên cứu ở frontend/src/data/*.json
 kaggle/         detector_finetune.ipynb, predict_and_features.ipynb, build_targets.ipynb, train_estimator.ipynb (retake, CPU;
                 openjev_pilot.ipynb (GPU);
                 hướng dẫn README_*.md) (notebook mỏng gọi `alce ...`)
@@ -99,6 +101,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - D-LLM card v3 (danh sách khung kém chắc + ứng viên sót, tùy chọn kèm dự đoán OOF của base): không thêm gì so với B5c (gain ≈ 0 hoặc âm nhẹ). Chấm card v3 cần `--batch-size 8` (lô 32 tràn bộ nhớ MPS).
   - Trang demo `dashboard/demo_page.py` (Phân tích ảnh + CVAT, và các trang Số liệu) đọc `data/demo/*.json` (không commit; thiếu thì hiện "Chưa có số liệu"). Gửi CVAT dùng lại `send_batch_to_cvat` (lô một ảnh, không gửi GT).
   - openjev 4B đọc ảnh (zero-shot, 3 claim overlay, toàn bộ estimator_val + calibration, 13/12/2026): tương quan với phần sai của B5 chỉ 0,03–0,05; end-to-end so với đối chứng ≈ 0. Không đưa vào fusion. Mac M5 (MPS) chấm khoảng 0,25 s/cặp, nhanh hơn T4 Kaggle khoảng 10 lần (T4 không có bf16); ảnh lấy về bằng notebook CPU xuất tar, chạy với `ALCE_PATH_BDD_IMAGES_TRAIN`.
+  - Model chia sẻ ngoài Git bằng gói zip: `alce export-model-package` / `alce check-model-package` (`docs/MODEL_PACKAGE.md`, SHA-256 trong `models/model_package.json`). Ảnh mẫu web: `configs/demo_samples.yaml` (tìm trong `bdd_images_*`).
   - Mọi nơi dùng policy đã khóa (`decide`, `evaluate`, `sensitivity`, API) phải đi qua `locked_routing_policy(locked)`, không gọi `RoutingPolicy(**locked["policy"])`: ACCEPT chỉ bật cho nguồn ước lượng (`base` / `fused`) có `accept_checks` do `calibrate` ghi.
 
 ## Test

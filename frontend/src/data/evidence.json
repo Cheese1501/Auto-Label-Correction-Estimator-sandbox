@@ -1,0 +1,64 @@
+{
+  "time_profile": {
+    "title": "Bảng đơn giá thời gian (giây mô phỏng, bảng mặc định base_v1)",
+    "note": "Dùng để tính thời gian Sửa nhãn và Vẽ lại từ đầu trong mọi so sánh workflow. Là giả định thiết kế; độ nhạy được kiểm bằng hai bảng 'nhanh' (fast) và 'cẩn thận' (careful).",
+    "rows": [
+      {"action": "Quét cả ảnh xem đã đủ vật chưa", "key": "scan", "seconds": 5.0},
+      {"action": "Xác nhận một khung có sẵn", "key": "verify", "seconds": 2.0},
+      {"action": "Vẽ thêm một khung bị sót", "key": "add", "seconds": 10.0},
+      {"action": "Xóa một khung thừa", "key": "delete", "seconds": 1.5},
+      {"action": "Chỉnh lại một khung lệch", "key": "resize", "seconds": 4.0},
+      {"action": "Đổi lớp một khung", "key": "relabel", "seconds": 2.5}
+    ]
+  },
+  "effort_profile": {
+    "title": "Hằng số lấy từ nghiên cứu (bảng literature_v2), dùng để tính mức công sửa Ít / Vừa / Nhiều",
+    "rows": [
+      {"action": "Quét cả ảnh", "seconds": 7.8, "source": "Su và cộng sự 2012, trung vị đo được"},
+      {"action": "Xác nhận một khung", "seconds": 1.6, "source": "Papadopoulos và cộng sự, CVPR 2016"},
+      {"action": "Vẽ một khung", "seconds": 10.15, "source": "Adhikari và cộng sự 2018"},
+      {"action": "Xóa một khung", "seconds": 2.6, "source": "Giả định: xác nhận + 1 giây bấm phím"},
+      {"action": "Chỉnh một khung", "seconds": 5.66, "source": "Giả định: xác nhận + 0,4 × vẽ"},
+      {"action": "Đổi lớp", "seconds": 3.1, "source": "Giả định: xác nhận + 1,5 giây chọn lớp (dẫn chứng 2–5,2 giây)"}
+    ]
+  },
+  "formulas": [
+    {"title": "Thời gian Sửa nhãn", "formula": "C_sửa = quét + xác nhận × số khung YOLO + vẽ × số khung sót + xóa × số khung thừa + chỉnh × số khung lệch + đổi lớp × số khung sai lớp", "plain": "Người gán nhãn xem từng khung YOLO vẽ, rồi sửa những chỗ sai."},
+    {"title": "Thời gian Vẽ lại từ đầu", "formula": "C_vẽ = quét + vẽ × số vật thật trong ảnh (số vật thật = số khung YOLO − khung thừa + khung sót)", "plain": "Bỏ hết khung YOLO, tự vẽ từng vật."},
+    {"title": "Giữ nguyên sai thì bị phạt", "formula": "C_giữ = 0 nếu nhãn đúng; nếu nhãn có lỗi thì phải sửa sau: 2 × min(C_sửa, C_vẽ)", "plain": "Giữ nguyên một ảnh lỗi tốn gấp đôi vì phải tìm lại và sửa sau."},
+    {"title": "Mức công sửa E (0 đến 1)", "formula": "E = min(1, (thời gian sửa các lỗi + quét lại nếu sai quá nửa) / thời gian vẽ cả ảnh)", "plain": "Ít: E ≤ 0,2 · Vừa: E ≤ 0,5 · Nhiều: trên 0,5. Ảnh sót người quan trọng luôn ít nhất là Vừa."},
+    {"title": "Hệ thống dự tính thế nào", "formula": "Mô hình đoán số khung sót / thừa / lệch / sai lớp từ ảnh và khung YOLO (không nhìn nhãn chuẩn), rồi đưa vào đúng các công thức trên", "plain": "Nhãn chuẩn chỉ dùng để chấm điểm sau, không dùng khi dự đoán."}
+  ],
+  "prediction_accuracy": {
+    "title": "Dự tính có đúng không? (3.926 ảnh calibration, so với nhãn chuẩn)",
+    "rows": [
+      {"item": "Thời gian Sửa nhãn trung bình mỗi ảnh", "predicted": "107,0 giây", "actual": "106,3 giây", "detail": "tương quan 0,82 theo từng ảnh"},
+      {"item": "Thời gian Vẽ lại trung bình mỗi ảnh", "predicted": "190,3 giây", "actual": "189,5 giây", "detail": "tương quan 0,91 theo từng ảnh"},
+      {"item": "Số khung bị sót trung bình", "predicted": "5,35", "actual": "5,26", "detail": "sai trung bình 2,5 khung mỗi ảnh"},
+      {"item": "Số khung lệch trung bình", "predicted": "4,16", "actual": "4,19", "detail": "tương quan 0,84"},
+      {"item": "Tổng thời gian sửa của một lô 100 ảnh", "predicted": "sai lệch trung vị 2,4%", "actual": "", "detail": "90% số lô sai dưới 5,6% (1.000 lô ngẫu nhiên)"}
+    ]
+  },
+  "workflows": {
+    "title": "So sánh các cách làm trên 3.926 ảnh calibration (giây mô phỏng mỗi ảnh)",
+    "rows": [
+      {"name": "Luôn vẽ lại từ đầu", "seconds": 189.5, "saving": "0%", "accept": "0%", "correction": "0%", "manual": "100%", "risk": "Không rủi ro, nhưng chậm nhất"},
+      {"name": "Luôn giữ nguyên nhãn YOLO", "seconds": 193.9, "saving": "−2,3%", "accept": "100%", "correction": "0%", "manual": "0%", "risk": "82,5% ảnh giữ nguyên bị lỗi; 912 ảnh sót người bị bỏ qua"},
+      {"name": "Luôn sửa nhãn YOLO", "seconds": 106.3, "saving": "43,9%", "accept": "0%", "correction": "100%", "manual": "0%", "risk": "Không bỏ sót, nhưng không biết ảnh nào nặng"},
+      {"name": "Theo độ tự tin của YOLO", "seconds": 106.3, "saving": "43,9%", "accept": "0%", "correction": "99,9%", "manual": "0,1%", "risk": "Gần như luôn sửa"},
+      {"name": "Hệ thống của nhóm (B5c)", "seconds": 106.4, "saving": "43,9%", "accept": "0%", "correction": "99,0%", "manual": "1,0%", "risk": "0 ảnh sót người bị bỏ qua; tìm đúng 6/10 ảnh thật sự nên vẽ lại", "highlight": true},
+      {"name": "Lý tưởng (biết trước nhãn chuẩn)", "seconds": 96.9, "saving": "48,8%", "accept": "17,5%", "correction": "82,3%", "manual": "0,3%", "risk": "Không làm được thực tế; là giới hạn trên"}
+    ],
+    "takeaways": [
+      "Dùng nhãn YOLO rồi sửa tiết kiệm khoảng 44% thời gian so với vẽ từ đầu (189,5 → 106,4 giây mỗi ảnh).",
+      "Giữ nguyên nhãn YOLO không kiểm tra là nguy hiểm: 82,5% ảnh có lỗi và 912 ảnh sót người.",
+      "Khoảng cách còn lại tới mức lý tưởng (9,4 giây mỗi ảnh) đến từ việc giữ nguyên 17,5% ảnh tốt. Hệ thống chưa bật vì chưa chứng minh được an toàn ở mức rủi ro 1%.",
+      "Giá trị chính của hệ thống hiện tại: dự tính đúng khối lượng và thời gian của từng ảnh và từng lô, cảnh báo ảnh có nguy cơ sót người, và chỉ ra ảnh nên vẽ lại."
+    ]
+  },
+  "limits": [
+    "Mọi thời gian là giây mô phỏng từ bảng đơn giá, chưa đo trên người gán nhãn thật.",
+    "Đơn giá base_v1 là giả định thiết kế; hằng số literature_v2 lấy từ nghiên cứu ở chỗ có số đo.",
+    "Kết quả đo trên tập calibration của BDD100K; tập final_test chưa chạy cho bản retake (bản cũ đã chấm một lần ngày 08/12); chỉ chạy một lần khi khóa."
+  ]
+}

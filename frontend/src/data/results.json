@@ -1,0 +1,59 @@
+{
+  "split_note": "Đo trên 3.926 ảnh của tập calibration (BDD100K), mô hình cũ B5 so với mô hình mới B5c. Chênh lệch đã kiểm bằng bootstrap ghép cặp 1.000 lần.",
+  "metrics": [
+    {
+      "name": "Phát hiện ảnh bị sót hoặc vẽ sai người đi bộ",
+      "explain": "Khả năng xếp ảnh có lỗi về người lên trước ảnh không có lỗi. 1,0 là hoàn hảo, 0,5 là đoán bừa.",
+      "before": 0.861,
+      "after": 0.896,
+      "higher_is_better": true,
+      "technical": "AUROC critical_miss"
+    },
+    {
+      "name": "Độ chính xác khi cảnh báo sót người",
+      "explain": "Trong các ảnh hệ thống cảnh báo, tỉ lệ cảnh báo đúng (tính trung bình trên mọi ngưỡng).",
+      "before": 0.725,
+      "after": 0.783,
+      "higher_is_better": true,
+      "technical": "AUPRC critical_miss"
+    },
+    {
+      "name": "Phát hiện ảnh có lỗi đáng kể",
+      "explain": "Khả năng xếp ảnh cần sửa nhiều lên trước ảnh gần như đúng.",
+      "before": 0.829,
+      "after": 0.837,
+      "higher_is_better": true,
+      "technical": "AUROC bad"
+    },
+    {
+      "name": "Đoán đúng mức công sửa (Ít / Vừa / Nhiều)",
+      "explain": "Mức công sửa dự đoán khớp với mức thật. Càng cao càng khớp.",
+      "before": 0.449,
+      "after": 0.474,
+      "higher_is_better": true,
+      "technical": "Quadratic weighted kappa, effort level"
+    },
+    {
+      "name": "Nhận ra ảnh chỉ cần sửa ít",
+      "explain": "Trong các ảnh thật sự chỉ cần sửa ít, tỉ lệ hệ thống nhận ra.",
+      "before": 0.43,
+      "after": 0.51,
+      "higher_is_better": true,
+      "technical": "Recall mức Low"
+    },
+    {
+      "name": "Sai số khi ước lượng công sửa",
+      "explain": "Chênh lệch trung bình giữa công sửa dự đoán và thật (thang 0 đến 1). Càng thấp càng tốt.",
+      "before": 0.098,
+      "after": 0.095,
+      "higher_is_better": false,
+      "technical": "MAE effort E"
+    }
+  ],
+  "accept_note": [
+    "Hệ thống chỉ cho giữ nguyên khi có thể chứng minh bằng thống kê rằng gần như không ảnh nào được giữ nguyên bị sai.",
+    "Ngay cả 2% ảnh mô hình chấm là an toàn nhất vẫn có khoảng 1/5 ảnh còn lỗi đáng kể (thường sót khoảng 3 vật).",
+    "Vì vậy hiện tại hệ thống không giữ nguyên ảnh nào: an toàn hơn là để người kiểm tra lại. Muốn bật nhánh này cần mô hình phát hiện lỗi tốt hơn nữa."
+  ],
+  "dllm_note": "Mô hình ngôn ngữ nhỏ (openjev 0,8B, tinh chỉnh LoRA) đọc bản tóm tắt dạng chữ của từng ảnh. Không kèm dự đoán của mô hình chính: yếu hơn (sót người 0,852 so với 0,887, 3.972 ảnh). Kèm dự đoán của mô hình chính ('người kiểm tra thứ hai'): gần bằng nhưng ghép thêm còn kém đi một chút (sót người −0,0015, 2.000 ảnh). Kết luận: giữ mô hình chính."
+}

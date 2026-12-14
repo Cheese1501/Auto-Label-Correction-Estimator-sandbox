@@ -1,90 +1,124 @@
-# ALCE — Auto-Label Correction Estimator
+# ALCE · Auto-Label Correction Estimator
 
-Với một ảnh BDD100K chưa có nhãn và bộ pre-label từ YOLO26s: nên **giữ nguyên** (ACCEPT), **sửa**
-(CORRECTION) hay **gán từ đầu** (MANUAL)? Hệ thống ước lượng chất lượng, số thao tác sửa từng loại
-và chi phí mô phỏng, có thể hỏi thêm mô hình đánh giá Jev, rồi tạo task CVAT theo ba nhánh.
+ALCE giúp quyết định nên làm gì với nhãn AI của một ảnh giao thông. YOLO26s (fine-tune trên
+BDD100K) vẽ khung sơ bộ, mô hình LightGBM **B5c** ước lượng khả năng nhãn có lỗi, nguy cơ sót người
+đi bộ và khối lượng chỉnh sửa, rồi một policy đã khóa chọn một trong ba cách:
 
-> Mọi thời gian/chi phí là **mô phỏng từ GT** (bảng đơn giá giả định + phân tích độ nhạy), không
-> phải thời gian người gán nhãn đo được.
+- **Giữ nguyên** (ACCEPT): chỉ khi chứng minh được rủi ro thấp;
+- **Sửa nhãn AI** (CORRECTION): kiểm tra và chỉnh trên khung YOLO;
+- **Gán từ đầu** (MANUAL): vẽ lại khi sửa không rẻ hơn.
 
-- Kế hoạch: [PROJECT_PLAN.md](PROJECT_PLAN.md) · Tiến độ: [docs/ROADMAP.md](docs/ROADMAP.md)
+Ảnh và quyết định có thể chuyển sang CVAT để gán nhãn.
 
-## Cài đặt
+Trên 3.926 ảnh calibration của BDD100K, sửa trên nhãn YOLO theo đề xuất của ALCE tốn **106,4 giây
+mô phỏng mỗi ảnh**, so với 189,5 giây khi vẽ lại từ đầu (**tiết kiệm khoảng 44%**). Khi đó không bỏ
+qua ảnh sót người nào, và hệ thống chỉ ra đúng 6/10 ảnh thật sự nên vẽ lại. B5c phát hiện ảnh sót
+hoặc nhầm người với AUROC 0,896. Nhánh Giữ nguyên hiện đang tắt: 82% ảnh có ít nhất một lỗi đáng
+kể, nên chưa chứng minh được giữ nguyên an toàn ở mức rủi ro 5%.
 
-Python ≥ 3.11.
+> Mọi thời gian là **giây mô phỏng** từ mô hình chi phí (bảng đơn giá + phân tích độ nhạy), không
+> phải thời gian đo trên người gán nhãn.
+
+## Chạy cục bộ
+
+**Yêu cầu:** Python 3.11+, Node.js 22+ và npm. CPU là đủ (Mac dùng `--device mps`, máy có GPU dùng
+`--device cuda`). Trên macOS, LightGBM cần OpenMP: `brew install libomp`.
+
+1. Lấy **gói model** từ nhóm, giải nén ở thư mục gốc của repo rồi kiểm tra.
+   [Nội dung gói và cách tạo lại](docs/MODEL_PACKAGE.md)
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate          # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+   python -m pip install -e ".[vision,api]"
+   unzip alce-model-package-B5c_context.zip
+   alce check-model-package
+   ```
+
+2. Chạy backend (FastAPI, cổng 8000):
+
+   ```bash
+   alce serve --legacy --web --device cpu
+   ```
+
+3. Mở terminal thứ hai và chạy giao diện web:
+
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+Mở [http://localhost:5173](http://localhost:5173), tải một ảnh lên (JPEG/PNG) và xem kết quả. Nếu
+máy có ảnh BDD100K (đường dẫn trong `configs/paths.yaml`, hoặc đặt `ALCE_PATH_BDD_IMAGES_TRAIN`),
+trang hiện thêm 8 ảnh mẫu. Gửi sang CVAT là tùy chọn: sao chép `.env.example` thành `.env`, điền
+thông tin CVAT, rồi chạy `alce serve --legacy --web --web-cvat`. Chi tiết giao diện ở
+[frontend/README.md](frontend/README.md).
+
+## Ảnh giao diện
+
+Ảnh nền BDD100K được ẩn trong ảnh chụp (`?redact=1`); khung nhãn và số liệu là kết quả thật của
+ứng dụng.
+
+### Phân tích một ảnh
+
+![Khung YOLO, quyết định phân luồng, lý do không giữ nguyên và các chỉ số rủi ro](docs/assets/analysis.png)
+
+### Kết quả thực nghiệm
+
+![So sánh B5 và B5c, so sánh các cách làm, kết quả judge VLM](docs/assets/results.png)
+
+### Cách hoạt động
+
+![Quy trình 5 bước, công thức chi phí và kiểm chứng chỉ số công sửa](docs/assets/how-it-works.png)
+
+## Nghiên cứu: judge VLM đọc ảnh
+
+Qwen3-VL-2B được fine-tune LoRA trên 35.785 ảnh có vẽ sẵn khung YOLO, train trên 3 máy (2 Mac M5 và
+1 laptop RTX 3050) khoảng 11 giờ. Ghép với B5c, AUROC sót/nhầm người tăng từ 0,896 lên 0,905
+(+0,008 [+0,005; +0,012], bootstrap theo ảnh trên calibration). Ở chỗ chặn Giữ nguyên, số ảnh sót
+người lọt qua giảm 96 → 83. Judge chưa có trong API (cần khoảng 4 GB bộ nhớ và 2 giây mỗi ảnh);
+adapter nằm trong gói model.
+
+## Tái lập từ đầu
+
+Kế hoạch: [PROJECT_PLAN.md](PROJECT_PLAN.md) · Tiến độ: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate    ·    Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"            # lõi: matching, simulator, LightGBM, đánh giá
 pip install -e ".[vision]"         # YOLO26s + DINOv3 (GPU)
-pip install -e ".[cvat,dashboard,api]" # CVAT SDK, Streamlit, FastAPI
-cp .env.example .env               # điền TYPESAFE_API_KEY, HF_TOKEN, thông tin CVAT
+pip install -e ".[cvat,dashboard,api]"
+alce prepare                       # manifest, GT sạch, chia tập chống rò rỉ
+alce export-yolo-dataset ; alce train-detector ; alce evaluate-detector
+alce predict-detector              # pre-label cho estimator_train/val, calibration, final_test
+alce build-targets                 # Hungarian + taxonomy + chi phí mô phỏng + effort E
+alce extract-features              # đặc trưng thủ công (+ DINOv3 cho B6/B7)
+alce extract-context-features --splits estimator_train,estimator_val,calibration
+alce train-estimator               # B4–B7, B5c_context
+alce tune-gate ; alce calibrate    # chọn ngưỡng trên estimator_val, kiểm trên calibration
+alce evaluate ; alce sensitivity
+alce export-model-package          # gói model để chia sẻ ngoài Git
 ```
 
-## Chạy theo stage
-
-```bash
-alce prepare                  # manifest, GT sạch, chia tập chống rò rỉ
-alce export-yolo-dataset
-alce train-detector           # fine-tune YOLO26s (Kaggle: kaggle/detector_finetune.ipynb)
-alce evaluate-detector
-alce predict-detector         # pre-label cho estimator_train/val, calibration, final_test
-alce build-targets            # Hungarian + taxonomy + Q + chi phí mô phỏng
-alce extract-features         # thủ công + DINOv3 (Kaggle: kaggle/predict_and_features.ipynb)
-alce train-estimator          # B4 direct, B5 operation, B6 +DINOv3 global, B7 +dense
-alce collect-jev --limit 100  # thử Jev trên 50–100 ảnh trước
-alce train-fusion             # biến thể Jev: --no-send-image (chỉ chữ), --no-include-base-scores
-alce tune-gate                # chọn ngưỡng + gate trên estimator_val, khóa policy
-alce calibrate                # CQR + cận false acceptance trên calibration
-alce evaluate                 # chạy một lần trên final_test: B0–B11, bootstrap, subgroup, risk–coverage
-alce sensitivity              # 1.000 bộ trọng số chi phí
-alce decide ; alce export-cvat --batch-id demo --limit 50
-alce cvat-round-trip          # sandbox: đưa GT lên, xuất về, so khớp
-alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
-streamlit run dashboard/app.py
-```
-
-## Demo: API + dashboard
-
-Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate`, `calibrate`):
-
-```bash
-alce serve --device cuda          # http://127.0.0.1:8000, tài liệu API ở /docs
-streamlit run dashboard/app.py    # "Kiểm tra ảnh" hoặc "Lô gán nhãn"
-```
-
-- `POST /predict` (ảnh JPEG/PNG, tùy chọn `image_id`, `cost_profile`) → JSON theo PROJECT_PLAN mục 9.3.
-- `GET /metrics?split=final_test` → báo cáo `evaluate` / `sensitivity` đã lưu.
-- Dashboard tìm API qua biến `ALCE_API_URL`. Demo không gọi Jev. Khi API chưa chạy, ảnh mẫu BDD hiện
-  kết quả tính sẵn của `alce decide` (gắn nhãn "Kết quả mẫu"). Chạy từ gốc repo để dùng giao diện
-  trong `.streamlit/config.toml`.
-
-Dashboard mở ở **Lô gán nhãn → Lô mẫu BDD100K**. Chọn một ảnh để xem chất lượng nhãn,
-công sửa dự kiến và đề xuất. Bật **Đối chiếu nhãn chuẩn** để xem số thao tác tham chiếu.
-
-Trong **Tải nhiều ảnh**, chọn nhiều ảnh JPEG/PNG và chọn **Phân luồng bằng ALCE** hoặc
-**Đối chứng · luôn kiểm tra và sửa**. Dashboard lưu ảnh và kết quả trong
-`data/uploaded_batches/`, cho tải CSV và gửi các ảnh phân tích thành công sang CVAT.
-Để thử, giữ tùy chọn **Dùng dự án thử nghiệm**. Khi xử lý xong, nhập số phút thao tác
-thực tế và kết quả duyệt để so sánh các lô đã ghi nhận.
-
-`python -m alce.pipeline <stage>` tương đương `alce <stage>`.
+`python -m alce.pipeline <lệnh>` tương đương `alce <lệnh>`. Notebook Kaggle cho các bước nặng nằm
+trong `kaggle/`. Dashboard Streamlit cũ vẫn chạy được: `streamlit run dashboard/app.py`.
 
 | Biến môi trường | Ý nghĩa | Mặc định |
 |---|---|---|
 | `ALCE_ENV` | profile trong `configs/paths.yaml` (`local`, `kaggle`, `server`) | `local` |
 | `ALCE_ROOT` | gốc để giải đường dẫn tương đối | thư mục hiện tại |
-| `ALCE_PATH_<KHÓA>` | ghi đè một đường dẫn, vd `ALCE_PATH_DETECTOR_WEIGHTS` | — |
+| `ALCE_PATH_<KHÓA>` | ghi đè một đường dẫn, vd `ALCE_PATH_MODELS`, `ALCE_PATH_BDD_IMAGES_TRAIN` | — |
 
 ## Kiểm tra
 
 ```bash
 ruff check . && ruff format --check .
 pytest -m "not slow"
+cd frontend && npm run build
 ```
 
-## License
+## Giấy phép
 
 AGPL-3.0 (do phụ thuộc Ultralytics YOLO26). DINOv3 theo DINOv3 License; BDD100K và Jev theo điều
-khoản riêng. Xem [LICENSE](LICENSE).
+khoản riêng. Model huấn luyện trên BDD100K chỉ dùng cho mục đích phi thương mại. Xem
+[LICENSE](LICENSE).
