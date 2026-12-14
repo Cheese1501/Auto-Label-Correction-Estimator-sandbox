@@ -65,7 +65,7 @@ alce workload --split S             # giờ công dự đoán của lô + khoả
 alce pilot-plan --split calibration --images 120 ; alce fit-pilot-seconds   # pilot đo giờ (docs/PILOT_PROTOCOL.md)
 alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
-alce serve --device cuda            # API nội bộ, cần .[api]; rồi: streamlit run dashboard/app.py
+alce serve --three-route --device cuda   # API 3 nhánh (B13), cần .[api]; rồi: streamlit run dashboard/app.py
 ```
 
 ## Quy tắc code
@@ -102,7 +102,7 @@ alce serve --device cuda            # API nội bộ, cần .[api]; rồi: strea
   - Biến thể đề xuất: B5c (`proposed_variant`, từ 14/12/2026; trước đó B5); B6/B7 chỉ là dòng ablation (không hơn B5, chậm hơn khoảng 4 lần, cần GPU).
   - Kiểm độ đông: `build-controlled-sets --source ground_truth` (pre-label hoàn hảo rồi làm hỏng cùng tỉ lệ): E phẳng theo số vật; tương quan E–số vật trên ảnh YOLO "tốt" phản ánh lỗi thật nhiều hơn ở ảnh đông.
   - Estimator có head `effort` (cross-entropy trên E) khi target có cột `effort`; mức dự đoán dùng `predicted_effort_level` (p_critical_miss > 0,10 hoặc thiếu → tối thiểu Medium). Policy: ACCEPT cần E dự đoán ≤ `accept.effort_maximum` (0,2), MANUAL khi E ≥ `manual_effort_minimum` (τ_manual 0,7). Hai ngưỡng này cố định, không vào lưới tune (tune theo chi phí sẽ luôn tắt τ_manual); mặc định vô cực nên policy khóa trước đó không đổi. Web: `level`/`difficulty`/`effort` lấy từ E khi có, mật độ chỉ là dự phòng (`level_source`).
-  - Ý kiến thứ hai (B8): cùng `best.pt` chạy 1280 px (`detector.yaml: second_opinion`), khung không trùng pre-label (IoU < 0,3) thành nhóm đặc trưng `second_opinion` (`features/second_opinion.py`, dùng chung trong `build_feature_frame`); `load_split_features` tự ghép `data/features_second_opinion/` nếu có. Giữ B8 chỉ khi `compare-variants` (OOF `estimator_train`, bootstrap theo nhóm) cho ít nhất một chỉ số chính tốt hơn có ý nghĩa và không chỉ số chính nào kém đi. API chưa chạy bước 1280 px. TTA lật ảnh (B9 = B8 + `flip_opinion`, `detector.yaml: flip_opinion`): cùng `best.pt` trên ảnh lật ngang 640 px, khung lật lại trước khi so; so B9 với B8 (không phải B5).
+  - Ý kiến thứ hai (B8): cùng `best.pt` chạy 1280 px (`detector.yaml: second_opinion`), khung không trùng pre-label (IoU < 0,3) thành nhóm đặc trưng `second_opinion` (`features/second_opinion.py`, dùng chung trong `build_feature_frame`); `load_split_features` tự ghép `data/features_second_opinion/` nếu có. Giữ B8 chỉ khi `compare-variants` (OOF `estimator_train`, bootstrap theo nhóm) cho ít nhất một chỉ số chính tốt hơn có ý nghĩa và không chỉ số chính nào kém đi. API (`--three-route`) tự chạy thêm hai lần YOLO (1280 px, ảnh lật) khi estimator khóa đọc nhóm `second_opinion`/`flip_opinion` (B13): khoảng 3 lần thời gian detector mỗi ảnh; `tests/test_service_opinions.py` đối chiếu với đường offline. TTA lật ảnh (B9 = B8 + `flip_opinion`, `detector.yaml: flip_opinion`): cùng `best.pt` trên ảnh lật ngang 640 px, khung lật lại trước khi so; so B9 với B8 (không phải B5).
   - `build-controlled-sets` chỉ để đánh giá offline (GT chọn ảnh và chấm); mức hỏng lồng nhau theo từng ảnh.
   - `p_bad`/`p_critical_miss` hiệu chuẩn bằng logistic (`probability_calibration`, 13/12/2026): isotonic gom p_bad thành khoảng 55 bậc, các ảnh trùng điểm làm giảm chất lượng xếp hạng (AURC 0,655 so với 0,643).
   - D-LLM (openjev 0.8B LoRA trên state card chữ): không thêm gì so với B5 khi so với đối chứng `--feature-set base` (13/12/2026); card dựng từ chính đặc trưng của B5.

@@ -393,22 +393,13 @@ def predict_second_opinion_command(
 ) -> None:
     """The same detector as a second opinion (`second`: 1280 px; `flip`: mirrored image) ->
     resumable parts in data/predictions_<group>/<split>/ (features only, never a pre-label)."""
-    from dataclasses import replace
-
-    from alce.detectors.infer import PredictionSettings, run_detector
-    from alce.features.second_opinion import OPINION_KINDS, SecondOpinionSettings
+    from alce.detectors.infer import run_detector
+    from alce.features.second_opinion import OPINION_KINDS, opinion_prediction_settings
 
     if kind not in OPINION_KINDS:
         raise typer.BadParameter(f"kind must be one of {sorted(OPINION_KINDS)}")
-    second = SecondOpinionSettings.from_configuration(kind)
+    settings, second = opinion_prediction_settings(kind)
     folder = f"predictions_{OPINION_KINDS[kind][2]}"
-    settings = replace(
-        PredictionSettings.from_configuration(),
-        image_size=second.image_size,
-        batch_size=second.batch_size,
-        store_confidence_threshold=second.store_confidence_threshold,
-        rows_per_part=second.rows_per_part,
-    )
     manifest = load_manifest()
     shard_index, shard_count = parse_shard(shard)
     for split_name in parse_splits(splits):
@@ -3477,8 +3468,10 @@ def serve(
     legacy: Annotated[
         bool,
         typer.Option(
-            help="Serve the three-route policy (ACCEPT / CORRECTION / MANUAL, locked_policy.json) "
-            "used by the web demo; without it, the binary V3 policy (binary_v3.json)."
+            "--legacy",
+            "--three-route",
+            help="Serve the three-route policy (ACCEPT = quick review / CORRECTION / MANUAL, "
+            "locked_policy.json) used by the web demo; without it, the binary V3 policy.",
         ),
     ] = False,
     public_demo: Annotated[
