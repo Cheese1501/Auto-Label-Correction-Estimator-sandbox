@@ -45,6 +45,18 @@ alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 streamlit run dashboard/app.py
 ```
 
+## Web demo 3 tuyến (React) và bản online
+
+```bash
+alce export-web-bundle                              # số liệu kiểm chứng từ calibration -> models/web_bundle/
+cd frontend && npm ci && npm run build && cd ..
+alce serve --demo --static-directory frontend/dist  # http://127.0.0.1:8000
+```
+
+Trang **Lô ảnh** (tải ảnh, hàng đợi kiểm tra, cảnh báo sót người, giờ công của lô, gửi CVAT),
+**Số liệu kiểm chứng** và **Pilot đo giờ** (bấm giờ, tải nhật ký CSV). Đưa lên Google Cloud Run:
+`docs/DEPLOY_CLOUD_RUN.md` (`deploy/Dockerfile`, `deploy/cloud_run.sh`).
+
 ## Demo: API + dashboard
 
 Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate`, `calibrate`):

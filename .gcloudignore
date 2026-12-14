@@ -1,0 +1,24 @@
+# Upload set of `gcloud builds submit` (deploy/cloud_run.sh). Unlike .gitignore, this keeps
+# deploy/artifacts/ (the model files the image needs) and drops data and research files.
+.git
+.gitignore
+**/__pycache__
+**/*.pyc
+.venv/
+venv/
+data/
+models/
+experiments/
+outputs/
+runs/
+reports/
+research_notes/
+kaggle/
+tests/**/*.py
+tests/fixtures/bdd/images/
+dashboard/
+frontend/node_modules/
+frontend/dist/
+.env
+.env.*
+**/*.parquet

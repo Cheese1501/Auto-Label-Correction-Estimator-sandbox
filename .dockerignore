@@ -1,0 +1,23 @@
+# Build context of deploy/Dockerfile: code, configs, frontend source and deploy/artifacts only.
+.git
+**/__pycache__
+**/*.pyc
+.venv
+venv
+data
+models
+experiments
+outputs
+runs
+reports
+research_notes
+kaggle
+tests/**/*.py
+tests/fixtures/bdd/images
+dashboard
+frontend/node_modules
+frontend/dist
+.env
+.env.*
+**/*.parquet
+!deploy/artifacts/**

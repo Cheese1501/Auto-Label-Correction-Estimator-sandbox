@@ -64,6 +64,7 @@ alce pilot-plan --split calibration --images 120 ; alce fit-pilot-seconds   # pi
 alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 alce serve --three-route --device cuda   # API 3 nhánh (B13), cần .[api]; rồi: streamlit run dashboard/app.py
+alce export-web-bundle ; alce serve --demo --static-directory frontend/dist   # web demo 3 tuyến (React); online: docs/DEPLOY_CLOUD_RUN.md
 ```
 
 ## Quy tắc code
@@ -133,4 +134,5 @@ alce serve --three-route --device cuda   # API 3 nhánh (B13), cần .[api]; r�
 - Trả lời bằng tiếng Việt, giải thích bằng lời thường.
 - Báo rõ khi cần người dùng làm: tải dữ liệu, chạy notebook Kaggle, tạo token/secret (không bao giờ dán token vào chat), dựng CVAT, mở PR.
 - Kaggle: mỗi người chỉ dùng tài khoản của mình.
+  - Web demo 3 tuyến (14/12/2026): `service/demo.py` (/demo: lô ảnh, hàng đợi, giờ công, CVAT, nhật ký pilot `demo_batches/pilot_log.csv`), `service/production.py` (API ở /api + `frontend/dist` ở /, mật khẩu `ALCE_DEMO_PASSWORD`), trang React `frontend/src/pages/Demo/`. Số liệu kiểm chứng chỉ từ `models/web_bundle/` (`export-web-bundle`, không bao giờ final_test). `--public` cho phép host không phải loopback (Cloud Run, `deploy/`); Jev và trang nghiên cứu `--web` vẫn chỉ loopback.
   - Hệ thống chấm rủi ro từng ảnh (14/12/2026): `evaluate` ghi `review_priority.csv` (recall ảnh bad / critical / effort High khi kiểm trước k% rủi ro nhất, so với ngẫu nhiên và B2b, bootstrap ghép cặp theo nhóm); `slice-report` (nguồn `predictions` không đọc GT, `targets` chỉ offline và không chạy trên final_test); `workload` lấy phần dư trên `calibration`, không bao giờ trên final_test, và tự kiểm độ phủ trên các lô giữ lại. Pilot: `pilot-plan` không dùng final_test; số đo chỉ vào `cost_profiles.yaml` khi trưởng nhóm duyệt.
