@@ -2340,7 +2340,8 @@ def tune_gate_command(variant: str = "", split: str = "estimator_val") -> None:
     guarantee = accept_guarantee_options(accept, load_quick_review().catch_rate)  # as calibrate
     base_policy = RoutingPolicy.from_configuration(ood_threshold=ood_policy)
     effort_cuts = tune_effort_cuts(variant, split, targets)
-    if effort_cuts is not None:  # ACCEPT only for a predicted Low level
+    if effort_cuts is not None and accept.get("effort_maximum") is not None:
+        # ACCEPT only for a predicted Low level (accept.effort_maximum null = rule off)
         base_policy = base_policy.with_changes(effort_accept_maximum=effort_cuts["low_maximum"])
     best = None
     for call_rate in call_rates:
