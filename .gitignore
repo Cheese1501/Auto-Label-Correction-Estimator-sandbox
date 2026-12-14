@@ -1,0 +1,45 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Secrets ---
+.env
+.env.*
+*.key
+kaggle.json
+
+# --- Data / weights / cache: never commit (PROJECT_PLAN §12) ---
+data/
+datasets/
+outputs/
+runs/
+mlruns/
+mlartifacts/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.safetensors
+*.zarr/
+*.parquet
+!tests/fixtures/**/*.parquet
+
+# --- Tools ---
+.claude/settings.local.json
+.ipynb_checkpoints/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
