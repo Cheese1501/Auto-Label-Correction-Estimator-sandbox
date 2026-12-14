@@ -64,7 +64,7 @@ alce pilot-plan --split calibration --images 120 ; alce fit-pilot-seconds   # pi
 alce export-cvat --batch-id demo --limit 50
 alce cvat-round-trip ; alce cvat-status --batch-id demo ; alce cvat-export --batch-id demo
 alce serve --three-route --device cuda   # API 3 nhánh (B13), cần .[api]; rồi: streamlit run dashboard/app.py
-alce export-web-bundle ; alce serve --demo --static-directory frontend/dist   # web demo 3 tuyến (React); online: docs/DEPLOY_HUGGINGFACE.md (hoặc DEPLOY_CLOUD_RUN.md)
+alce export-web-bundle ; alce serve --demo --static-directory frontend/dist   # web demo 3 tuyến (React); online: docs/DEPLOY_VM.md (máy ảo + CVAT), DEPLOY_HUGGINGFACE.md, DEPLOY_CLOUD_RUN.md
 ```
 
 ## Quy tắc code

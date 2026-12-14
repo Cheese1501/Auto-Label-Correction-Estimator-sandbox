@@ -55,7 +55,7 @@ alce serve --demo --static-directory frontend/dist  # http://127.0.0.1:8000
 
 Trang **Lô ảnh** (tải ảnh, hàng đợi kiểm tra, cảnh báo sót người, giờ công của lô, gửi CVAT),
 **Số liệu kiểm chứng** và **Pilot đo giờ** (bấm giờ, tải nhật ký CSV). Đưa lên mạng:
-`docs/DEPLOY_HUGGINGFACE.md` (Hugging Face Spaces, cần PRO) hoặc `docs/DEPLOY_CLOUD_RUN.md`
+`docs/DEPLOY_VM.md` (máy ảo Google Cloud + CVAT), `docs/DEPLOY_HUGGINGFACE.md` (Hugging Face Spaces, cần PRO) hoặc `docs/DEPLOY_CLOUD_RUN.md`
 (`deploy/Dockerfile`, `deploy/cloud_run.sh`).
 
 ## Demo: API + dashboard
