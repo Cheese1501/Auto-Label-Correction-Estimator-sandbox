@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -104,29 +104,44 @@ def build_feature_frame(
     context_ring_patches: int = 1,
     second_opinion_predictions: pd.DataFrame | None = None,
     second_opinion_settings=None,
+    opinion_predictions: Mapping[str, pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """Feature rows of some images: the one definition shared by `extract-features` and the
     serving API, so a served image gets exactly the columns the estimator was trained on.
-    With `second_opinion_predictions` (the 1280 px run), the second-opinion group is added."""
+    `opinion_predictions` maps an opinion kind (`second`: 1280 px, `flip`: mirrored image) to
+    that run's predictions and adds its feature group; `second_opinion_predictions` is the
+    same as kind `second` (with optional `second_opinion_settings`)."""
     frame = build_handcrafted_features(
         manifest_rows, predictions, prelabel_threshold, include_metadata
     )
     context_frame = build_prelabel_context_frame(manifest_rows, predictions, prelabel_threshold)
     frame = frame.merge(context_frame, on="image_id", how="left", validate="one_to_one")
+    opinions = dict(opinion_predictions or {})
     if second_opinion_predictions is not None:
+        opinions["second"] = second_opinion_predictions
+    if opinions:
         from alce.features.second_opinion import (
+            OPINION_KINDS,
             SecondOpinionSettings,
             build_second_opinion_features,
         )
 
-        second = build_second_opinion_features(
-            manifest_rows["image_id"],
-            predictions,
-            second_opinion_predictions,
-            prelabel_threshold,
-            second_opinion_settings or SecondOpinionSettings.from_configuration(),
-        )
-        frame = frame.merge(second, on="image_id", how="left", validate="one_to_one")
+        for kind in OPINION_KINDS:  # fixed order: the same columns whatever the mapping order
+            if kind not in opinions:
+                continue
+            settings = (
+                second_opinion_settings
+                if kind == "second" and second_opinion_settings is not None
+                else SecondOpinionSettings.from_configuration(kind)
+            )
+            opinion = build_second_opinion_features(
+                manifest_rows["image_id"],
+                predictions,
+                opinions[kind],
+                prelabel_threshold,
+                settings,
+            )
+            frame = frame.merge(opinion, on="image_id", how="left", validate="one_to_one")
     if dinov3_runner is not None:
         prelabels = predictions[predictions["confidence"] >= prelabel_threshold]
         dinov3_frame = dinov3_feature_frame(

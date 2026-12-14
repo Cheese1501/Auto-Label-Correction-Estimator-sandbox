@@ -50,7 +50,7 @@ streamlit run dashboard/app.py
 Sau khi đã có detector fine-tune, estimator và policy đã khóa (`tune-gate`, `calibrate`):
 
 ```bash
-alce serve --device cuda          # http://127.0.0.1:8000, tài liệu API ở /docs
+alce serve --three-route --device cuda   # http://127.0.0.1:8000, tài liệu API ở /docs; B13 chạy YOLO 3 lần/ảnh
 streamlit run dashboard/app.py    # "Kiểm tra ảnh" hoặc "Lô gán nhãn"
 ```
 

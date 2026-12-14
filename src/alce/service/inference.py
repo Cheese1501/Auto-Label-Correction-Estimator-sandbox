@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from alce.data.schema import bdd_class_name
 from alce.estimators.estimator import ImageEstimator
 from alce.estimators.uncertainty import ConformalInterval
 from alce.features.extract import build_feature_frame
+from alce.features.second_opinion import OPINION_KIND_BY_GROUP
 from alce.routing.binary import EXPERIMENT_VERSION, BinaryRoutingPolicy, uncertainty_status
 from alce.routing.decide import build_decisions, final_estimates
 from alce.routing.policy import RoutingPolicy, locked_routing_policy
@@ -37,6 +38,15 @@ DINOV3_GROUPS = ("dinov3_global", "dinov3_dense")
 
 # detector(image paths, image ids) -> one prediction-rows frame per image
 Detector = Callable[[Sequence[Path], Sequence[str]], list[pd.DataFrame]]
+
+
+def opinion_kinds_of(estimator: ImageEstimator) -> list[str]:
+    """Opinion kinds (`second`, `flip`) whose feature groups the estimator reads."""
+    return [
+        OPINION_KIND_BY_GROUP[group]
+        for group in OPINION_KIND_BY_GROUP
+        if group in estimator.feature_groups
+    ]
 
 
 @dataclass(frozen=True)
@@ -77,9 +87,16 @@ class InferenceEngine:
         dinov3_runner: Callable | None = None,
         cost_profile_loader: Callable[[str], CostProfile] = load_cost_profile,
         density_scale: float | None = None,
+        opinion_detectors: Mapping[str, Detector] | None = None,
     ):
         if any(group in estimator.feature_groups for group in DINOV3_GROUPS) and not dinov3_runner:
             raise ValueError("the locked estimator uses DINOv3 features: a runner is required")
+        opinion_detectors = dict(opinion_detectors or {})
+        missing = sorted(set(opinion_kinds_of(estimator)) - set(opinion_detectors))
+        if missing:
+            raise ValueError(
+                f"the locked estimator uses opinion features {missing}: a detector is required"
+            )
         self.detector = detector
         self.estimator = estimator
         self.policy = policy
@@ -89,6 +106,10 @@ class InferenceEngine:
         self.dinov3_runner = dinov3_runner
         self.cost_profile_loader = cost_profile_loader
         self.density_scale = density_scale
+        # only the runs the estimator reads (B13: 1280 px + mirrored image), in a fixed order
+        self.opinion_detectors = {
+            kind: opinion_detectors[kind] for kind in opinion_kinds_of(estimator)
+        }
         self._lock = threading.Lock()  # one image at a time on the shared GPU models
 
     @classmethod
@@ -98,8 +119,11 @@ class InferenceEngine:
         detector: Detector | None = None,
         dinov3_runner: Callable | None = None,
         legacy: bool = False,
+        opinion_detectors: Mapping[str, Detector] | None = None,
     ) -> InferenceEngine:
-        """Load the locked artifacts from configs/paths.yaml locations."""
+        """Load the locked artifacts from configs/paths.yaml locations. When the locked estimator
+        reads second-opinion groups, the same fine-tuned detector is also run with each opinion's
+        settings (`detector.yaml`: second_opinion 1280 px, flip_opinion mirrored image)."""
         from alce.configuration import resolve_path
 
         locked_path = (
@@ -135,6 +159,19 @@ class InferenceEngine:
                 device=yolo_device_of(device),
             )
             detector, detector_version = yolo, yolo.detector_version
+        opinion_detectors = dict(opinion_detectors or {})
+        for kind in opinion_kinds_of(estimator):
+            if kind not in opinion_detectors:
+                from alce.detectors.infer import YoloDetector
+                from alce.features.second_opinion import opinion_prediction_settings
+
+                prediction_settings, opinion = opinion_prediction_settings(kind)
+                opinion_detectors[kind] = YoloDetector(
+                    resolve_path("detector_weights"),
+                    prediction_settings,
+                    device=yolo_device_of(device),
+                    horizontal_flip=opinion.horizontal_flip,
+                )
         if dinov3_runner is None and any(
             group in estimator.feature_groups for group in DINOV3_GROUPS
         ):
@@ -153,6 +190,7 @@ class InferenceEngine:
             ),
             dinov3_runner=dinov3_runner,
             density_scale=None if legacy else locked["density"]["scale"],
+            opinion_detectors=opinion_detectors,
         )
 
     def predict(
@@ -165,6 +203,11 @@ class InferenceEngine:
             start = time.perf_counter()
             predictions = self.detector([Path(image_path)], [image_id])[0]
             timings["detector_ms"] = (time.perf_counter() - start) * 1000
+            opinions = {}
+            for kind, opinion_detector in self.opinion_detectors.items():
+                start = time.perf_counter()
+                opinions[kind] = opinion_detector([Path(image_path)], [image_id])[0]
+                timings[f"{kind}_opinion_ms"] = (time.perf_counter() - start) * 1000
             with Image.open(image_path) as image:
                 width, height = image.size
             manifest_row = pd.DataFrame(
@@ -190,6 +233,7 @@ class InferenceEngine:
                 self.settings.dinov3_batch_size,
                 self.settings.with_dense,
                 self.settings.context_ring_patches,
+                opinion_predictions=opinions,
             )
             timings["features_ms"] = (time.perf_counter() - start) * 1000
             start = time.perf_counter()

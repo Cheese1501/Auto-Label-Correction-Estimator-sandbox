@@ -36,6 +36,8 @@ OPINION_KINDS = {
     "flip": ("flip_opinion", "flip_opinion", "flip_opinion"),
 }
 BOX_COLUMNS = ["x1", "y1", "x2", "y2"]
+# feature group -> opinion kind (the serving API runs one detector per group the estimator uses)
+OPINION_KIND_BY_GROUP = {group: kind for kind, (_, group, _) in OPINION_KINDS.items()}
 CLASS_GROUPS = {
     "person": ("pedestrian", "rider"),
     "vehicle": ("car", "truck", "bus", "train"),
@@ -86,6 +88,25 @@ class SecondOpinionSettings:
             confidence_levels=tuple(float(level) for level in values["confidence_levels"]),
             small_box_side_maximum=float(values["small_box_side_maximum"]),
         )
+
+
+def opinion_prediction_settings(kind: str):
+    """(detector settings, feature settings) of one opinion kind: the locked prediction settings
+    with the opinion's input size, batch size and store threshold. Shared by
+    `predict-second-opinion` and the serving API, so both run the detector the same way."""
+    from dataclasses import replace
+
+    from alce.detectors.infer import PredictionSettings
+
+    opinion = SecondOpinionSettings.from_configuration(kind)
+    prediction = replace(
+        PredictionSettings.from_configuration(),
+        image_size=opinion.image_size,
+        batch_size=opinion.batch_size,
+        store_confidence_threshold=opinion.store_confidence_threshold,
+        rows_per_part=opinion.rows_per_part,
+    )
+    return prediction, opinion
 
 
 def _level_name(level: float) -> str:
