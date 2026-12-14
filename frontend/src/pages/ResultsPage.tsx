@@ -71,7 +71,7 @@ export default function ResultsPage() {
 
         <div className="two-col-notes">
           <Card
-            title="Vì sao nhánh Giữ nguyên (ACCEPT) đang tắt?"
+            title={resultsData.accept_title}
             aside={<ShieldAlert size={16} className="tone-icon-amber" aria-hidden="true" />}
           >
             <ul className="bullet-list card-pad">
@@ -109,7 +109,7 @@ export default function ResultsPage() {
                   <th>Cách làm</th>
                   <th>Giây mô phỏng / ảnh</th>
                   <th>Tiết kiệm</th>
-                  <th>Giữ nguyên</th>
+                  <th>Duyệt nhanh</th>
                   <th>Sửa nhãn</th>
                   <th>Gán từ đầu</th>
                   <th>Rủi ro &amp; nhận xét</th>

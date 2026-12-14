@@ -46,7 +46,7 @@ const PIPELINE_STEPS = [
   {
     step: '04',
     title: 'Chính sách phân luồng 3 nhánh',
-    detail: 'Chọn Giữ nguyên (khi đủ an toàn và được bật), Sửa nhãn AI hoặc Gán từ đầu theo ngưỡng đã khóa.',
+    detail: 'Chọn Duyệt nhanh (khi đủ an toàn và giới hạn lỗi lô 2% được kiểm), Sửa nhãn AI hoặc Gán từ đầu theo ngưỡng đã khóa.',
     icon: GitBranch,
   },
   {
@@ -120,7 +120,7 @@ export default function HowItWorksPage() {
       <PageHeader
         eyebrow="Kiến trúc & cơ sở phương pháp"
         title="Cách hoạt động"
-        subtitle="Từ một ảnh đường phố tới quyết định Giữ nguyên / Sửa nhãn AI / Gán từ đầu, cùng công thức chi phí mô phỏng và kiểm chứng chỉ số công sửa E."
+        subtitle="Từ một ảnh đường phố tới quyết định Duyệt nhanh / Sửa nhãn AI / Gán từ đầu, cùng công thức chi phí mô phỏng và kiểm chứng chỉ số công sửa E."
       />
 
       <section className="section-block" aria-labelledby="section-pipeline">

@@ -101,7 +101,7 @@ function DecisionCard({
         <div className="why-not-accept">
           <div className="why-not-accept-head">
             <ShieldAlert size={15} aria-hidden="true" />
-            <strong>Vì sao không giữ nguyên</strong>
+            <strong>Vì sao không duyệt nhanh</strong>
           </div>
           <ul>
             {blockReasons.map(item => (
@@ -164,11 +164,11 @@ function RiskAndEffortMeters({
           <span
             className="meter-marker"
             style={{ left: `${Math.max(1, policy.bad_probability_maximum * 100)}%` }}
-            title={`Ngưỡng giữ nguyên: ${formatPercent(policy.bad_probability_maximum, 0)}`}
+            title={`Ngưỡng duyệt nhanh: ${formatPercent(policy.bad_probability_maximum, 0)}`}
           />
         </div>
         <p className="meter-caption">
-          Xác suất ảnh có ít nhất một lỗi đáng kể cần sửa. Ngưỡng giữ nguyên cho phép tối đa{' '}
+          Xác suất ảnh có ít nhất một lỗi đáng kể cần sửa. Ngưỡng duyệt nhanh cho phép tối đa{' '}
           <strong>{formatPercent(policy.bad_probability_maximum, 0)}</strong>.
         </p>
       </div>
@@ -179,7 +179,7 @@ function RiskAndEffortMeters({
           <Badge tone={critExceeds ? 'red' : 'green'}>
             {isFiniteNumber(pCrit)
               ? critExceeds
-                ? `Chặn giữ nguyên (>${formatPercent(policy.critical_miss_probability_maximum, 0)})`
+                ? `Chặn duyệt nhanh (>${formatPercent(policy.critical_miss_probability_maximum, 0)})`
                 : `Dưới ngưỡng ${formatPercent(policy.critical_miss_probability_maximum, 0)}`
               : 'Chưa có'}
           </Badge>
@@ -196,7 +196,7 @@ function RiskAndEffortMeters({
           <span
             className="meter-marker meter-marker-strong"
             style={{ left: `${critMarkerPct}%` }}
-            title={`Ngưỡng chặn Giữ nguyên: ${formatPercent(policy.critical_miss_probability_maximum, 0)}`}
+            title={`Ngưỡng chặn Duyệt nhanh: ${formatPercent(policy.critical_miss_probability_maximum, 0)}`}
           />
         </div>
         <div className="meter-axis">
@@ -860,7 +860,7 @@ export default function AnalyzePage() {
       <PageHeader
         eyebrow="Phân luồng 3 nhánh · YOLO26s + LightGBM B5c"
         title="Phân tích ảnh"
-        subtitle="Tải lên một ảnh giao thông để YOLO vẽ nhãn sơ bộ, mô hình B5c ước lượng rủi ro, công sửa và chọn giữa Giữ nguyên, Sửa nhãn AI hoặc Gán từ đầu."
+        subtitle="Tải lên một ảnh giao thông để YOLO vẽ nhãn sơ bộ, mô hình B5c ước lượng rủi ro, công sửa và chọn giữa Duyệt nhanh, Sửa nhãn AI hoặc Gán từ đầu."
         action={
           <>
             <input

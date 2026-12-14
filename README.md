@@ -4,17 +4,22 @@ ALCE giúp quyết định nên làm gì với nhãn AI của một ảnh giao t
 BDD100K) vẽ khung sơ bộ, mô hình LightGBM **B5c** ước lượng khả năng nhãn có lỗi, nguy cơ sót người
 đi bộ và khối lượng chỉnh sửa, rồi một policy đã khóa chọn một trong ba cách:
 
-- **Giữ nguyên** (ACCEPT): chỉ khi chứng minh được rủi ro thấp;
+- **Duyệt nhanh** (ACCEPT): người gán nhãn liếc ảnh và khung YOLO rồi xác nhận, chỉ khi rủi ro thấp
+  và giới hạn lỗi lọt qua của cả lô được kiểm;
 - **Sửa nhãn AI** (CORRECTION): kiểm tra và chỉnh trên khung YOLO;
 - **Gán từ đầu** (MANUAL): vẽ lại khi sửa không rẻ hơn.
 
 Ảnh và quyết định có thể chuyển sang CVAT để gán nhãn.
 
-Trên 3.926 ảnh calibration của BDD100K, sửa trên nhãn YOLO theo đề xuất của ALCE tốn **106,4 giây
-mô phỏng mỗi ảnh**, so với 189,5 giây khi vẽ lại từ đầu (**tiết kiệm khoảng 44%**). Khi đó không bỏ
-qua ảnh sót người nào, và hệ thống chỉ ra đúng 6/10 ảnh thật sự nên vẽ lại. B5c phát hiện ảnh sót
-hoặc nhầm người với AUROC 0,896. Nhánh Giữ nguyên hiện đang tắt: 82% ảnh có ít nhất một lỗi đáng
-kể, nên chưa chứng minh được giữ nguyên an toàn ở mức rủi ro 5%.
+Trên 3.926 ảnh calibration của BDD100K, ALCE tốn **102,1 giây mô phỏng mỗi ảnh**: rẻ hơn 3,9%
+[3,3; 4,6] so với luôn sửa nhãn YOLO (106,3 giây) và 46% so với vẽ lại từ đầu (189,5 giây). Hệ thống
+duyệt nhanh 12,8% số ảnh. Tỉ lệ ảnh còn lỗi nặng hoặc sót người sau duyệt nhanh là 1,4% cả lô (cận
+trên 95% là 1,7%, giới hạn 2%). Lỗi nhẹ (vật nhỏ, bị che, khung lệch ít, nhầm car/truck) không tính:
+khoảng 5,7% số thao tác sửa của lô bị bỏ lại ở các ảnh duyệt nhanh. B5c phát hiện ảnh sót hoặc nhầm
+người với AUROC 0,896. Protocol duyệt nhanh chưa chạy trên final_test.
+
+Duyệt nhanh tốn 3 giây + 0,5 giây mỗi khung và bắt được 30% lỗi: đây là giả định (dẫn chứng trong
+`configs/cost_profiles.yaml`), chờ pilot đo thật.
 
 > Mọi thời gian là **giây mô phỏng** từ mô hình chi phí (bảng đơn giá + phân tích độ nhạy), không
 > phải thời gian đo trên người gán nhãn.
@@ -31,7 +36,7 @@ kể, nên chưa chứng minh được giữ nguyên an toàn ở mức rủi ro
    python -m venv .venv
    source .venv/bin/activate          # Windows PowerShell: .\.venv\Scripts\Activate.ps1
    python -m pip install -e ".[vision,api]"
-   unzip alce-model-package-B5c_context.zip
+   unzip alce-model-package-B5c_context-quick-review.zip
    alce check-model-package
    ```
 
@@ -53,7 +58,8 @@ Mở [http://localhost:5173](http://localhost:5173), tải một ảnh lên (JPE
 máy có ảnh BDD100K (đường dẫn trong `configs/paths.yaml`, hoặc đặt `ALCE_PATH_BDD_IMAGES_TRAIN`),
 trang hiện thêm 8 ảnh mẫu. Gửi sang CVAT là tùy chọn: sao chép `.env.example` thành `.env`, điền
 thông tin CVAT, rồi chạy `alce serve --legacy --web --web-cvat`. Chi tiết giao diện ở
-[frontend/README.md](frontend/README.md).
+[frontend/README.md](frontend/README.md). Nối API vào một web khác:
+[docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## Ảnh giao diện
 
@@ -76,9 +82,10 @@ thông tin CVAT, rồi chạy `alce serve --legacy --web --web-cvat`. Chi tiết
 
 Qwen3-VL-2B được fine-tune LoRA trên 35.785 ảnh có vẽ sẵn khung YOLO, train trên 3 máy (2 Mac M5 và
 1 laptop RTX 3050) khoảng 11 giờ. Ghép với B5c, AUROC sót/nhầm người tăng từ 0,896 lên 0,905
-(+0,008 [+0,005; +0,012], bootstrap theo ảnh trên calibration). Ở chỗ chặn Giữ nguyên, số ảnh sót
-người lọt qua giảm 96 → 83. Judge chưa có trong API (cần khoảng 4 GB bộ nhớ và 2 giây mỗi ảnh);
-adapter nằm trong gói model.
+(+0,008 [+0,005; +0,012], bootstrap theo ảnh trên calibration). Với protocol duyệt nhanh, ghép judge
+vào B5c đổi chi phí −0,14 s/ảnh [−0,40; +0,12] và số ảnh sót người được duyệt nhanh 15 → 13 (khoảng
+chứa 0), nên judge chưa vào hệ thống chính. Judge chưa có trong API (cần khoảng 4 GB bộ nhớ và 2 giây
+mỗi ảnh); adapter nằm trong gói model.
 
 ## Tái lập từ đầu
 

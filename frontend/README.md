@@ -1,10 +1,10 @@
 # ALCE Web Demo
 
-Giao diện React tiếng Việt minh họa hệ thống phân luồng 3 nhánh (**Giữ nguyên nhãn AI / Sửa nhãn AI / Gán từ đầu**) cho khung nhãn sơ bộ YOLO26s trên ảnh giao thông BDD100K, sử dụng mô hình ước lượng LightGBM **B5c**.
+Giao diện React tiếng Việt minh họa hệ thống phân luồng 3 nhánh (**Duyệt nhanh nhãn AI / Sửa nhãn AI / Gán từ đầu**) cho khung nhãn sơ bộ YOLO26s trên ảnh giao thông BDD100K, sử dụng mô hình ước lượng LightGBM **B5c**.
 
 ## Các trang trong ứng dụng
 
-1. **Phân tích ảnh (`/`)**: Kéo thả hoặc tải lên ảnh JPEG/PNG (tối đa 25 MB), hoặc chọn ảnh mẫu BDD100K (nếu máy chủ có sẵn). Hiển thị ảnh kèm khung nhãn sơ bộ YOLO, quyết định phân luồng 3 nhánh, lý do chưa giữ nguyên (theo các ngưỡng kiểm định của chính sách đã khóa), 3 thước đo (`p_bad`, `p_critical_miss`, khối lượng chỉnh sửa `E`), so sánh thời gian mô phỏng kèm khoảng 90%, số thao tác sửa dự kiến, nút chuyển sang CVAT (khi máy chủ có cấu hình) và phần chi tiết kỹ thuật.
+1. **Phân tích ảnh (`/`)**: Kéo thả hoặc tải lên ảnh JPEG/PNG (tối đa 25 MB), hoặc chọn ảnh mẫu BDD100K (nếu máy chủ có sẵn). Hiển thị ảnh kèm khung nhãn sơ bộ YOLO, quyết định phân luồng 3 nhánh, lý do chưa duyệt nhanh (theo các ngưỡng kiểm định của chính sách đã khóa), 3 thước đo (`p_bad`, `p_critical_miss`, khối lượng chỉnh sửa `E`), so sánh thời gian mô phỏng kèm khoảng 90%, số thao tác sửa dự kiến, nút chuyển sang CVAT (khi máy chủ có cấu hình) và phần chi tiết kỹ thuật.
 2. **Kết quả (`/results`)**: Trình bày số liệu nghiên cứu tĩnh (không cần backend): so sánh chỉ số `B5 → B5c`, bảng so sánh các quy trình làm việc (giây mô phỏng), độ chính xác dự tính và kết quả thử nghiệm mô hình ngôn ngữ–hình ảnh kiểm tra thứ hai (VLM Judge).
 3. **Cách hoạt động (`/how-it-works`)**: Mô tả quy trình 5 bước, công thức chi phí và bảng đơn giá thời gian mô phỏng (`base_v1` và `literature_v2`), kiểm chứng công thức công sửa `E` mới, biểu đồ thí nghiệm làm hỏng dần nhãn chuẩn (0–100%), độ độc lập với độ đông ảnh và danh sách tiêu chí nghiệm thu.
 

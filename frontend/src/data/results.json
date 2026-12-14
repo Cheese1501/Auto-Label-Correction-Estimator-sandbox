@@ -51,9 +51,11 @@
     }
   ],
   "accept_note": [
-    "Hệ thống chỉ cho giữ nguyên khi có thể chứng minh bằng thống kê rằng gần như không ảnh nào được giữ nguyên bị sai.",
-    "Ngay cả 2% ảnh mô hình chấm là an toàn nhất vẫn có khoảng 1/5 ảnh còn lỗi đáng kể (thường sót khoảng 3 vật).",
-    "Vì vậy hệ thống không giữ nguyên ảnh nào, trên cả calibration và final_test: an toàn hơn là để người kiểm tra lại. Muốn bật nhánh này cần mô hình phát hiện lỗi tốt hơn nữa."
+    "ACCEPT là duyệt nhanh: người gán nhãn liếc ảnh cùng khung YOLO rồi xác nhận, hoặc chuyển sang sửa nếu thấy lỗi.",
+    "Chỉ duyệt nhanh khi xác suất lỗi nặng thấp (p_bad ≤ 0,30), nguy cơ sót người ≤ 10% và công sửa dự đoán ở mức Low.",
+    "Ngưỡng được giữ chỉ khi trên calibration, cận trên 95% của tỉ lệ ảnh còn lỗi nặng sau duyệt nhanh ≤ 2% cả lô (đo được 1,4%, cận trên 1,7%).",
+    "Kết quả: duyệt nhanh 12,8% ảnh, tiết kiệm 3,9% so với luôn sửa. Các số B5 → B5c bên trên là final_test với định nghĩa lỗi cũ; số duyệt nhanh là calibration."
   ],
-  "dllm_note": "Mô hình ngôn ngữ nhỏ (openjev 0,8B, tinh chỉnh LoRA) đọc bản tóm tắt dạng chữ của từng ảnh. Không kèm dự đoán của mô hình chính: yếu hơn (sót người 0,852 so với 0,887, 3.972 ảnh). Kèm dự đoán của mô hình chính ('người kiểm tra thứ hai'): gần bằng nhưng ghép thêm còn kém đi một chút (sót người −0,0015, 2.000 ảnh). Kết luận: giữ mô hình chính."
+  "dllm_note": "Mô hình ngôn ngữ nhỏ (openjev 0,8B, tinh chỉnh LoRA) đọc bản tóm tắt dạng chữ của từng ảnh. Không kèm dự đoán của mô hình chính: yếu hơn (sót người 0,852 so với 0,887, 3.972 ảnh). Kèm dự đoán của mô hình chính ('người kiểm tra thứ hai'): gần bằng nhưng ghép thêm còn kém đi một chút (sót người −0,0015, 2.000 ảnh). Kết luận: giữ mô hình chính.",
+  "accept_title": "Nhánh Duyệt nhanh (ACCEPT) được bật thế nào?"
 }

@@ -52,10 +52,10 @@ export interface RouteMeta {
 
 export const ROUTE_META: Record<RouteDecision, RouteMeta> = {
   ACCEPT: {
-    title: 'Giữ nguyên nhãn AI',
-    shortLabel: 'Giữ nguyên',
+    title: 'Duyệt nhanh nhãn AI',
+    shortLabel: 'Duyệt nhanh',
     tone: 'green',
-    summary: 'Dùng thẳng các khung do YOLO vẽ mà không cần người mở ra sửa lại.',
+    summary: 'Người gán nhãn liếc nhanh ảnh cùng khung YOLO rồi xác nhận, hoặc chuyển sang sửa nếu thấy lỗi.',
   },
   CORRECTION: {
     title: 'Sửa nhãn AI',
@@ -74,7 +74,7 @@ export const ROUTE_META: Record<RouteDecision, RouteMeta> = {
 export function explainReason(reason: string | null | undefined, route: RouteDecision): string {
   switch (reason) {
     case 'LOW_PREDICTED_RISK':
-      return 'Nguy cơ sai sót và công chỉnh sửa đều ở mức rất thấp, đạt chuẩn để giữ nguyên nhãn AI.'
+      return 'Nguy cơ sai sót và công chỉnh sửa đều ở mức rất thấp, đủ an toàn để chỉ cần duyệt nhanh.'
     case 'POSITIVE_EXPECTED_SAVING':
       return 'Kiểm tra và chỉnh sửa trên nhãn AI dự kiến tốn ít thời gian hơn so với vẽ lại từ đầu.'
     case 'MANUAL_NOT_MORE_EXPENSIVE':
@@ -82,7 +82,7 @@ export function explainReason(reason: string | null | undefined, route: RouteDec
     case 'HIGH_PREDICTED_EFFORT':
       return 'Khối lượng chỉnh sửa dự đoán quá cao (từ 0,70 trở lên), nên vẽ lại từ đầu gọn và an toàn hơn.'
     default:
-      if (route === 'ACCEPT') return 'Nhãn AI đạt ngưỡng an toàn để giữ nguyên theo chính sách hiện hành.'
+      if (route === 'ACCEPT') return 'Nhãn AI đạt ngưỡng an toàn để chỉ cần duyệt nhanh theo chính sách đã khóa.'
       if (route === 'CORRECTION') return 'Dự kiến giữ lại khung AI rồi chỉnh sửa sẽ tiết kiệm công hơn.'
       return 'Hệ thống đề xuất vẽ lại nhãn từ đầu cho ảnh này.'
   }
@@ -116,9 +116,9 @@ export function getAcceptBlockReasons(
   if (!policy.accept_enabled) {
     reasons.push({
       key: 'calibration-disabled',
-      title: 'Nhánh Giữ nguyên đang tắt theo kiểm định hiệu chuẩn',
+      title: 'Nhánh Duyệt nhanh đang tắt theo kiểm định hiệu chuẩn',
       detail:
-        'Trên tập kiểm định BDD100K, 82% ảnh có ít nhất một lỗi đáng kể nên kiểm định an toàn đã khóa nhánh Giữ nguyên (accept_enabled = false).',
+        'Kiểm định trên calibration chưa chứng minh được giới hạn lỗi lọt qua của nhánh Duyệt nhanh (accept_enabled = false).',
     })
   }
 
@@ -129,7 +129,7 @@ export function getAcceptBlockReasons(
     reasons.push({
       key: 'critical-miss',
       title: 'Nguy cơ sót hoặc nhầm người vượt ngưỡng chặn',
-      detail: `Dự đoán ${formatPercent(prediction.p_critical_miss)} vượt mức tối đa ${formatPercent(policy.critical_miss_probability_maximum, 0)} cho phép giữ nguyên.`,
+      detail: `Dự đoán ${formatPercent(prediction.p_critical_miss)} vượt mức tối đa ${formatPercent(policy.critical_miss_probability_maximum, 0)} cho phép duyệt nhanh.`,
     })
   }
 
@@ -137,7 +137,7 @@ export function getAcceptBlockReasons(
     reasons.push({
       key: 'p-bad',
       title: 'Khả năng nhãn có lỗi đáng kể vượt ngưỡng cho phép',
-      detail: `Dự đoán ${formatPercent(prediction.p_bad)} vượt giới hạn ${formatPercent(policy.bad_probability_maximum, 0)} của nhánh Giữ nguyên.`,
+      detail: `Dự đoán ${formatPercent(prediction.p_bad)} vượt giới hạn ${formatPercent(policy.bad_probability_maximum, 0)} của nhánh Duyệt nhanh.`,
     })
   }
 
@@ -148,7 +148,7 @@ export function getAcceptBlockReasons(
     reasons.push({
       key: 'effort',
       title: 'Khối lượng chỉnh sửa vượt ngưỡng mức Ít',
-      detail: `Chỉ số công sửa E = ${formatNumber(prediction.effort_index, 2)} cao hơn mức tối đa ${formatNumber(policy.effort_accept_maximum, 2)} để giữ nguyên.`,
+      detail: `Chỉ số công sửa E = ${formatNumber(prediction.effort_index, 2)} cao hơn mức tối đa ${formatNumber(policy.effort_accept_maximum, 2)} để duyệt nhanh.`,
     })
   }
 

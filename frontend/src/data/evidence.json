@@ -82,9 +82,9 @@
       "plain": "Bỏ hết khung YOLO, tự vẽ từng vật."
     },
     {
-      "title": "Giữ nguyên sai thì bị phạt",
+      "title": "Duyệt nhanh bỏ sót lỗi thì bị phạt",
       "formula": "C_giữ = 0 nếu nhãn đúng; nếu nhãn có lỗi thì phải sửa sau: 2 × min(C_sửa, C_vẽ)",
-      "plain": "Giữ nguyên một ảnh lỗi tốn gấp đôi vì phải tìm lại và sửa sau."
+      "plain": "Lỗi nặng lọt qua duyệt nhanh tốn gấp đôi vì phải tìm lại và sửa sau."
     },
     {
       "title": "Mức công sửa E (0 đến 1)",
@@ -133,11 +133,11 @@
     ]
   },
   "workflows": {
-    "title": "So sánh các cách làm trên 10.000 ảnh final_test (giây mô phỏng mỗi ảnh)",
+    "title": "So sánh các cách làm trên 3.926 ảnh calibration (giây mô phỏng mỗi ảnh, protocol duyệt nhanh 14/12)",
     "rows": [
       {
         "name": "Luôn vẽ lại từ đầu",
-        "seconds": 190.5,
+        "seconds": 189.5,
         "saving": "0%",
         "accept": "0%",
         "correction": "0%",
@@ -145,57 +145,58 @@
         "risk": "Không rủi ro, nhưng chậm nhất"
       },
       {
-        "name": "Luôn giữ nguyên nhãn YOLO",
-        "seconds": 194.7,
-        "saving": "−2,2%",
+        "name": "Luôn duyệt nhanh nhãn YOLO",
+        "seconds": 122.7,
+        "saving": "35,2%",
         "accept": "100%",
         "correction": "0%",
         "manual": "0%",
-        "risk": "82,2% ảnh giữ nguyên bị lỗi; 2.328 ảnh sót người bị bỏ qua"
+        "risk": "54% ảnh duyệt nhanh còn lỗi nặng; 912 ảnh sót người"
       },
       {
         "name": "Luôn sửa nhãn YOLO",
-        "seconds": 106.9,
+        "seconds": 106.3,
         "saving": "43,9%",
         "accept": "0%",
         "correction": "100%",
         "manual": "0%",
-        "risk": "Không bỏ sót, nhưng không biết ảnh nào nặng"
+        "risk": "Không bỏ sót, nhưng không biết ảnh nào nhẹ"
       },
       {
-        "name": "Theo độ tự tin của YOLO",
-        "seconds": 106.9,
-        "saving": "43,9%",
-        "accept": "0%",
-        "correction": "99,8%",
-        "manual": "0,2%",
-        "risk": "Gần như luôn sửa"
+        "name": "Theo độ tự tin của YOLO (hiệu chuẩn theo lớp)",
+        "seconds": 105.6,
+        "saving": "44,3%",
+        "accept": "4,8%",
+        "correction": "95,1%",
+        "manual": "0,1%",
+        "risk": "Ít ảnh được duyệt nhanh; 27,5% trong số đó còn lỗi nặng"
       },
       {
         "name": "Hệ thống của nhóm (B5c)",
-        "seconds": 107.0,
-        "saving": "43,8%",
-        "accept": "0%",
-        "correction": "99,3%",
-        "manual": "0,7%",
-        "risk": "0 ảnh sót người bị bỏ qua; tìm đúng 11/21 ảnh thật sự nên vẽ lại",
+        "seconds": 102.1,
+        "saving": "46,1%",
+        "accept": "12,8%",
+        "correction": "86,2%",
+        "manual": "1,0%",
+        "risk": "Lỗi nặng lọt qua 1,4% ảnh cả lô (cận trên 1,7% ≤ 2%); 15 ảnh sót người được duyệt nhanh",
         "highlight": true
       },
       {
         "name": "Lý tưởng (biết trước nhãn chuẩn)",
-        "seconds": 97.3,
-        "saving": "48,9%",
-        "accept": "17,8%",
-        "correction": "82,0%",
-        "manual": "0,2%",
+        "seconds": 70.4,
+        "saving": "62,9%",
+        "accept": "46,1%",
+        "correction": "53,8%",
+        "manual": "0,1%",
         "risk": "Không làm được thực tế; là giới hạn trên"
       }
     ],
     "takeaways": [
-      "Dùng nhãn YOLO rồi sửa tiết kiệm khoảng 44% thời gian so với vẽ từ đầu (190,5 → 107,0 giây mỗi ảnh).",
-      "Giữ nguyên nhãn YOLO không kiểm tra là nguy hiểm: 82,2% ảnh có lỗi và 2.328 ảnh sót người.",
-      "Hệ thống B5c ngang “luôn sửa” (107,0 so với 106,9 giây): 62 ảnh bị đưa sang vẽ lại trong khi chỉ cần sửa. Khoảng cách tới mức lý tưởng (9,7 giây mỗi ảnh) gần như nằm hết ở 17,8% ảnh đáng giữ nguyên; nhánh này chưa bật vì chưa chứng minh được an toàn.",
-      "Giá trị chính của hệ thống hiện tại: dự tính đúng khối lượng và thời gian của từng ảnh và từng lô, cảnh báo ảnh có nguy cơ sót người, và chỉ ra ảnh nên vẽ lại."
+      "Nhánh ACCEPT nay là duyệt nhanh: người gán nhãn liếc ảnh và các khung (3 giây + 0,5 giây mỗi khung, giả định) và bắt được 30% lỗi (giả định, chờ pilot đo).",
+      "B5c tiết kiệm 3,9% [3,3; 4,6] so với luôn sửa (102,1 so với 106,3 giây), duyệt nhanh 12,8% ảnh. Ngưỡng chọn trên estimator_val, giới hạn lô kiểm trên calibration.",
+      "Giới hạn lô: cận trên 95% của tỉ lệ ảnh còn lỗi nặng hoặc sót người sau duyệt nhanh phải ≤ 2% cả lô. Lỗi nhẹ (vật nhỏ, bị che, IoU 0,5–0,7, nhầm car/truck) không tính: 95% ảnh duyệt nhanh còn lỗi nhẹ, khoảng 5,7% số thao tác sửa của cả lô bị bỏ lại.",
+      "Duyệt nhanh chỉ nhận ảnh có mức công sửa dự đoán Low. Bỏ luật này tiết kiệm 5,7% nhưng bỏ lại 7,7% thao tác sửa.",
+      "Số liệu đo trên calibration; protocol duyệt nhanh chưa chạy trên final_test."
     ]
   },
   "limits": [
