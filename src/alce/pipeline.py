@@ -2966,6 +2966,64 @@ def cvat_export_command(
             typer.echo(f"{name}: {output}")
 
 
+@app.command("export-model-package")
+def export_model_package_command(
+    output: Annotated[str, typer.Option(help="zip to write; empty = outputs/<name>.zip")] = "",
+    judge_directory: Annotated[
+        str, typer.Option(help="fine-tuned VLM judge run folder to include (adapter + run.json)")
+    ] = "",
+) -> None:
+    """Zip the locked serving artifacts (detector weights, locked policy and its estimator,
+    optionally a VLM judge adapter) with a SHA-256 manifest, to share outside Git. Reads the
+    models folder of configs/paths.yaml (ALCE_PATH_MODELS to pick another)."""
+    import subprocess
+
+    from alce.service.model_package import serving_package_entries, write_model_package
+
+    try:
+        entries = serving_package_entries(
+            resolve_path("models"),
+            resolve_path("detector_weights"),
+            Path(judge_directory) if judge_directory else None,
+        )
+    except FileNotFoundError as error:
+        stop(str(error))
+    variant = json.loads(entries["models/policy/locked_policy.json"].read_text("utf-8"))["variant"]
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    destination = Path(output) if output else Path("outputs") / f"alce-model-package-{variant}.zip"
+    manifest = write_model_package(
+        entries,
+        destination,
+        {
+            "variant": variant,
+            "judge_run": Path(judge_directory).name if judge_directory else None,
+            "code_commit": commit or None,
+        },
+    )
+    total = sum(item["bytes"] for item in manifest["files"].values())
+    typer.echo(f"{len(manifest['files'])} files, {total / 1e6:.1f} MB -> {destination}")
+
+
+@app.command("check-model-package")
+def check_model_package_command(
+    root: Annotated[str, typer.Option(help="where the package was unzipped")] = ".",
+) -> None:
+    """Check an unzipped model package against its SHA-256 manifest."""
+    from alce.service.model_package import check_model_package
+
+    manifest, problems = check_model_package(Path(root))
+    for problem in problems:
+        typer.echo(problem)
+    if problems:
+        stop(f"{len(problems)} problem(s): unzip the model package again at the repository root")
+    typer.echo(
+        f"model package ok: {len(manifest['files'])} files, variant {manifest.get('variant')}, "
+        f"judge {manifest.get('judge_run')}, code {manifest.get('code_commit')}"
+    )
+
+
 @app.command()
 def serve(
     host: str = "127.0.0.1",
@@ -2981,7 +3039,11 @@ def serve(
         bool, typer.Option(help="Enable manual TypeSafe Jev reviews via the local frontend.")
     ] = False,
     legacy: Annotated[
-        bool, typer.Option(help="Serve the historical three-route experiment.")
+        bool,
+        typer.Option(
+            help="Serve the three-route policy (ACCEPT / CORRECTION / MANUAL, locked_policy.json) "
+            "used by the web demo; without it, the binary V3 policy (binary_v3.json)."
+        ),
     ] = False,
 ) -> None:
     """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""

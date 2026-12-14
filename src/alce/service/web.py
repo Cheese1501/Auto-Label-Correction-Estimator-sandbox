@@ -667,6 +667,47 @@ class Handoff(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=100)
 
 
+DEMO_SAMPLE_FOLDERS = ("bdd_images_train", "bdd_images_val")
+DEMO_POLICY_FIELDS = (
+    "critical_miss_probability_maximum",
+    "bad_probability_maximum",
+    "effort_accept_maximum",
+    "effort_manual_minimum",
+)
+
+
+def demo_policy_summary(locked: dict) -> dict:
+    """The locked thresholds the web demo needs to explain a route (no tuning data)."""
+    policy = locked.get("policy", {})
+    checks = locked.get("accept_checks", {})
+    accept_enabled = bool(policy.get("accept_enabled", False)) and any(
+        bool(check.get("accept_kept")) for check in checks.values()
+    )
+    return {
+        "variant": locked.get("variant"),
+        "locked_at": locked.get("locked_at"),
+        "accept_enabled": accept_enabled,
+        **{field: policy.get(field) for field in DEMO_POLICY_FIELDS},
+        "effort_level_cuts": locked.get("effort_level_cuts"),
+    }
+
+
+def demo_sample_images(folders: list[Path]) -> dict[str, tuple[Path, str]]:
+    """image_id -> (path, caption) for the configured demo samples that exist on this machine."""
+    samples = load_configuration("demo_samples").get("samples", [])
+    found: dict[str, tuple[Path, str]] = {}
+    for sample in samples:
+        image_id = str(sample["image_id"])
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", image_id):
+            continue
+        for folder in folders:
+            path = Path(folder) / f"{image_id}.jpg"
+            if path.is_file():
+                found[image_id] = (path, str(sample.get("caption", "")))
+                break
+    return found
+
+
 @lru_cache(maxsize=128)
 def thumbnail_bytes(path: Path, modified: int) -> bytes:
     del modified  # Cache key changes when the underlying image changes.
@@ -826,6 +867,37 @@ def create_web_router(
         return FileResponse(
             path, media_type="image/png" if path.suffix.lower() == ".png" else "image/jpeg"
         )
+
+    @router.get("/demo/policy")
+    def demo_policy() -> dict:
+        path = resolve_path("models") / "policy" / "locked_policy.json"
+        try:
+            return demo_policy_summary(json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError as error:
+            raise HTTPException(404, "Locked policy missing. Install the model package.") from error
+
+    def sample_images() -> dict[str, tuple[Path, str]]:
+        return demo_sample_images([resolve_path(name) for name in DEMO_SAMPLE_FOLDERS])
+
+    @router.get("/demo/samples")
+    def demo_samples() -> dict:
+        return {
+            "samples": [
+                {
+                    "image_id": image_id,
+                    "caption": caption,
+                    "url": f"/web/demo/samples/{image_id}/image",
+                }
+                for image_id, (_, caption) in sample_images().items()
+            ]
+        }
+
+    @router.get("/demo/samples/{image_id}/image")
+    def demo_sample_image(image_id: str):
+        sample = sample_images().get(image_id)
+        if sample is None:
+            raise HTTPException(404, "Image not found.")
+        return FileResponse(sample[0], media_type="image/jpeg")
 
     @router.get("/overview")
     def overview() -> dict:

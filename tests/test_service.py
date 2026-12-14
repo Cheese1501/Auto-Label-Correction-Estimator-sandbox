@@ -411,3 +411,55 @@ def test_engine_requires_a_dinov3_runner_for_dinov3_estimators(served):
             "d",
             engine.settings,
         )
+
+
+def test_demo_policy_summary_reports_accept_off_when_no_check_kept_it():
+    from alce.service.web import demo_policy_summary
+
+    locked = {
+        "variant": "B5c_context",
+        "locked_at": "2026-12-13T07:47:06+00:00",
+        "policy": {
+            "accept_enabled": True,
+            "critical_miss_probability_maximum": 0.1,
+            "bad_probability_maximum": 0.01,
+            "effort_accept_maximum": 0.26,
+            "effort_manual_minimum": 0.7,
+            "ood_threshold": 2.3,
+        },
+        "accept_checks": {"base": {"accept_kept": False}, "fused": {"accept_kept": False}},
+        "effort_level_cuts": {"low_maximum": 0.26, "medium_maximum": 0.41},
+    }
+    summary = demo_policy_summary(locked)
+    assert summary["accept_enabled"] is False
+    assert summary["critical_miss_probability_maximum"] == 0.1
+    assert summary["effort_level_cuts"]["medium_maximum"] == 0.41
+    assert "ood_threshold" not in summary
+    locked["accept_checks"]["base"]["accept_kept"] = True
+    assert demo_policy_summary(locked)["accept_enabled"] is True
+
+
+def test_web_demo_policy_and_samples(served, tmp_path, monkeypatch):
+    import shutil
+
+    from alce.configuration import load_configuration
+
+    _, engine = served
+    first_sample = load_configuration("demo_samples")["samples"][0]["image_id"]
+    images = tmp_path / "images"
+    images.mkdir()
+    row = final_test_images(served[0]).iloc[0]
+    shutil.copyfile(row.path, images / f"{first_sample}.jpg")
+    monkeypatch.setenv("ALCE_PATH_BDD_IMAGES_TRAIN", str(images))
+    monkeypatch.setenv("ALCE_PATH_BDD_IMAGES_VAL", str(tmp_path / "missing"))
+    app = create_app(lambda: engine, web_directory=tmp_path)
+    with TestClient(app) as client:
+        policy = client.get("/web/demo/policy")
+        assert policy.status_code == 200, policy.text
+        assert policy.json()["critical_miss_probability_maximum"] == pytest.approx(0.1)
+        samples = client.get("/web/demo/samples").json()["samples"]
+        assert [sample["image_id"] for sample in samples] == [first_sample]
+        image = client.get(samples[0]["url"])
+        assert image.status_code == 200
+        assert image.headers["content-type"] == "image/jpeg"
+        assert client.get("/web/demo/samples/unknown-id/image").status_code == 404

@@ -1,0 +1,20 @@
+# Sample images for the web demo (`GET /web/demo/samples`). BDD100K images are not in Git:
+# each id is looked up as <id>.jpg in the configured bdd_images_train / bdd_images_val folders
+# (configs/paths.yaml or ALCE_PATH_BDD_IMAGES_*); missing images are left out.
+samples:
+  - image_id: 2d378761-a768f035
+    caption: "Khung gần như đúng"
+  - image_id: a392aa9b-0d042bd1
+    caption: "Khung gần như đúng"
+  - image_id: 5325fe9a-33dcab7d
+    caption: "Có thể sót người đi bộ"
+  - image_id: 792a600a-4ed3ee2a
+    caption: "Có thể sót người đi bộ"
+  - image_id: 66e2e364-8365c7e4
+    caption: "Cần sửa vừa phải"
+  - image_id: aaf06fed-d58f266d
+    caption: "Cần sửa vừa phải"
+  - image_id: 538fdacb-f8cdbd47
+    caption: "Khung sai nhiều"
+  - image_id: 1c9ce5d5-831c8a48
+    caption: "Khung sai nhiều"
