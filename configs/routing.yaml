@@ -12,12 +12,13 @@ accept:
   # missed) is above this. A fixed safety level, not tuned for cost.
   critical_miss_probability_maximum: 0.10
   ood_quantile: 0.99               # OOD score above this training quantile -> never ACCEPT
-  # Retake: ACCEPT only when the predicted effort E is Low (tune-gate then uses the locked Low
-  # cut). null = off. Off since 2026-12-14 (team decision): ACCEPT is a quick review and its
-  # errors are bounded by the batch_escape guarantee; the rule blocked most clean images and
-  # hid the gain of better estimators (B13 vs B5c, calibration: 6.9% vs 5.7% saving when off,
-  # 3.8% vs 3.9% when on).
-  effort_maximum: null
+  # Retake: ACCEPT (quick review) only when the predicted effort E is Low (tune-gate then uses
+  # the locked Low cut). null = off. Kept on (2026-12-14, local rerun on calibration, B5c, batch
+  # 2%): off saves 1.9 s/image more [1.1; 2.7] (5.7% vs 3.9% vs always-correction), but the
+  # quick-reviewed images carry more errors the review never fixes: 7.7% vs 5.7% of the batch's
+  # correction operations, and 56% vs 43% of them have a true effort above Low. The batch_escape
+  # guarantee bounds severe / critical errors only, so this rule is what limits minor ones.
+  effort_maximum: 0.2
   # Which guarantee keeps ACCEPT (quick review) on, checked by tune-gate, calibrate and evaluate:
   # - batch_escape (2026-12-14): the one-sided upper bound of the share of ALL images that leave
   #   with an uncaught bad pre-label, P(ACCEPT and bad) x (1 - quick_review.catch_rate), is at

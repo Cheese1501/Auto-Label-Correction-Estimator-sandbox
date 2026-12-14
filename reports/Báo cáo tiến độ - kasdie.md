@@ -597,3 +597,26 @@ Người dùng muốn đưa lên git để cả nhóm xem và dùng được mod
 - **Frontend** (Antigravity gemini-4-neon-high làm, Claude duyệt): thanh thông báo nghiên cứu/phi thương mại + link mã nguồn (AGPL), thẻ "Mở trong CVAT trên máy bạn", tắt ảnh mẫu ở chế độ công khai. Số liệu trang Kết quả đổi sang final_test (judge vẫn dùng calibration vì judge không chạy trên final_test).
 - **File triển khai** `deploy/public-demo/` (Dockerfile cho Hugging Face Space cổng 7860, thẻ Space, ghi chú giấy phép, `build_context.sh` ghép code + bản build + model detector/estimator/policy từ gói model, 35 MB). Docker chưa build trên máy (daemon không chạy); chưa đưa lên mạng — cần người dùng có tài khoản host.
 - **Kiểm tra:** ruff sạch; `pytest -m "not slow"` 382 passed, 6 skipped; `npm run build` qua; chạy thử máy chủ công khai trên 127.0.0.1:7860 từ thư mục build: health, policy, dự đoán (giống engine), tải zip CVAT, trang Kết quả (final_test, 11/21) đều đúng, Chrome headless không có lỗi console. Đã tắt máy chủ thử.
+
+### 14/12/2026 18:59 — So sánh với V5 (HieuGit05) và lấy phần duyệt nhanh từ nhánh sandbox
+- **So sánh** (chỉ đọc code và tài liệu; không chạy được code của nhánh khác): V5 có tiết kiệm thật trên final_test khi so ở cùng chất lượng (mục tiêu 10%: −11% so với cách làm cố định, −52% so với vẽ lại). Nhưng V5 bỏ thiết kế mentor duyệt (LLM/judge, ACCEPT), dùng lại final_test hai lần, và trượt 5/8 tiêu chí chính khi cố ý làm hỏng nhãn. Bản retake có ước lượng tốt hơn và đúng thiết kế, nhưng router chưa tiết kiệm (B5c 107,0 so với luôn sửa 106,9 s/ảnh trên final_test). Người dùng: nhóm sẽ chọn bản tốt hơn và đưa lên web demo sẵn có của HieuGit05; không làm web online riêng nữa.
+- **Lấy từ nhánh sandbox `claude/upbeat-knuth-sa42q1`** (người dùng đồng ý, nhánh làm việc `retake-quick-review`, 20 commit cherry-pick): ACCEPT = duyệt nhanh (3 s + 0,5 s/khung, bắt 30% lỗi, là giả định), `bad_definition: severe_or_critical`, giới hạn lọt lỗi theo lô 2%, lưới `p_bad` rộng, hàng đợi ưu tiên kiểm tra, bảng nhóm ảnh khó, ước lượng công của lô, kế hoạch pilot đo giờ, cảnh báo sót người 0,3, B8/B9/B12/B13 và API chạy thêm hai lần YOLO cho B13, MAE thời gian sửa so với baseline. Không lấy: web demo và file triển khai của nhánh đó. Xung đột (pipeline, README, CLAUDE.md, estimator.yaml) giải quyết giữ cả hai phía hoặc giữ phía retake.
+- **Chạy lại trên máy** (thư mục riêng `data_qr/`, `models/v10_quick_review/`, `experiments/v10_quick_review/`; model B5c đang dùng ở `v7_context2` không đổi): target mới (bad 54,3%, oracle duyệt nhanh 45,7%), train B5 / B5c / B12 / B13, YOLO 1280 px và ảnh lật chạy trên MPS cho cả 4 tập (khoảng 30 ảnh/s; final_test chỉ tính đặc trưng, không chấm). Mỗi cấu hình: tune-gate trên estimator_val, calibrate và evaluate trên calibration.
+
+  | Cấu hình (calibration, 3.926 ảnh) | s/ảnh | Tiết kiệm so với luôn sửa [95%] | Duyệt nhanh | Lọt lỗi nặng / lô (cận trên) | Thao tác sửa bị để lại / lô | Ảnh duyệt nhanh có E thật > Low |
+  |---|---|---|---|---|---|---|
+  | Luôn sửa (= bản retake hiện tại, ACCEPT tắt) | 106,28 | 0 | 0 | 0 | 0 | – |
+  | B5, bỏ luật E Low | 101,33 | 4,7% [4,0; 5,3] | 12,7% | 1,3% (1,5%) | 6,2% | 54% |
+  | **B5c, giữ luật E Low (đề xuất)** | 102,10 | **3,9% [3,3; 4,6]** | 12,8% | 1,4% (1,7%) | 5,7% | 43% |
+  | B5c, bỏ luật E Low | 100,19 | 5,7% [5,0; 6,5] | 14,7% | 1,4% (1,7%) | 7,7% | 56% |
+  | B12, bỏ luật E Low | 99,75 | 6,1% [5,4; 7,0] | 15,4% | 1,4% (1,7%) | 8,3% | 58% |
+  | B13, bỏ luật E Low | 100,36 | 5,6% [4,8; 6,4] | 14,4% | 1,4% (1,7%) | 7,7% | 57% |
+  | B13, giữ luật E Low | 101,34 | 4,6% [4,0; 5,4] | 14,5% | 1,6% (1,9%) | 6,8% | 43% |
+  | Oracle | 70,38 | 33,8% | 46% | 0 | – | – |
+
+- **Ghép cặp theo ảnh** (bootstrap theo nhóm, 2.000 lần): B13 − B5c +0,16 s/ảnh [−0,38; +0,71]; B12 − B5c −0,45 [−1,02; +0,14]; B5c − B5 −1,14 [−1,80; −0,53]; bỏ luật E Low so với giữ (B5c) −1,91 [−2,67; −1,13]. `compare-variants` (OOF estimator_train): B13 tốt hơn B5c ở cả 5 chỉ số (AUROC critical 0,898 → 0,912, bad 0,816 → 0,826, khoảng không chứa 0), khớp số của nhánh sandbox.
+- **Nhận xét:**
+  1. Duyệt nhanh + giới hạn lô 2% là phần đầu tiên làm router tiết kiệm thật (3,9–5,7%, khoảng không chứa 0). Nhưng tiết kiệm được là nhờ để lại lỗi nhẹ: 95% ảnh duyệt nhanh còn lỗi nhẹ, mà mô hình chi phí tính lỗi nhẹ là 0 giây. So ở cùng chất lượng (cách V5 làm) thì chưa chắc còn lời. Tham số duyệt nhanh là giả định, chờ pilot.
+  2. Con số 6,9% của B13 trong báo cáo sandbox không tái lập được trên máy: ước lượng tốt hơn nhưng chi phí ngang B5c. Giữ B5c đề xuất; B12/B13 là dòng ablation (cần thêm hai lần YOLO).
+  3. Luật E Low: bỏ đi lời thêm 1,9 s/ảnh, đổi lại để lại nhiều lỗi nhẹ hơn (5,7% → 7,7% thao tác). Mặc định giữ luật (`effort_maximum: 0,2`); chờ người dùng / trưởng nhóm chốt.
+- **Chưa làm:** chạy final_test cho cấu hình mới (final_test đã chấm một lần hôm nay với protocol B5c cũ; chấm thêm là dùng lại holdout, cần người dùng đồng ý và ghi rõ). Phần V5 chưa lấy: tìm vùng nghi sót (B2, cần đặc trưng DINOv3 dày và GPU) và đánh giá ở cùng mức chất lượng.
