@@ -119,3 +119,114 @@ def test_served_b13_answer_matches_the_pipeline(served, monkeypatch):
             reference["cost_correction"], abs=1e-2
         )
         assert {"second_opinion_ms", "flip_opinion_ms"} <= set(answer["timings_ms"])
+
+
+@pytest.fixture(scope="module")
+def demo_client(served, tmp_path_factory):
+    from fastapi.testclient import TestClient
+
+    from alce.service.api import create_app
+
+    root, engine = served
+    monkeypatch = pytest.MonkeyPatch()
+    for key, folder in (("DATA", "data"), ("MODELS", "models"), ("EXPERIMENTS", "experiments")):
+        monkeypatch.setenv(f"ALCE_PATH_{key}", str(root / folder))
+    run(["evaluate", "--split", "calibration", "--resamples", "10"], root, monkeypatch)
+    run(["export-web-bundle"], root, monkeypatch)
+    demo_directory = tmp_path_factory.mktemp("demo")
+    app = create_app(
+        lambda: engine,
+        demo_directory=demo_directory,
+        demo_bundle_directory=root / "models" / "web_bundle",
+    )
+    with TestClient(app) as client:
+        yield root, client, demo_directory
+    monkeypatch.undo()
+
+
+def upload(client, batch_id, path, name):
+    with open(path, "rb") as file:
+        return client.post(
+            f"/demo/batches/{batch_id}/images", files={"image": (name, file, "image/jpeg")}
+        )
+
+
+def test_demo_batch_queue_workload_and_timing(demo_client):
+    root, client, demo_directory = demo_client
+    health = client.get("/health").json()
+    assert health["experiment_version"] == "three_route" and health["demo"] is True
+    summary = client.get("/demo/summary").json()
+    assert summary["opinion_runs"] == ["second", "flip"]
+    assert summary["bundle"]["locked_policy"]["variant"] == VARIANT
+    assert summary["bundle"]["split"] == "calibration" and summary["residual_count"] > 0
+    assert isinstance(summary["bundle"]["policy_results"][0]["route_shares"], dict)
+
+    batch_id = client.post("/demo/batches", json={"name": "lot 1"}).json()["id"]
+    manifest = parquet.read_table(root / "data" / "manifests" / "manifest.parquet").to_pandas()
+    rows = list(manifest[manifest["split"] == "final_test"].sort_values("image_id").itertuples())
+    for row in rows[:4]:
+        response = upload(client, batch_id, row.path, f"{row.image_id}.jpg")
+        assert response.status_code == 200, response.text
+        answer = response.json()["answer"]
+        assert answer["route"] in ("ACCEPT", "CORRECTION", "MANUAL")
+        assert "candidate_boxes" in answer and answer["predicted_route_seconds"] > 0
+    again = upload(client, batch_id, rows[0].path, f"{rows[0].image_id}.jpg").json()
+    assert again["image_id"] == f"{rows[0].image_id}-2"  # the same file name twice
+
+    view = client.get(f"/demo/batches/{batch_id}").json()
+    assert view["image_count"] == 5 and len(view["queue"]) == 5
+    keys = [(not item["missed_person_warning"], -item["p_bad"]) for item in view["queue"]]
+    assert keys == sorted(keys)
+    workload = view["workload"]
+    assert workload["lower"] <= workload["predicted_seconds"] <= workload["upper"]
+    assert sum(route["images"] for route in view["by_route"].values()) == 5
+    assert workload["predicted_seconds"] == pytest.approx(
+        sum(route["predicted_seconds"] for route in view["by_route"].values())
+    )
+    first = view["queue"][0]["image_id"]
+    assert client.get(f"/demo/batches/{batch_id}/files/{first}").status_code == 200
+    assert client.get(f"/demo/batches/{batch_id}/files/missing").status_code == 404
+    assert client.get("/demo/batches/batch-../x").status_code == 404
+    assert client.post(f"/demo/batches/{batch_id}/cvat").status_code == 409  # not enabled
+    assert client.get("/demo/batches").json()[0]["image_count"] == 5
+
+    timed = {"batch_id": batch_id, "image_id": first, "annotator": "a1", "seconds": 4.2}
+    no_flag = client.post("/demo/timing", json={**timed, "task": "quick_review"})
+    assert no_flag.status_code == 422
+    row = client.post("/demo/timing", json={**timed, "task": "quick_review", "flagged": True})
+    assert row.status_code == 200 and row.json()["flagged"] == 1
+    client.post("/demo/timing", json={**timed, "task": "correction", "seconds": 60})
+    timing = client.get("/demo/timing").json()
+    assert {item["task"] for item in timing["summary"]} == {"quick_review", "correction"}
+    log = pd.read_csv(demo_directory / "demo_batches" / "pilot_log.csv")
+    assert list(log["task"]) == ["quick_review", "correction"]
+    assert set(log["image_id"]) <= {row.image_id for row in rows}  # the BDD id, for the fit
+
+
+def test_hosted_app_serves_frontend_and_asks_for_password(served, tmp_path):
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from alce.service.api import create_app
+    from alce.service.production import create_production_app
+
+    _, engine = served
+    static = tmp_path / "dist"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<html>app</html>")
+    (static / "assets" / "app.js").write_text("console.log(1)")
+    api = create_app(lambda: engine, demo_directory=tmp_path / "data")
+    app = create_production_app(api, static, password="secret")
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/").status_code == 401
+        token = base64.b64encode(b"anyone:secret").decode()
+        headers = {"Authorization": f"Basic {token}"}
+        wrong = base64.b64encode(b"anyone:nope").decode()
+        assert client.get("/", headers={"Authorization": f"Basic {wrong}"}).status_code == 401
+        assert client.get("/batch/x", headers=headers).text == "<html>app</html>"
+        assert client.get("/assets/app.js", headers=headers).status_code == 200
+        assert client.get("/../pyproject.toml", headers=headers).text == "<html>app</html>"
+        health = client.get("/api/health", headers=headers).json()  # engine loaded at start
+        assert health["model_version"].startswith(VARIANT)

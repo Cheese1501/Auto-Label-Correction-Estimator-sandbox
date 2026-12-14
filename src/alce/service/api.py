@@ -39,6 +39,28 @@ def safe_image_id(file_name: str | None, fallback: str) -> str:
     return cleaned or fallback
 
 
+def decode_upload(content: bytes) -> tuple[bytes, str, tuple[int, int]]:
+    """Check an uploaded image; returns (bytes to store, file suffix, (width, height)).
+    Ordinary files are kept byte for byte; EXIF-rotated ones are re-encoded upright as PNG so
+    PIL statistics, the detector, the browser and CVAT share the same pixel axes."""
+    try:
+        with Image.open(io.BytesIO(content)) as opened:
+            image_format = opened.format
+            size = opened.size
+            opened.verify()
+    except (UnidentifiedImageError, OSError) as error:
+        raise HTTPException(400, "not a readable image") from error
+    if image_format not in IMAGE_FORMATS:
+        raise HTTPException(415, f"only JPEG or PNG, got {image_format}")
+    with Image.open(io.BytesIO(content)) as decoded:
+        if decoded.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8):
+            normalized = ImageOps.exif_transpose(decoded).convert("RGB")
+            buffer = io.BytesIO()
+            normalized.save(buffer, format="PNG")
+            return buffer.getvalue(), ".png", normalized.size
+    return content, IMAGE_FORMATS[image_format], size
+
+
 def read_metrics(experiments_directory: Path, split: str) -> dict:
     directory = Path(experiments_directory) / split
     results_path = directory / "policy_results.csv"
@@ -71,8 +93,13 @@ def create_app(
     cvat_enabled: bool = False,
     jev_enabled: bool = False,
     binary: bool = False,
+    demo_directory: Path | None = None,
+    demo_bundle_directory: Path | None = None,
+    demo_cvat_enabled: bool = False,
 ) -> FastAPI:
-    """`engine_loader` runs once at start-up (tests pass an engine with fake models)."""
+    """`engine_loader` runs once at start-up (tests pass an engine with fake models).
+    `demo_directory` adds the three-route web demo (/demo, see service/demo.py); its uploads
+    and timing log live there, its stored evidence comes from `demo_bundle_directory`."""
     state: dict = {}
 
     @asynccontextmanager
@@ -110,7 +137,8 @@ def create_app(
             "model_version": engine.model_version,
             "detector_version": engine.detector_version,
             "uses_dinov3": engine.dinov3_runner is not None,
-            "experiment_version": "v3" if binary else "legacy",
+            "experiment_version": "v3" if binary else "three_route",
+            "demo": demo_directory is not None,
             **(
                 {
                     "web_extensions": True,
@@ -141,31 +169,14 @@ def create_app(
         content = image.file.read(MAXIMUM_UPLOAD_BYTES + 1)
         if len(content) > MAXIMUM_UPLOAD_BYTES:
             raise HTTPException(413, "image larger than 25 MB")
-        try:
-            with Image.open(io.BytesIO(content)) as opened:
-                image_format = opened.format
-                size = opened.size
-                opened.verify()
-        except (UnidentifiedImageError, OSError) as error:
-            raise HTTPException(400, "not a readable image") from error
-        if image_format not in IMAGE_FORMATS:
-            raise HTTPException(415, f"only JPEG or PNG, got {image_format}")
+        stored_bytes, suffix, size = decode_upload(content)
         engine: InferenceEngine = state["engine"]
         if image_id and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", image_id):
             raise HTTPException(400, "invalid image_id")
         identifier = image_id or safe_image_id(image.filename, "uploaded_image")
         with tempfile.TemporaryDirectory() as directory:
-            # PIL statistics, detector, browser and CVAT must share the same pixel axes.
-            # Leave ordinary files byte-for-byte intact. Normalize only oriented inputs.
-            with Image.open(io.BytesIO(content)) as decoded:
-                if decoded.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8):
-                    normalized = ImageOps.exif_transpose(decoded).convert("RGB")
-                    size = normalized.size
-                    path = Path(directory) / "image.png"
-                    normalized.save(path)
-                else:
-                    path = Path(directory) / ("image" + IMAGE_FORMATS[image_format])
-                    path.write_bytes(content)
+            path = Path(directory) / ("image" + suffix)
+            path.write_bytes(stored_bytes)
             try:
                 answer = engine.predict(path, identifier, cost_profile)
             except (KeyError, FileNotFoundError) as error:
@@ -196,6 +207,21 @@ def create_app(
             cost_profile: Annotated[str | None, Form()] = None,
         ) -> dict:
             return predict_upload(image, None, cost_profile, "upload-" + uuid4().hex)
+
+    if demo_directory is not None:
+        if binary:
+            raise ValueError("the web demo serves the three-route policy, not the V3 experiment")
+        from alce.service.demo import create_demo_router
+
+        app.include_router(
+            create_demo_router(
+                lambda: state["engine"],
+                decode_upload,
+                Path(demo_directory),
+                Path(demo_bundle_directory or Path(demo_directory) / "web_bundle"),
+                demo_cvat_enabled,
+            )
+        )
 
     @app.get("/metrics")
     def metrics(split: SplitWithReport = "final_test") -> dict:

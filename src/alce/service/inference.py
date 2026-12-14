@@ -248,6 +248,7 @@ class InferenceEngine:
         answer = response_body(
             decision, estimates.iloc[0], prelabels, self.detector_version, timings
         )
+        answer["candidate_boxes"] = candidate_boxes(predictions, prelabels, opinions)
         if isinstance(self.policy, BinaryRoutingPolicy):
             from alce.service.schema import BinaryPrediction, density_fields
 
@@ -294,6 +295,41 @@ class InferenceEngine:
             )
             answer = BinaryPrediction.model_validate(answer).model_dump(mode="json")
         return answer
+
+
+CANDIDATE_SOURCES = {"low_confidence": None, "second": "second", "flip": "flip"}
+MAXIMUM_CANDIDATES = 40
+
+
+def candidate_boxes(
+    predictions: pd.DataFrame, prelabels: pd.DataFrame, opinions: Mapping[str, pd.DataFrame]
+) -> list[dict]:
+    """Boxes that may be missed objects, for display only: detections of the 640 px run below
+    the pre-label threshold, and boxes of the opinion runs (1280 px, mirrored image), that no
+    pre-label overlaps. Same match rule as the second-opinion features; never reads GT."""
+    from alce.features.second_opinion import SecondOpinionSettings, unmatched_boxes
+
+    rows = []
+    sources = {"low_confidence": predictions[~predictions["is_prelabel"]], **opinions}
+    for source, frame in sources.items():
+        settings = SecondOpinionSettings.from_configuration(
+            "second" if source == "low_confidence" else source
+        )
+        minimum = settings.store_confidence_threshold
+        if source != "low_confidence":
+            minimum = min(settings.confidence_levels)
+        found = unmatched_boxes(prelabels, frame, settings.match_iou, minimum)
+        rows += [
+            {
+                "source": source,
+                "class_name": bdd_class_name(row.class_id),
+                "confidence": round(float(row.confidence), 4),
+                "box_xyxy": [float(value) for value in (row.x1, row.y1, row.x2, row.y2)],
+            }
+            for row in found.itertuples()
+        ]
+    rows.sort(key=lambda row: row["confidence"], reverse=True)
+    return rows[:MAXIMUM_CANDIDATES]
 
 
 def yolo_device_of(device: str) -> str:

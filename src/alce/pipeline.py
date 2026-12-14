@@ -2875,25 +2875,143 @@ def serve(
             "review / CORRECTION / MANUAL, the proposed variant); needed by dashboard/app.py.",
         ),
     ] = False,
+    demo: Annotated[
+        bool,
+        typer.Option(
+            help="Three-route web demo (/demo): upload images and batches, review queue, "
+            "workload, stored evidence, pilot timing. Implies --three-route."
+        ),
+    ] = False,
+    demo_cvat: Annotated[
+        bool, typer.Option(help="Let the web demo send batches to CVAT (needs credentials).")
+    ] = False,
+    static_directory: Annotated[
+        Path | None,
+        typer.Option(help="Built frontend (frontend/dist): served at / with the API at /api."),
+    ] = None,
+    public: Annotated[
+        bool,
+        typer.Option(
+            help="Allow the web demo on a non-loopback host (hosting). Set ALCE_DEMO_PASSWORD "
+            "to require a password; Jev and the research web pages stay off."
+        ),
+    ] = False,
 ) -> None:
     """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""
+    import os
+
     import uvicorn
 
     from alce.service.api import create_app
     from alce.service.inference import InferenceEngine
 
-    if (web or web_cvat or web_jev) and host not in ("127.0.0.1", "localhost", "::1"):
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    if (web or web_cvat or web_jev) and not loopback:
         raise typer.BadParameter("The web extensions require a loopback host.")
-    uvicorn.run(
-        create_app(
-            lambda: InferenceEngine.from_artifacts(device=device, legacy=legacy),
-            web_directory=resolve_path("data") if web or web_cvat or web_jev else None,
-            cvat_enabled=web_cvat,
-            jev_enabled=web_jev,
-            binary=not legacy,
-        ),
-        host=host,
-        port=port,
+    if (demo or demo_cvat) and not loopback and not public:
+        raise typer.BadParameter("The web demo on a non-loopback host needs --public.")
+    legacy = legacy or demo or demo_cvat
+    password = os.environ.get("ALCE_DEMO_PASSWORD") or None
+    if public and not password:
+        typer.echo("warning: --public without ALCE_DEMO_PASSWORD: anyone with the link can upload")
+    api = create_app(
+        lambda: InferenceEngine.from_artifacts(device=device, legacy=legacy),
+        web_directory=resolve_path("data") if web or web_cvat or web_jev else None,
+        cvat_enabled=web_cvat,
+        jev_enabled=web_jev,
+        binary=not legacy,
+        demo_directory=resolve_path("data") if demo or demo_cvat else None,
+        demo_bundle_directory=resolve_path("models") / "web_bundle",
+        demo_cvat_enabled=demo_cvat,
+    )
+    if static_directory is not None or public:
+        from alce.service.production import create_production_app
+
+        api = create_production_app(api, static_directory, password)
+    uvicorn.run(api, host=host, port=port)
+
+
+@app.command("export-web-bundle")
+def export_web_bundle_command(split: str = "calibration") -> None:
+    """Stored evidence for the web demo -> models/web_bundle/ (summary.json, residuals.json):
+    locked policy and its ACCEPT check, policy results, review-queue recall, failure slices and
+    the workload residuals of `split`. Small files only, no images or GT rows, so the hosted
+    demo needs no BDD data. Never from final_test."""
+    from alce.evaluation.metrics import per_image_route_costs
+    from alce.evaluation.workload import predicted_route_seconds
+    from alce.simulator.cost import load_false_acceptance_penalty, load_quick_review
+
+    if split == "final_test":
+        stop("the web bundle never uses final_test")
+    locked = json.loads(model_path("policy", "locked_policy.json").read_text(encoding="utf-8"))
+    experiments = experiment_path(split)
+    report_path = experiments / "report.json"
+    if not report_path.is_file():
+        stop(f"{report_path} missing: run `alce evaluate --split {split}` first")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    def records(path: Path, columns: list[str] | None = None, limit: int | None = None):
+        if not path.is_file():
+            return []
+        frame = pd.read_csv(path)
+        if columns is not None:
+            frame = frame[[name for name in columns if name in frame.columns]]
+        if limit is not None:
+            frame = frame.head(limit)
+        return json.loads(frame.to_json(orient="records"))
+
+    policy_columns = [
+        "method", "image_count", "cost_per_image", "route_shares", "acceptance_coverage",
+        "false_acceptance_rate", "severe_error_escape_rate_objects", "meets_quality_constraint",
+        "saving_vs_correction",
+    ]  # fmt: skip
+    import ast
+
+    results = records(experiments / "policy_results.csv", policy_columns)
+    for row in results:  # stored as a Python dict literal in the CSV
+        if isinstance(row.get("route_shares"), str):
+            row["route_shares"] = ast.literal_eval(row["route_shares"])
+    slices = {
+        path.stem.removeprefix("slices_"): records(path, limit=15)
+        for path in sorted(experiments.glob("slices_*.csv"))
+    }
+    quick_review, penalty = load_quick_review(), load_false_acceptance_penalty()
+    estimates, routes = routed_estimates(locked, split)
+    targets = aligned(estimates, read_table(data_path("targets", "targets.parquet")))
+    predicted = predicted_route_seconds(estimates, routes, quick_review, penalty)
+    residuals = per_image_route_costs(routes, targets) - predicted
+    workload_path = experiments / "workload.json"
+    summary = {
+        "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "split": split,
+        "image_count": int(len(estimates)),
+        "locked_policy": {
+            key: locked.get(key)
+            for key in ("variant", "locked_at", "tuned_on", "policy", "accept_checks")
+        },
+        "quick_review": {
+            "image_seconds": quick_review.image_seconds,
+            "box_seconds": quick_review.box_seconds,
+            "catch_rate": quick_review.catch_rate,
+            "false_acceptance_penalty_factor": penalty,
+        },
+        "policy_results": results,
+        "review_priority": records(experiments / "review_priority.csv"),
+        "slices": slices,
+        "workload": json.loads(workload_path.read_text(encoding="utf-8"))
+        if workload_path.is_file()
+        else None,
+        "estimator_metrics": report.get("estimator_metrics"),
+        "disclaimer": "Simulated seconds from GT-derived operations, not human annotation time",
+    }
+    output = resolve_path("models") / "web_bundle"
+    output.mkdir(parents=True, exist_ok=True)
+    from alce.service.demo import finite_json
+
+    write_json(finite_json(summary), output / "summary.json")
+    write_json([round(float(value), 3) for value in residuals], output / "residuals.json")
+    typer.echo(
+        f"web bundle ({split}, {len(estimates)} images, variant {locked['variant']}) -> {output}"
     )
 
 

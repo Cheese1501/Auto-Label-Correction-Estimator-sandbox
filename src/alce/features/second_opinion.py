@@ -237,3 +237,22 @@ def build_second_opinion_features(
     columns = ["image_id", *second_opinion_column_names(settings)]
     frame = pd.DataFrame(rows, columns=columns)
     return frame.astype({name: np.float32 for name in columns[1:]})
+
+
+def unmatched_boxes(
+    prelabels: pd.DataFrame,
+    other: pd.DataFrame,
+    match_iou: float,
+    minimum_confidence: float,
+) -> pd.DataFrame:
+    """Rows of `other` (another run, or the low-confidence candidates of the same run) with
+    confidence >= `minimum_confidence` that no pre-label box overlaps at IoU >= `match_iou`:
+    the boxes the serving API shows as possibly missed objects (never a GT comparison)."""
+    other = other[other["confidence"] >= minimum_confidence]
+    if other.empty:
+        return other
+    boxes = other[BOX_COLUMNS].to_numpy(np.float64)
+    reference = prelabels[BOX_COLUMNS].to_numpy(np.float64).reshape(-1, 4)
+    overlap = pairwise_iou(boxes, reference)
+    best = overlap.max(axis=1) if overlap.size else np.zeros(len(boxes))
+    return other[best < match_iou]
