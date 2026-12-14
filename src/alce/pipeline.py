@@ -1234,7 +1234,13 @@ def merge_vlm_judge_rounds_command(
     template_worker: Annotated[
         str, typer.Option(help="worker whose adapter folder (config) is reused for the final one")
     ] = "air",
-    straggler_minutes: float = 15.0,
+    straggler_minutes: Annotated[
+        float,
+        typer.Option(
+            help="how long a round waits for a slow worker while others wait for the merge "
+            "(a round where every arrival has finished waits for all workers)"
+        ),
+    ] = 15.0,
 ) -> None:
     """Coordinator of a multi-machine run: averages each round's worker weights (files must be
     brought into models/vlm_judge/<run>/sync by a transport loop), and at the end writes the

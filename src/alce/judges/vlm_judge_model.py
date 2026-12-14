@@ -605,6 +605,19 @@ class RoundSynchronizer:
         self.steps_in_round = 0
 
 
+MERGED_INFORMATION_FILE = "merged.json"
+
+
+def _round_submissions(round_directory: Path) -> dict[str, dict]:
+    """Workers whose weights and json are both in a round directory: name -> json."""
+    submissions = {}
+    for information_path in round_directory.glob("worker_*.json"):
+        worker = information_path.stem.removeprefix("worker_")
+        if (round_directory / f"worker_{worker}.safetensors").exists():
+            submissions[worker] = json.loads(information_path.read_text("utf-8"))
+    return submissions
+
+
 def merge_rounds(
     sync_directory: Path,
     expected_workers: Sequence[str],
@@ -613,27 +626,56 @@ def merge_rounds(
     log=print,
 ) -> None:
     """Coordinator loop: for each round, wait for the workers that have started and not finished,
-    average what arrived (weighted by samples) and write `merged.safetensors`. A worker that has
-    not submitted `straggler_minutes` after the first arrival is left out of that round. Ends
-    when every expected worker has finished; then writes `final_merged.safetensors`."""
+    average what arrived (weighted by samples) and write `merged.safetensors` (and `merged.json`,
+    the submissions it used). Ends when every expected worker has finished; then writes
+    `final_merged.safetensors`.
+
+    A worker that has not submitted `straggler_minutes` after the first arrival is left out of
+    the round, but only while some worker that did arrive is waiting for the merge; when every
+    arrival is a last submission (finished), nobody is blocked, so the merge waits for all
+    started workers. A submission that lands in a round already merged (a straggler, or a
+    worker that joined late) is averaged into the next merge instead of being lost; its
+    `finished` flag counts as soon as it is seen."""
     from safetensors.torch import load_file, save_file
 
     sync_directory = Path(sync_directory)
     sync_directory.mkdir(parents=True, exist_ok=True)
     finished: set[str] = set()
+    used: set[tuple[int, str]] = set()
     round_index = (latest_merged_round(sync_directory) or -1) + 1
     for previous in range(round_index):
-        for information_path in (sync_directory / ROUND_DIRECTORY_FORMAT.format(previous)).glob(
-            "worker_*.json"
-        ):
-            information = json.loads(information_path.read_text("utf-8"))
-            if information.get("finished"):
-                finished.add(information["worker"])
+        previous_directory = sync_directory / ROUND_DIRECTORY_FORMAT.format(previous)
+        submissions = _round_submissions(previous_directory)
+        information_path = previous_directory / MERGED_INFORMATION_FILE
+        if information_path.exists():
+            merged_from = json.loads(information_path.read_text("utf-8"))["workers"]
+        else:
+            # merged before merged.json existed: assume it used everything present
+            merged_from = list(submissions)
+        used.update((previous, worker) for worker in merged_from)
+        for worker in merged_from:
+            if submissions.get(worker, {}).get("finished"):
+                finished.add(worker)
+
+    def late_submissions() -> list[tuple[int, str, dict]]:
+        late = []
+        for previous in range(round_index):
+            previous_directory = sync_directory / ROUND_DIRECTORY_FORMAT.format(previous)
+            for worker, information in _round_submissions(previous_directory).items():
+                if (previous, worker) not in used:
+                    late.append((previous, worker, information))
+        return late
+
     last_state = None
     while set(expected_workers) - finished:
         round_directory = sync_directory / ROUND_DIRECTORY_FORMAT.format(round_index)
         first_arrival = None
+        logged_waiting = False
         while True:
+            late = late_submissions()
+            late_finished = {
+                worker for _, worker, information in late if information.get("finished")
+            }
             started = {}
             for marker in sync_directory.glob("started_*.json"):
                 information = json.loads(marker.read_text("utf-8"))
@@ -641,34 +683,62 @@ def merge_rounds(
             active = {
                 worker
                 for worker, start_round in started.items()
-                if start_round <= round_index and worker not in finished
+                if start_round <= round_index
+                and worker not in finished
+                and worker not in late_finished
             }
-            arrived = {
-                path.stem.removeprefix("worker_")
-                for path in round_directory.glob("worker_*.json")
-                if (round_directory / (path.stem + ".safetensors")).exists()
-            }
+            arrivals = _round_submissions(round_directory)
+            arrived = set(arrivals)
             if arrived and first_arrival is None:
                 first_arrival = time.time()
-            if arrived and active <= arrived:
+            if (arrived or late) and active <= arrived:
                 break
-            if first_arrival is not None and time.time() - first_arrival > straggler_minutes * 60:
+            someone_waiting = any(not arrivals[worker].get("finished") for worker in arrived)
+            overdue = (
+                first_arrival is not None and time.time() - first_arrival > straggler_minutes * 60
+            )
+            if overdue and someone_waiting:
                 log(f"round {round_index}: merging without {sorted(active - arrived)}")
                 break
+            if overdue and not logged_waiting:
+                log(
+                    f"round {round_index}: every arrival has finished; "
+                    f"waiting for {sorted(active - arrived)}"
+                )
+                logged_waiting = True
             time.sleep(poll_seconds)
+        contributions = [(round_index, worker, arrivals[worker]) for worker in sorted(arrived)]
+        contributions += late
         states, weights = [], []
-        for worker in sorted(arrived):
-            information = json.loads((round_directory / f"worker_{worker}.json").read_text("utf-8"))
-            states.append(load_file(str(round_directory / f"worker_{worker}.safetensors")))
+        for source_round, worker, information in contributions:
+            source_directory = sync_directory / ROUND_DIRECTORY_FORMAT.format(source_round)
+            states.append(load_file(str(source_directory / f"worker_{worker}.safetensors")))
             weights.append(float(information["samples"]))
+            used.add((source_round, worker))
             if information.get("finished"):
                 finished.add(worker)
         last_state = average_adapter_states(states, weights)
+        round_directory.mkdir(parents=True, exist_ok=True)
+        (round_directory / MERGED_INFORMATION_FILE).write_text(
+            json.dumps(
+                {
+                    "workers": sorted(arrived),
+                    "late": [[source_round, worker] for source_round, worker, _ in late],
+                    "samples": int(sum(weights)),
+                }
+            ),
+            "utf-8",
+        )
         temporary = round_directory / (MERGED_FILE + ".tmp")
         save_file(last_state, str(temporary))
         temporary.replace(round_directory / MERGED_FILE)
+        late_text = (
+            f" + late {[f'{worker}@{source_round}' for source_round, worker, _ in late]}"
+            if late
+            else ""
+        )
         log(
-            f"round {round_index}: merged {sorted(arrived)} "
+            f"round {round_index}: merged {sorted(arrived)}{late_text} "
             f"({int(sum(weights))} samples); finished {sorted(finished)}"
         )
         round_index += 1

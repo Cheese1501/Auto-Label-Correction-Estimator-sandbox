@@ -243,6 +243,122 @@ def test_merge_rounds_averages_workers_until_all_finish(tmp_path) -> None:
     assert torch.allclose(final["weight"], torch.full((2,), 3.0))
 
 
+def _start_merge_test(tmp_path, workers):
+    import json
+    import threading
+
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    for worker in workers:
+        (sync / f"started_{worker}.json").write_text(
+            json.dumps({"worker": worker, "start_round": 0})
+        )
+
+    def submit(round_index, worker, value, samples, finished):
+        directory = sync / f"round_{round_index:05d}"
+        directory.mkdir(exist_ok=True)
+        safetensors_torch.save_file(
+            {"weight": torch.full((2,), float(value))},
+            str(directory / f"worker_{worker}.safetensors"),
+        )
+        (directory / f"worker_{worker}.json").write_text(
+            json.dumps({"worker": worker, "samples": samples, "finished": finished})
+        )
+
+    def run(**options):
+        from alce.judges.vlm_judge_model import merge_rounds
+
+        thread = threading.Thread(
+            target=merge_rounds,
+            args=(sync, list(workers)),
+            kwargs={"poll_seconds": 0.01, "log": lambda message: None, **options},
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    return torch, safetensors_torch, sync, submit, run
+
+
+def _wait_for(path, timeout_seconds=20.0):
+    import time
+
+    deadline = time.time() + timeout_seconds
+    while not path.exists():
+        assert time.time() < deadline, f"{path} never appeared"
+        time.sleep(0.01)
+
+
+def test_merge_rounds_waits_for_everyone_when_every_arrival_has_finished(tmp_path) -> None:
+    import time
+
+    torch, safetensors_torch, sync, submit, run = _start_merge_test(tmp_path, ["air", "zephyrus"])
+    from alce.judges.vlm_judge_model import FINAL_MERGED_FILE, MERGED_FILE
+
+    submit(0, "air", 1.0, 10, True)
+    thread = run(straggler_minutes=0.0)
+    time.sleep(0.3)
+    assert not (sync / "round_00000" / MERGED_FILE).exists()
+    submit(0, "zephyrus", 3.0, 10, True)
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    final = safetensors_torch.load_file(str(sync / FINAL_MERGED_FILE))
+    assert torch.allclose(final["weight"], torch.full((2,), 2.0))
+
+
+def test_merge_rounds_folds_a_late_submission_into_the_next_round(tmp_path) -> None:
+    import json
+
+    torch, safetensors_torch, sync, submit, run = _start_merge_test(tmp_path, ["air", "zephyrus"])
+    from alce.judges.vlm_judge_model import (
+        FINAL_MERGED_FILE,
+        MERGED_FILE,
+        MERGED_INFORMATION_FILE,
+    )
+
+    submit(0, "air", 1.0, 10, False)
+    thread = run(straggler_minutes=0.0)
+    _wait_for(sync / "round_00000" / MERGED_FILE)
+    round_zero = json.loads((sync / "round_00000" / MERGED_INFORMATION_FILE).read_text())
+    assert round_zero["workers"] == ["air"]
+    # zephyrus submits its last round after round 0 was merged without it
+    submit(0, "zephyrus", 5.0, 10, True)
+    submit(1, "air", 2.0, 10, True)
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    round_one = json.loads((sync / "round_00001" / MERGED_INFORMATION_FILE).read_text())
+    assert round_one["late"] == [[0, "zephyrus"]]
+    final = safetensors_torch.load_file(str(sync / FINAL_MERGED_FILE))
+    assert torch.allclose(final["weight"], torch.full((2,), 3.5))
+
+
+def test_merge_rounds_resumes_without_reusing_merged_submissions(tmp_path) -> None:
+    import json
+
+    torch, safetensors_torch, sync, submit, run = _start_merge_test(tmp_path, ["air", "zephyrus"])
+    from alce.judges.vlm_judge_model import FINAL_MERGED_FILE, MERGED_FILE
+
+    submit(0, "air", 1.0, 10, False)
+    submit(0, "zephyrus", 3.0, 10, False)
+    thread = run()
+    _wait_for(sync / "round_00000" / MERGED_FILE)
+    submit(1, "air", 2.0, 10, True)
+    submit(1, "zephyrus", 4.0, 30, True)
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    # a restarted coordinator finds nothing left to do and reuses nothing
+    (sync / FINAL_MERGED_FILE).unlink()
+    restarted = run()
+    restarted.join(timeout=5)
+    assert not restarted.is_alive()
+    assert not (sync / FINAL_MERGED_FILE).exists()
+    assert json.loads((sync / "round_00001" / "merged.json").read_text())["late"] == []
+    final_round = safetensors_torch.load_file(str(sync / "round_00001" / MERGED_FILE))
+    assert torch.allclose(final_round["weight"], torch.full((2,), 3.5))
+
+
 def test_round_synchronizer_reports_when_merged_weights_are_loaded(tmp_path) -> None:
     torch = pytest.importorskip("torch")
     safetensors_torch = pytest.importorskip("safetensors.torch")
