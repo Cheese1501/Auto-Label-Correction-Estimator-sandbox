@@ -527,3 +527,22 @@ Mỗi thay đổi được ghi một dòng ngay khi làm. Ghi chú: các dòng t
 - Bài nộp rơi vào vòng đã gộp (máy chậm, hoặc máy nhập muộn như `pro_tail` ở vòng 27) được tính vào lần gộp kế tiếp theo số mẫu, thay vì bị bỏ; cờ xong của nó có hiệu lực ngay, nên bộ gộp không chờ một máy đã dừng.
 - Mỗi vòng ghi thêm `merged.json` (máy đã dùng, bài muộn, tổng mẫu), để khi chạy lại bộ gộp biết bài nào đã gộp và không dùng lại. Vòng cũ không có file này thì coi như đã dùng mọi bài có mặt.
 - 3 test mới: vòng có mọi bài đã xong thì chờ máy còn lại; bài muộn được gộp vào vòng sau (merged.json ghi lại); chạy lại không dùng lại bài đã gộp. Toàn bộ: 371 passed (18 test judge qua trong venv có torch).
+
+### 14/12/2026 14:59 — Kết quả judge fine-tune `main2b_full` (Qwen3-VL-2B LoRA, 35.785 mẫu estimator_train)
+- Chấm xong 14:59 (Air nửa đầu 2,4 s/ảnh, Pro nửa sau 1,8 s/ảnh). Báo cáo: `experiments/vlm_judge_report_estimator_val.json`, `experiments/vlm_judge_report_calibration.json`.
+- Riêng judge (điểm thô):
+
+  | | estimator_val (3.972 ảnh) | | | calibration (3.926 ảnh) | | |
+  |---|---|---|---|---|---|---|
+  | | AUROC bad | AUROC critical | Spearman effort | AUROC bad | AUROC critical | Spearman effort |
+  | VLM gốc | 0,528 | 0,765 | 0,104 | 0,533 | 0,788 | 0,110 |
+  | Bản thử 2.000 mẫu (1.000 ảnh) | 0,621 | 0,844 | 0,070 | – | – | – |
+  | **main2b_full** | **0,692** | **0,862** | **0,330** | **0,711** | **0,880** | **0,366** |
+  | Stacking từ B5c (đối chứng) | 0,837 | 0,888 | 0,632 | 0,837 | 0,895 | 0,630 |
+
+- Ghép với B5c (stacking 5 fold × 20 lần, so với stacking chỉ từ B5c; khoảng là dao động giữa các lần chia fold, chưa phải bootstrap theo ảnh):
+  - estimator_val: critical **+0,0060** [+0,0053; +0,0066]; bad −0,0006 [−0,0015; −0,0002]; effort Spearman +0,0001 (≈ 0); MAE effort tốt hơn 0,0002.
+  - calibration: critical **+0,0092** [+0,0089; +0,0098] (0,895 → 0,904); bad +0,0011 [+0,0005; +0,0017]; effort Spearman +0,0031; QWK mức effort +0,0125 [+0,0049; +0,0198].
+  - VLM gốc ghép vào: ≈ 0 hoặc âm trên cả hai tập.
+- Nhận xét: fine-tune đầy đủ cải thiện rõ so với bản thử và VLM gốc, nhưng riêng nó vẫn kém B5c. Khi ghép, phần thêm đáng kể duy nhất là **critical_miss (sót/nhầm người) +0,006 đến +0,009 AUROC**, cùng chiều trên cả hai tập; bad và effort thêm rất ít. Lần đầu một judge đọc ảnh cho tín hiệu riêng ngoài B5c ổn định trên hai tập.
+- Việc tiếp theo đề xuất: bootstrap ghép cặp theo ảnh cho gain critical; xem gain có giữ khi đưa vào `p_critical_miss` của policy (chặn ACCEPT) không; chi phí chạy (≈ 2 s/ảnh trên Mac) so với gate chỉ gọi judge cho ảnh chưa chắc. Chưa đưa vào fusion / `proposed_variant` (cần trưởng nhóm duyệt).
