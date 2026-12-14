@@ -8,6 +8,14 @@ Giao diện React tiếng Việt minh họa hệ thống phân luồng 3 nhánh 
 2. **Kết quả (`/results`)**: Trình bày số liệu nghiên cứu tĩnh (không cần backend): so sánh chỉ số `B5 → B5c`, bảng so sánh các quy trình làm việc (giây mô phỏng), độ chính xác dự tính và kết quả thử nghiệm mô hình ngôn ngữ–hình ảnh kiểm tra thứ hai (VLM Judge).
 3. **Cách hoạt động (`/how-it-works`)**: Mô tả quy trình 5 bước, công thức chi phí và bảng đơn giá thời gian mô phỏng (`base_v1` và `literature_v2`), kiểm chứng công thức công sửa `E` mới, biểu đồ thí nghiệm làm hỏng dần nhãn chuẩn (0–100%), độ độc lập với độ đông ảnh và danh sách tiêu chí nghiệm thu.
 
+## Chế độ demo công khai (`--public-demo`)
+
+Cùng bản build frontend tự động thích ứng khi máy chủ chạy ở chế độ công khai (`alce serve --public-demo`, trả về `public_demo: true` và `cvat: "LocalPackage"` ở `GET /api/health`):
+
+- Hiển thị thanh thông báo bản demo nghiên cứu phi thương mại và liên kết mã nguồn ở mọi trang.
+- Ẩn mục ảnh mẫu BDD100K; người dùng tự tải ảnh lên và ảnh không được lưu trên máy chủ (`web_id: null`).
+- Thẻ CVAT chuyển sang chế độ tải gói `alce-cvat-*.zip` (`POST /api/web/cvat/package`) kèm hướng dẫn nhập vào CVAT chạy trên máy cá nhân.
+
 ## Chế độ ẩn ảnh để chụp màn hình (`?redact=1`)
 
 Thêm `?redact=1` vào địa chỉ bất kỳ trang nào (ví dụ `http://localhost:5173/?redact=1`) để thay toàn bộ điểm ảnh của ảnh chụp bằng nền gradient tối cùng kích thước, đồng thời giữ nguyên khung đối tượng, nhãn lớp và mọi con số.

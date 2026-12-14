@@ -4,7 +4,9 @@ The detector is faked with the stored pre-labels of each image, so the check cov
 building, the locked estimator and the locked policy without YOLO or DINOv3 (CPU, CI).
 """
 
+import io
 import json
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -16,7 +18,7 @@ from alce.annotation.uploaded_batch import read_batch, save_batch
 from alce.detectors.infer import read_parts
 from alce.estimators.estimator import ImageEstimator
 from alce.routing.policy import locked_routing_policy
-from alce.service.api import create_app, safe_image_id
+from alce.service.api import StripApiPrefix, create_app, safe_image_id
 from alce.service.inference import InferenceEngine, yolo_device_of
 from alce.service.web import difficulty_fields, effort_level_fields, prediction_difficulty
 from test_pipeline_end_to_end import run, workspace  # noqa: F401  (module fixture)
@@ -463,3 +465,50 @@ def test_web_demo_policy_and_samples(served, tmp_path, monkeypatch):
         assert image.status_code == 200
         assert image.headers["content-type"] == "image/jpeg"
         assert client.get("/web/demo/samples/unknown-id/image").status_code == 404
+
+
+def test_public_demo_serves_frontend_and_stores_nothing(served, tmp_path):
+    root, engine = served
+    row = next(final_test_images(root).itertuples())
+    frontend = tmp_path / "dist"
+    (frontend / "assets").mkdir(parents=True)
+    (frontend / "index.html").write_text("<html>ALCE</html>")
+    (frontend / "assets" / "app.js").write_text("console.log(1)")
+    with pytest.raises(ValueError):
+        create_app(lambda: engine, public_demo=True, cvat_enabled=True)
+    application = create_app(lambda: engine, public_demo=True, frontend_directory=frontend)
+    before = sorted(path.name for path in (root / "data").iterdir())
+    with TestClient(StripApiPrefix(application)) as client:
+        health = client.get("/api/health").json()
+        assert health["public_demo"] is True and health["cvat"] == "LocalPackage"
+        assert client.get("/api/web/demo/samples").json() == {"samples": []}
+        assert client.get("/api/web/demo/policy").json()["variant"] == "B5_operation"
+        assert client.get("/docs").text == "<html>ALCE</html>"  # no API docs in public mode
+        assert client.get("/results").text == "<html>ALCE</html>"
+        assert client.get("/assets/app.js").text == "console.log(1)"
+        assert client.get("/../pyproject.toml").text == "<html>ALCE</html>"
+        # no dataset browsing: unknown API paths fall through to the page, never to JSON
+        assert client.get("/api/web/images").text == "<html>ALCE</html>"
+
+        name = f"{row.image_id}.jpg"  # the stored-predictions detector keys on the file stem
+        with open(row.path, "rb") as file:
+            content = file.read()
+        predicted = client.post("/api/web/predict", files={"image": (name, content, "image/jpeg")})
+        assert predicted.status_code == 200, predicted.text
+        body = predicted.json()
+        direct = engine.predict(row.path, row.image_id)
+        assert body["web_id"] is None and body["route"] == direct["route"]
+        assert body["prelabels"] == direct["prelabels"] and "level" in body
+
+        package = client.post(
+            "/api/web/cvat/package", files={"image": (name, content, "image/jpeg")}
+        )
+        assert package.status_code == 200, package.text
+        assert package.headers["content-type"] == "application/zip"
+        assert f'filename="alce-cvat-{row.image_id}.zip"' in package.headers["content-disposition"]
+        with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
+            assert archive.read(name) == content
+            assert "cvat_import.py" in archive.namelist()
+        bad = client.post("/api/web/cvat/package", files={"image": ("a.jpg", b"no", "image/jpeg")})
+        assert bad.status_code == 400
+    assert sorted(path.name for path in (root / "data").iterdir()) == before

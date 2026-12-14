@@ -10,6 +10,9 @@ import type {
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
+export const SOURCE_CODE_URL =
+  'https://github.com/Cheese1501/Auto-Label-Correction-Estimator-sandbox'
+
 export const DEFAULT_POLICY: DemoPolicy = {
   variant: 'B5c_context',
   locked_at: '2026-12-13T07:47:06+00:00',
@@ -153,6 +156,39 @@ function normalizeCvatResponse(webId: string, raw: Record<string, unknown>): Cva
   }
 }
 
+function parseContentDispositionFileName(header: string | null, fallback = 'alce-cvat.zip'): string {
+  if (!header) return fallback
+  const starMatch = header.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i)
+  if (starMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(starMatch[1].trim().replace(/^["']|["']$/g, ''))
+      const base = decoded.split(/[\\/]/).pop()?.trim()
+      if (base) return base
+    } catch {
+      // Fall through to plain filename parsing.
+    }
+  }
+  const plainMatch = header.match(/filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;\r\n]+))/i)
+  const raw = (plainMatch?.[1] ?? plainMatch?.[2] ?? plainMatch?.[3] ?? '').trim()
+  const base = raw.split(/[\\/]/).pop()?.trim()
+  return base || fallback
+}
+
+export function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.rel = 'noopener'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, 1_000)
+}
+
 export const alceApi = {
   health: () => requestJson<HealthResponse>('/health', undefined, 5_000),
 
@@ -192,6 +228,7 @@ export const alceApi = {
       height,
       fileName: label || file.name,
       sourceKind,
+      file,
     }
   },
 
@@ -223,5 +260,47 @@ export const alceApi = {
       30_000,
     )
     return normalizeCvatResponse(webId, raw)
+  },
+
+  downloadCvatPackage: async (file: File): Promise<{ blob: Blob; fileName: string }> => {
+    const form = new FormData()
+    form.append('image', file)
+    let response: Response
+    try {
+      response = await fetch(toApiUrl('/web/cvat/package'), {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(120_000),
+      })
+    } catch (cause) {
+      const timedOut = cause instanceof DOMException && cause.name === 'TimeoutError'
+      throw new Error(
+        timedOut
+          ? 'Máy chủ phản hồi quá chậm. Hãy thử lại.'
+          : 'Không kết nối được máy chủ. Hãy kiểm tra xem dịch vụ ALCE đã chạy chưa.',
+        { cause },
+      )
+    }
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? ''
+      let detail: unknown
+      if (contentType.includes('application/json')) {
+        try {
+          const payload = (await response.json()) as { detail?: unknown }
+          detail = payload?.detail
+        } catch {
+          // Ignore malformed JSON error body.
+        }
+      }
+      throw buildApiError(response.status, detail)
+    }
+
+    const fileName = parseContentDispositionFileName(
+      response.headers.get('content-disposition'),
+      'alce-cvat.zip',
+    )
+    const blob = await response.blob()
+    return { blob, fileName }
   },
 }

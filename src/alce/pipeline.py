@@ -3045,23 +3045,40 @@ def serve(
             "used by the web demo; without it, the binary V3 policy (binary_v3.json)."
         ),
     ] = False,
+    public_demo: Annotated[
+        bool,
+        typer.Option(
+            help="Public research demo: three-route policy, nothing stored, no dataset browsing, "
+            "no server-side CVAT or Jev; may listen on a public host. Implies --legacy."
+        ),
+    ] = False,
+    frontend_directory: Annotated[
+        Path | None,
+        typer.Option(help="Serve this `npm run build` output at / and the API also under /api."),
+    ] = None,
 ) -> None:
     """Internal API (PROJECT_PLAN §9.3): /health, /predict, /metrics with the locked models."""
     import uvicorn
 
-    from alce.service.api import create_app
+    from alce.service.api import StripApiPrefix, create_app
     from alce.service.inference import InferenceEngine
 
+    if public_demo and (web or web_cvat or web_jev):
+        raise typer.BadParameter("--public-demo cannot be combined with the web extensions.")
     if (web or web_cvat or web_jev) and host not in ("127.0.0.1", "localhost", "::1"):
         raise typer.BadParameter("The web extensions require a loopback host.")
+    legacy = legacy or public_demo
+    application = create_app(
+        lambda: InferenceEngine.from_artifacts(device=device, legacy=legacy),
+        web_directory=resolve_path("data") if web or web_cvat or web_jev else None,
+        cvat_enabled=web_cvat,
+        jev_enabled=web_jev,
+        binary=not legacy,
+        public_demo=public_demo,
+        frontend_directory=frontend_directory,
+    )
     uvicorn.run(
-        create_app(
-            lambda: InferenceEngine.from_artifacts(device=device, legacy=legacy),
-            web_directory=resolve_path("data") if web or web_cvat or web_jev else None,
-            cvat_enabled=web_cvat,
-            jev_enabled=web_jev,
-            binary=not legacy,
-        ),
+        StripApiPrefix(application) if frontend_directory is not None else application,
         host=host,
         port=port,
     )

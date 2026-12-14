@@ -9,7 +9,8 @@ export interface HealthResponse {
   uses_dinov3?: boolean
   experiment_version?: string | null
   web_extensions?: boolean
-  cvat?: 'Disabled' | 'Configured' | 'Unavailable' | string
+  public_demo?: boolean
+  cvat?: 'Disabled' | 'Configured' | 'Unavailable' | 'LocalPackage' | string
 }
 
 export interface PrelabelBox {
@@ -94,4 +95,5 @@ export interface AnalyzedImage {
   height: number
   fileName: string
   sourceKind: 'upload' | 'sample'
+  file?: File
 }

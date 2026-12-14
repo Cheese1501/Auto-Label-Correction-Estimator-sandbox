@@ -5,7 +5,9 @@ import {
   Activity,
   BookOpen,
   ChartNoAxesCombined,
+  ExternalLink,
   EyeOff,
+  Info,
   Menu,
   Moon,
   PanelLeftClose,
@@ -15,7 +17,7 @@ import {
   Sun,
   X,
 } from 'lucide-react'
-import { alceApi } from '../../services/api'
+import { alceApi, SOURCE_CODE_URL } from '../../services/api'
 import { useTheme } from '../../hooks/theme'
 import { useRedact } from '../../hooks/redact'
 import { Badge, Button } from '../ui'
@@ -78,6 +80,7 @@ export function Shell() {
   }
 
   const shortModel = healthQuery.data?.model_version?.split('@')[0]
+  const isPublicDemo = Boolean(healthQuery.data?.public_demo)
 
   return (
     <div className={`shell${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
@@ -226,6 +229,26 @@ export function Shell() {
             </div>
           </div>
         </header>
+
+        {isPublicDemo && (
+          <aside className="public-demo-bar" aria-label="Thông báo bản demo nghiên cứu">
+            <Info size={15} className="public-demo-bar-icon" aria-hidden="true" />
+            <p className="public-demo-bar-text">
+              Bản demo nghiên cứu, phi thương mại. Ảnh bạn tải lên chỉ dùng để phân tích rồi bị xóa,
+              không lưu trên máy chủ. Thời gian là giây mô phỏng, không đo trên người thật. Mô hình
+              huấn luyện trên BDD100K (giấy phép phi thương mại); YOLO của Ultralytics (AGPL-3.0).{' '}
+              <a
+                href={SOURCE_CODE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="public-demo-link"
+              >
+                Mã nguồn
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </p>
+          </aside>
+        )}
 
         <main id="main-content" className="shell-main">
           <Outlet />

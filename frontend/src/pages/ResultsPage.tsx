@@ -21,7 +21,7 @@ export default function ResultsPage() {
   return (
     <div className="page-stack">
       <PageHeader
-        eyebrow="Số liệu nghiên cứu · BDD100K calibration (3.926 ảnh)"
+        eyebrow="Số liệu nghiên cứu · BDD100K final_test (10.000 ảnh)"
         title="Kết quả thực nghiệm"
         subtitle={resultsData.split_note}
       />

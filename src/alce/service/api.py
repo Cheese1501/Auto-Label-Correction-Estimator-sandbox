@@ -5,6 +5,14 @@
     GET  /metrics?split=    stored evaluation report (policy results, estimator metrics,
                             paired comparisons, compute cost, sensitivity summaries)
 
+Public demo (`alce serve --public-demo`): only the endpoints the React demo needs, nothing stored
+on the server, no dataset browsing; the built frontend is served at / and the API also under /api.
+
+    GET  /web/demo/policy   thresholds of the locked policy
+    GET  /web/demo/samples  always empty (no BDD100K images are published)
+    POST /web/predict       like /predict, plus the web display fields; web_id is null
+    POST /web/cvat/package  zip to open the image and its pre-labels in the visitor's own CVAT
+
 The engine is loaded once at start-up. Nothing here reads GT: /metrics only serves the reports
 that `alce evaluate` and `alce sensitivity` already wrote.
 """
@@ -15,6 +23,7 @@ import io
 import json
 import re
 import tempfile
+import threading
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +32,7 @@ from uuid import uuid4
 
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from alce.service.inference import InferenceEngine
@@ -71,9 +81,17 @@ def create_app(
     cvat_enabled: bool = False,
     jev_enabled: bool = False,
     binary: bool = False,
+    public_demo: bool = False,
+    frontend_directory: Path | None = None,
 ) -> FastAPI:
-    """`engine_loader` runs once at start-up (tests pass an engine with fake models)."""
+    """`engine_loader` runs once at start-up (tests pass an engine with fake models).
+
+    public_demo serves the demo endpoints without web_directory (no stored uploads, no CVAT or
+    Jev calls from the server); frontend_directory (a `vite build` output) is served at /."""
+    if public_demo and (web_directory is not None or cvat_enabled or jev_enabled or binary):
+        raise ValueError("the public demo serves the three-route policy without web extensions")
     state: dict = {}
+    engine_lock = threading.Lock()  # one image at a time through the detector and estimator
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -85,6 +103,7 @@ def create_app(
         title="ALCE internal API",
         description="Pre-label quality, simulated correction cost and route for one image.",
         lifespan=lifespan,
+        **({"docs_url": None, "redoc_url": None, "openapi_url": None} if public_demo else {}),
     )
 
     def experiments() -> Path:
@@ -125,6 +144,7 @@ def create_app(
                 if web_directory is not None
                 else {}
             ),
+            **({"public_demo": True, "cvat": "LocalPackage"} if public_demo else {}),
         }
 
     @app.post("/predict", response_model=BinaryPrediction if binary else None)
@@ -138,6 +158,12 @@ def create_app(
     def predict_upload(
         image: UploadFile, image_id: str | None, cost_profile: str | None, web_id: str | None = None
     ) -> dict:
+        return analyse_upload(image, image_id, cost_profile, web_id)[0]
+
+    def analyse_upload(
+        image: UploadFile, image_id: str | None, cost_profile: str | None, web_id: str | None = None
+    ) -> tuple[dict, bytes, str, tuple[int, int]]:
+        """Answer, the analysed image bytes, their suffix and size (EXIF orientation applied)."""
         content = image.file.read(MAXIMUM_UPLOAD_BYTES + 1)
         if len(content) > MAXIMUM_UPLOAD_BYTES:
             raise HTTPException(413, "image larger than 25 MB")
@@ -167,7 +193,8 @@ def create_app(
                     path = Path(directory) / ("image" + IMAGE_FORMATS[image_format])
                     path.write_bytes(content)
             try:
-                answer = engine.predict(path, identifier, cost_profile)
+                with engine_lock:
+                    answer = engine.predict(path, identifier, cost_profile)
             except (KeyError, FileNotFoundError) as error:
                 raise HTTPException(400, f"unknown cost profile {cost_profile}") from error
             except ValueError as error:  # e.g. a direct estimator asked for another profile
@@ -186,7 +213,7 @@ def create_app(
                     ),
                 }
                 persist_prediction(web_data.uploads, web_id, path, answer, size)
-            return answer
+            return answer, path.read_bytes(), path.suffix, size
 
     if web_directory is not None:
 
@@ -196,6 +223,9 @@ def create_app(
             cost_profile: Annotated[str | None, Form()] = None,
         ) -> dict:
             return predict_upload(image, None, cost_profile, "upload-" + uuid4().hex)
+
+    if public_demo:
+        register_public_demo(app, analyse_upload, binary)
 
     @app.get("/metrics")
     def metrics(split: SplitWithReport = "final_test") -> dict:
@@ -211,4 +241,82 @@ def create_app(
         except FileNotFoundError as error:
             raise HTTPException(404, str(error)) from error
 
+    if frontend_directory is not None:
+        register_frontend(app, Path(frontend_directory))
     return app
+
+
+def register_public_demo(app: FastAPI, analyse_upload: Callable, binary: bool) -> None:
+    """Demo endpoints of the public site: the answer is returned, never stored."""
+    from alce.annotation.local_cvat_package import build_local_cvat_package
+    from alce.service.web import demo_policy_summary, prediction_difficulty
+
+    @app.get("/web/demo/policy")
+    def demo_policy() -> dict:
+        from alce.configuration import resolve_path
+
+        path = resolve_path("models") / "policy" / "locked_policy.json"
+        if not path.is_file():
+            raise HTTPException(404, "no locked policy")
+        return demo_policy_summary(json.loads(path.read_text(encoding="utf-8")))
+
+    @app.get("/web/demo/samples")
+    def demo_samples() -> dict:
+        return {"samples": []}
+
+    @app.post("/web/predict")
+    def public_predict(
+        image: Annotated[UploadFile, File(description="JPEG or PNG image")],
+    ) -> dict:
+        answer = analyse_upload(image, None, None)[0]
+        return {**answer, "web_id": None, "uses_dinov3": False, **prediction_difficulty(answer)}
+
+    @app.post("/web/cvat/package")
+    def cvat_package(
+        image: Annotated[UploadFile, File(description="JPEG or PNG image")],
+    ) -> Response:
+        answer, content, suffix, (width, height) = analyse_upload(image, None, None)
+        answer = {**answer, **prediction_difficulty(answer)}
+        name = safe_image_id(image.filename, "image")
+        archive = build_local_cvat_package(content, name + suffix, width, height, answer)
+        return Response(
+            archive,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="alce-cvat-{name}.zip"'},
+        )
+
+
+def register_frontend(app: FastAPI, directory: Path) -> None:
+    """Serve a `vite build` output: files as they are, any other GET path -> index.html (the
+    React router handles /results, /how-it-works, ...). Registered last, after the API."""
+    from fastapi.staticfiles import StaticFiles
+
+    root = directory.resolve()
+    index = root / "index.html"
+    if not index.is_file():
+        raise FileNotFoundError(f"{index} is missing: run `npm run build` in frontend/")
+    if (root / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=root / "assets"), name="frontend-assets")
+
+    @app.get("/{requested:path}", include_in_schema=False)
+    def frontend(requested: str):
+        candidate = (root / requested).resolve()
+        if requested and candidate.is_relative_to(root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index)
+
+
+class StripApiPrefix:
+    """ASGI wrapper: /api/... reaches the app as /... (the frontend calls /api, as with the Vite
+    proxy in development), so one process serves both the page and the API."""
+
+    def __init__(self, application) -> None:
+        self.application = application
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            path = scope["path"]
+            if path == "/api" or path.startswith("/api/"):
+                stripped = path[4:] or "/"
+                scope = {**scope, "path": stripped, "raw_path": stripped.encode()}
+        await self.application(scope, receive, send)

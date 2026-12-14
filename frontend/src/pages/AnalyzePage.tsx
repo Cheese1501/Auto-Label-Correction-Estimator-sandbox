@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Clock,
   Cpu,
+  Download,
+  ExternalLink,
   EyeOff,
   ImageUp,
   Info,
@@ -20,7 +22,7 @@ import {
   Upload,
   Wrench,
 } from 'lucide-react'
-import { alceApi, DEFAULT_POLICY, toApiUrl } from '../services/api'
+import { alceApi, DEFAULT_POLICY, toApiUrl, triggerBlobDownload } from '../services/api'
 import type { AnalyzedImage, CvatTaskInfo, DemoPolicy, DemoSample, PredictResponse } from '../types/alce'
 import { useRedact } from '../hooks/redact'
 import {
@@ -416,7 +418,102 @@ function OperationsCard({ prediction }: { prediction: PredictResponse }) {
   )
 }
 
-function CvatHandoffCard({
+const CVAT_INSTALL_DOCS_URL = 'https://docs.cvat.ai/docs/administration/basics/installation/'
+
+function CvatLocalPackageCard({
+  prediction,
+  file,
+}: {
+  prediction: PredictResponse
+  file: File | undefined
+}) {
+  const [downloadedFileName, setDownloadedFileName] = useState<string | null>(null)
+
+  const downloadMutation = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error('Không có tệp ảnh để tạo gói CVAT.')
+      const result = await alceApi.downloadCvatPackage(file)
+      triggerBlobDownload(result.blob, result.fileName)
+      return result.fileName
+    },
+    onSuccess: name => setDownloadedFileName(name),
+  })
+
+  useEffect(() => {
+    setDownloadedFileName(null)
+    downloadMutation.reset()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, prediction.image_id])
+
+  return (
+    <Card
+      title="Mở trong CVAT trên máy bạn"
+      subtitle={
+        prediction.route === 'MANUAL'
+          ? 'Tải gói ảnh và hướng dẫn để tạo task vẽ từ đầu trong CVAT nội bộ'
+          : 'Tải gói ảnh, khung YOLO (CVAT 1.1) và script nhập vào CVAT nội bộ'
+      }
+      aside={<Download size={16} className="muted-icon" aria-hidden="true" />}
+    >
+      <div className="cvat-body">
+        <div className="cvat-action-row">
+          <Button
+            variant="primary"
+            disabled={!file || downloadMutation.isPending}
+            onClick={() => downloadMutation.mutate()}
+          >
+            {downloadMutation.isPending ? (
+              <LoaderCircle size={15} className="spin" aria-hidden="true" />
+            ) : (
+              <Download size={15} aria-hidden="true" />
+            )}
+            {downloadMutation.isPending ? 'Đang tạo gói CVAT…' : 'Tải gói CVAT (.zip)'}
+          </Button>
+          {downloadedFileName && !downloadMutation.isPending && !downloadMutation.isError && (
+            <Badge tone="green">
+              <Check size={12} aria-hidden="true" /> Đã tải {downloadedFileName}
+            </Badge>
+          )}
+          {!file && <span className="muted-text">Không có tệp ảnh để đóng gói.</span>}
+        </div>
+
+        {downloadMutation.isError && (
+          <p className="inline-error" role="alert">
+            <AlertCircle size={15} aria-hidden="true" />
+            <span>{downloadMutation.error.message}</span>
+          </p>
+        )}
+
+        <ol className="cvat-steps">
+          <li>
+            Chạy CVAT trên máy của bạn (
+            <a
+              href={CVAT_INSTALL_DOCS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="cvat-inline-link"
+            >
+              hướng dẫn cài đặt
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            ).
+          </li>
+          <li>
+            Giải nén gói, chạy <code>pip install cvat-sdk</code> rồi{' '}
+            <code>python cvat_import.py --user &lt;tên đăng nhập&gt;</code> (mật khẩu được hỏi
+            trong terminal, không gửi đi đâu khác).
+          </li>
+          <li>
+            Hoặc nhập tay theo <code>HUONG_DAN.md</code> trong gói (tạo task, tải ảnh, Upload
+            annotations định dạng &ldquo;CVAT 1.1&rdquo;).
+          </li>
+        </ol>
+      </div>
+    </Card>
+  )
+}
+
+function CvatServerHandoffCard({
   prediction,
   cvatStatus,
 }: {
@@ -510,6 +607,23 @@ function CvatHandoffCard({
   )
 }
 
+function CvatHandoffCard({
+  prediction,
+  file,
+  cvatStatus,
+  publicDemo,
+}: {
+  prediction: PredictResponse
+  file?: File
+  cvatStatus: string | undefined
+  publicDemo?: boolean
+}) {
+  if (publicDemo || cvatStatus === 'LocalPackage') {
+    return <CvatLocalPackageCard prediction={prediction} file={file} />
+  }
+  return <CvatServerHandoffCard prediction={prediction} cvatStatus={cvatStatus} />
+}
+
 function TechnicalDetails({
   prediction,
   policy,
@@ -586,7 +700,7 @@ function TechnicalDetails({
                 </dd>
               </div>
               <div>
-                <dt>Mã ảnh / Phiên tải lên</dt>
+                <dt>{prediction.web_id ? 'Mã ảnh / Phiên tải lên' : 'Mã ảnh'}</dt>
                 <dd className="mono">
                   {prediction.image_id}
                   {prediction.web_id ? ` · ${prediction.web_id}` : ''}
@@ -662,6 +776,7 @@ export default function AnalyzePage() {
   })
 
   const isOnline = healthQuery.data?.status === 'ok'
+  const isPublicDemo = Boolean(healthQuery.data?.public_demo)
 
   const policyQuery = useQuery({
     queryKey: ['demo-policy'],
@@ -674,13 +789,13 @@ export default function AnalyzePage() {
   const samplesQuery = useQuery({
     queryKey: ['demo-samples'],
     queryFn: alceApi.samples,
-    enabled: isOnline,
+    enabled: isOnline && !isPublicDemo,
     retry: false,
     staleTime: 60_000,
   })
 
   const policy = policyQuery.data?.policy ?? DEFAULT_POLICY
-  const samples = samplesQuery.data ?? []
+  const samples = isPublicDemo ? [] : (samplesQuery.data ?? [])
   const isOffline = healthQuery.isError
 
   useEffect(() => {
@@ -800,7 +915,7 @@ export default function AnalyzePage() {
             onClick={() => {
               void healthQuery.refetch()
               void policyQuery.refetch()
-              void samplesQuery.refetch()
+              if (!isPublicDemo) void samplesQuery.refetch()
             }}
           >
             <RotateCw
@@ -832,7 +947,11 @@ export default function AnalyzePage() {
                 ? 'Kéo thả ảnh mới vào đây để phân tích ảnh khác'
                 : 'Kéo thả ảnh giao thông vào đây hoặc bấm để chọn tệp'}
             </strong>
-            <p>Hỗ trợ ảnh JPEG hoặc PNG, dung lượng tối đa 25 MB. Thời gian xử lý thường khoảng 1 giây.</p>
+            <p>
+              {isPublicDemo
+                ? 'Hỗ trợ ảnh JPEG hoặc PNG, dung lượng tối đa 25 MB. Thời gian xử lý thường khoảng 1 giây. Ảnh không được lưu lại trên máy chủ.'
+                : 'Hỗ trợ ảnh JPEG hoặc PNG, dung lượng tối đa 25 MB. Thời gian xử lý thường khoảng 1 giây.'}
+            </p>
           </div>
           <Button
             variant={analyzed ? 'outline' : 'primary'}
@@ -943,7 +1062,9 @@ export default function AnalyzePage() {
               <DecisionCard prediction={analyzed.prediction} policy={policy} />
               <CvatHandoffCard
                 prediction={analyzed.prediction}
+                file={analyzed.file}
                 cvatStatus={healthQuery.data?.cvat}
+                publicDemo={healthQuery.data?.public_demo}
               />
             </div>
           </div>
