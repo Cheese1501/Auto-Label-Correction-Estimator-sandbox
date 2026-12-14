@@ -22,6 +22,7 @@ from alce.data.schema import BDD_CLASSES
 from alce.service.v5_batches import (
     BatchStore,
     demo_sample,
+    image_row,
     mispredicted_cases,
     representative_cases,
 )
@@ -300,3 +301,32 @@ def test_declared_case_rules() -> None:
     assert wrong[0]["image_id"] == "i11"  # realized 40% vs predicted 5%
     assert len(wrong) == 4
     assert all(c["decision"] != c["oracle_decision"] for c in wrong if "oracle" in c["rule"])
+
+
+def _row_payload(objects: float, unreviewed: float | None) -> dict:
+    payload = _payload("img-row", "correction", _option("uniform_review", 30, 2, 0), [])
+    payload["source"] = {"kind": "upload"}
+    payload["expected_operations"] = {
+        "prelabel_count": 3,
+        "add": 1.5,
+        "delete": 0.25,
+        "resize": 0.5,
+        "relabel": 0.25,
+    }
+    payload["effort"] = {"effort_score": 0.42, "level": "medium"}
+    payload["quality_constrained"]["predicted_weighted_objects"] = objects
+    payload["quality_constrained"]["predicted_unreviewed_weighted_errors"] = unreviewed
+    return payload
+
+
+def test_image_row_adds_display_fields_without_changing_the_plan_fields() -> None:
+    row = image_row(_row_payload(8.0, 2.0), TARGET)
+    assert row["unreviewed_weighted_error_rate"] == pytest.approx(0.25)
+    assert row["effort_score"] == 0.42 and row["effort_level"] == "medium"
+    assert row["predicted_workload"] == 123.4 and row["decision"] == "correction"
+    assert row["expected_wrong_boxes"] == pytest.approx(1.0)
+
+
+def test_image_row_error_rate_of_an_image_without_objects_is_zero() -> None:
+    assert image_row(_row_payload(0.0, 0.0), TARGET)["unreviewed_weighted_error_rate"] == 0.0
+    assert image_row(_row_payload(5.0, None), TARGET)["unreviewed_weighted_error_rate"] is None

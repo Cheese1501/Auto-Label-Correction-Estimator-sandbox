@@ -384,7 +384,7 @@ def _username(user) -> str | None:
     return getattr(user, "username", None) if user is not None else None
 
 
-def list_group_tasks(sandbox) -> list[dict]:
+def list_group_tasks(sandbox, *, batch_keys: set[str] | None = None) -> list[dict]:
     """Every ALCE group task of the configured sandbox project with its live CVAT state
     (GET requests only). Tasks of other projects, and sandbox tasks whose name does not follow
     the group task scheme, are not returned. Newest first."""
@@ -394,7 +394,7 @@ def list_group_tasks(sandbox) -> list[dict]:
     rows = []
     for task in project.get_tasks():
         parsed = parse_group_task_name(task.name, sandbox.settings)
-        if parsed is None:
+        if parsed is None or (batch_keys is not None and parsed["batch_key"] not in batch_keys):
             continue
         jobs = [
             {

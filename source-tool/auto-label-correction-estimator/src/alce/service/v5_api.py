@@ -34,25 +34,31 @@ second is a simulated annotation cost estimate, never a measured human annotatio
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import os
 import re
+import secrets
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from alce.service.uploads import read_uploaded_image, write_normalized_image
 
 UPLOAD_PREFIX = "upload-"
 IMAGE_ID_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,96}")
+OWNER_COOKIE = "__Host-alce-visitor"
+OWNER_TOKEN_PATTERN = re.compile(r"[0-9a-f]{64}")
 BDD_IMAGE_SIZE = (1280, 720)
 CACHE_SIZE = 64
 OPERATIONS = {
@@ -383,7 +389,7 @@ class V5Service:
             )
         return payload
 
-    def predict_upload(self, image: UploadFile) -> dict:
+    def predict_upload(self, image: UploadFile, owner: str | None = None) -> dict:
         validated = read_uploaded_image(image)
         upload_id = UPLOAD_PREFIX + uuid4().hex
         directory = self.uploads / upload_id
@@ -398,8 +404,25 @@ class V5Service:
             "detector_run": "live",
         }
         predictions.to_parquet(directory / "predictions.parquet", index=False)
+        if owner is not None:
+            (directory / "owner").write_text(owner, encoding="ascii")
         (directory / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
         return payload
+
+    def owns_upload(self, image_id: str, owner: str | None) -> bool:
+        if owner is None or not re.fullmatch(r"upload-[0-9a-f]{32}", image_id):
+            return False
+        try:
+            return (self.uploads / image_id / "owner").read_text(encoding="ascii") == owner
+        except FileNotFoundError:
+            return False
+
+    def owns_batch(self, batch, owner: str | None) -> bool:
+        return (
+            batch.source == "upload"
+            and bool(batch.image_ids)
+            and all(self.owns_upload(image_id, owner) for image_id in batch.image_ids)
+        )
 
     def bdd_image(self, image_id: str, evaluation: bool) -> dict:
         if not self.data.has_image(image_id):
@@ -521,18 +544,24 @@ class V5Service:
             "alce_metadata_removed": not contains_alce_metadata(final, sandbox.settings),
         }
 
-    def cvat_group_tasks(self) -> dict:
+    def cvat_group_tasks(self, *, restricted: bool = False, owner: str | None = None) -> dict:
         """ALCE group tasks of the sandbox with their source batch (read-only)."""
-        from datetime import UTC, datetime
-
         from alce.annotation.v5_cvat_batch import batch_key, list_group_tasks
 
-        sandbox = self.cvat()
+        synced_at = datetime.now(UTC).isoformat()
+        if restricted and owner is None:
+            return {"synced_at": synced_at, "writes_enabled": False, "items": []}
+
         batches: dict[str, object] = {}
-        for batch in self.batches.all():  # newest first: the newest batch owns a shared key
-            batches.setdefault(batch_key(batch.image_ids), batch)
+        for batch in self.batches.all():
+            if not restricted or self.owns_batch(batch, owner):
+                batches.setdefault(batch_key(batch.image_ids), batch)
+        if restricted and not batches:
+            return {"synced_at": synced_at, "writes_enabled": False, "items": []}
+
+        sandbox = self.cvat()
         items = []
-        for row in list_group_tasks(sandbox):
+        for row in list_group_tasks(sandbox, batch_keys=set(batches) if restricted else None):
             batch = batches.get(row["batch_key"])
             items.append(
                 {
@@ -544,8 +573,8 @@ class V5Service:
         return {
             "sandbox_project": sandbox.settings.sandbox_project_name,
             "sandbox_id": sandbox.settings.sandbox_project_id,
-            "writes_enabled": self.cvat_writes,
-            "synced_at": datetime.now(UTC).isoformat(),
+            "writes_enabled": self.cvat_writes and not restricted,
+            "synced_at": synced_at,
             "items": items,
         }
 
@@ -561,10 +590,12 @@ class V5Service:
 
         return int(product_settings()["batches"]["maximum_images"])
 
-    def create_upload_batch(self, images: list[UploadFile], name: str) -> dict:
+    def create_upload_batch(
+        self, images: list[UploadFile], name: str, owner: str | None = None
+    ) -> dict:
         if not images or len(images) > self.batch_limit():
             raise ValueError(f"a batch takes 1 to {self.batch_limit()} images")
-        ids = [self.predict_upload(image)["image_id"] for image in images]
+        ids = [self.predict_upload(image, owner)["image_id"] for image in images]
         batch = self.batches.create(name or f"Lô {len(ids)} ảnh tải lên", ids, "upload")
         return self.batch(batch.batch_id, None)
 
@@ -739,9 +770,13 @@ class V5Service:
         return demo
 
 
-def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
+def create_v5_app(
+    service_loader: Callable[[], V5Service], *, public_demo: bool | None = None
+) -> FastAPI:
     """`service_loader` runs once at start-up (tests pass a service with fake parts)."""
     state: dict = {}
+    if public_demo is None:
+        public_demo = os.environ.get("ALCE_PUBLIC_DEMO") == "true"
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -759,6 +794,58 @@ def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
     def service() -> V5Service:
         return state["service"]
 
+    def restricted(request: Request) -> bool:
+        # In demo mode the loopback API sits behind Caddy, which overwrites this header.
+        return bool(public_demo and request.headers.get("X-ALCE-Role") != "admin")
+
+    def administrator(request: Request) -> None:
+        if restricted(request):
+            raise HTTPException(403, "administrator access required")
+
+    def owner_of(request: Request, response: Response | None = None) -> str | None:
+        if not restricted(request):
+            return None
+        token = request.cookies.get(OWNER_COOKIE, "")
+        if not OWNER_TOKEN_PATTERN.fullmatch(token):
+            if response is None:
+                return None
+            token = secrets.token_hex(32)
+        if response is not None:
+            response.set_cookie(
+                OWNER_COOKIE,
+                token,
+                max_age=7 * 24 * 3600,
+                secure=True,
+                httponly=True,
+                samesite="strict",
+            )
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+    def accessible_image(request: Request, image_id: str) -> str:
+        image_id = checked(image_id)
+        if restricted(request) and not service().owns_upload(image_id, owner_of(request)):
+            raise HTTPException(404, "image not found")
+        return image_id
+
+    def accessible_batch(request: Request, batch_id: str) -> str:
+        batch_id = checked(batch_id)
+        if restricted(request):
+            try:
+                batch = service().batches.get(batch_id)
+            except KeyError as error:
+                raise HTTPException(404, "batch not found") from error
+            if not service().owns_batch(batch, owner_of(request)):
+                raise HTTPException(404, "batch not found")
+        return batch_id
+
+    if public_demo:
+
+        @app.middleware("http")
+        async def disable_shared_cache(request: Request, call_next):
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+
     def checked(image_id: str) -> str:
         if not IMAGE_ID_PATTERN.fullmatch(image_id):
             raise HTTPException(400, "invalid image_id")
@@ -769,20 +856,26 @@ def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
         return {"status": "ok", **service().health}
 
     @app.post("/v5/predict")
-    def predict(image: Annotated[UploadFile, File(description="JPEG or PNG image")]) -> dict:
-        return service().predict_upload(image)
+    def predict(
+        request: Request,
+        response: Response,
+        image: Annotated[UploadFile, File(description="JPEG or PNG image")],
+    ) -> dict:
+        return service().predict_upload(image, owner_of(request, response))
 
     @app.get("/v5/images")
     def images(
+        request: Request,
         decision: str | None = None,
         offset: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> dict:
+        administrator(request)
         return service().catalog(decision, offset, limit)
 
     @app.get("/v5/images/{image_id}")
-    def image(image_id: str, evaluation: bool = False) -> dict:
-        image_id = checked(image_id)
+    def image(request: Request, image_id: str, evaluation: bool = False) -> dict:
+        image_id = accessible_image(request, image_id)
         try:
             if image_id.startswith(UPLOAD_PREFIX):
                 if evaluation:
@@ -793,8 +886,8 @@ def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
             raise HTTPException(404, "image not found") from error
 
     @app.get("/v5/images/{image_id}/file")
-    def image_file(image_id: str):
-        image_id = checked(image_id)
+    def image_file(request: Request, image_id: str):
+        image_id = accessible_image(request, image_id)
         try:
             return FileResponse(service().image_file(image_id))
         except KeyError as error:
@@ -803,11 +896,13 @@ def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
             raise HTTPException(404, "image file is not available locally") from error
 
     @app.get("/v5/demo-cases")
-    def demo_cases() -> dict:
+    def demo_cases(request: Request) -> dict:
+        administrator(request)
         return service().demo_cases()
 
     @app.get("/v5/report")
-    def report() -> dict:
+    def report(request: Request) -> dict:
+        administrator(request)
         return service().data.report()
 
     @app.get("/v5/research")
@@ -854,63 +949,85 @@ def create_v5_app(service_loader: Callable[[], V5Service]) -> FastAPI:
 
     @app.post("/v5/batches")
     def create_batch(
+        request: Request,
+        response: Response,
         images: Annotated[list[UploadFile], File(description="JPEG or PNG images")],
         name: str = "",
     ) -> dict:
-        return batch_call(service().create_upload_batch, images, name)
+        return batch_call(service().create_upload_batch, images, name, owner_of(request, response))
 
     @app.post("/v5/batches/sample")
-    def create_sample_batch(body: dict | None = None) -> dict:
+    def create_sample_batch(request: Request, body: dict | None = None) -> dict:
+        administrator(request)
         body = body or {}
         ids = [checked(i) for i in body.get("image_ids") or []]
         return batch_call(service().create_sample_batch, ids or None, str(body.get("name", "")))
 
     @app.get("/v5/batches")
-    def batches() -> dict:
+    def batches(request: Request) -> dict:
+        administrator(request)
         return service().batch_list()
 
     @app.get("/v5/batches/{batch_id}")
-    def batch(batch_id: str, target: str | None = None) -> dict:
-        return batch_call(service().batch, checked(batch_id), checked_target(target))
+    def batch(request: Request, batch_id: str, target: str | None = None) -> dict:
+        return batch_call(
+            service().batch, accessible_batch(request, batch_id), checked_target(target)
+        )
 
     @app.get("/v5/batches/{batch_id}/cvat")
-    def batch_cvat(batch_id: str, target: str | None = None) -> dict:
-        return batch_call(service().batch_cvat_preview, checked(batch_id), checked_target(target))
+    def batch_cvat(request: Request, batch_id: str, target: str | None = None) -> dict:
+        batch_id = accessible_batch(request, batch_id)
+        result = batch_call(service().batch_cvat_preview, batch_id, checked_target(target))
+        if restricted(request):
+            result["writes_enabled"] = False
+        return result
 
     @app.post("/v5/batches/{batch_id}/cvat")
-    def batch_cvat_create(batch_id: str, target: str | None = None) -> dict:
+    def batch_cvat_create(request: Request, batch_id: str, target: str | None = None) -> dict:
+        administrator(request)
         return batch_call(service().batch_cvat_create, checked(batch_id), checked_target(target))
 
     @app.post("/v5/batches/{batch_id}/cvat/export")
-    def batch_cvat_export(batch_id: str, target: str | None = None) -> dict:
+    def batch_cvat_export(request: Request, batch_id: str, target: str | None = None) -> dict:
+        administrator(request)
         return batch_call(service().batch_cvat_export, checked(batch_id), checked_target(target))
 
     @app.get("/v5/cases")
-    def cases(evaluation: bool = False) -> dict:
+    def cases(request: Request, evaluation: bool = False) -> dict:
+        administrator(request)
         return batch_call(service().cases, evaluation)
 
     @app.get("/v5/cvat/status")
-    def cvat_status() -> dict:
-        return service().cvat_status()
+    def cvat_status(request: Request) -> dict:
+        result = service().cvat_status()
+        if restricted(request):
+            return {"connected": result["connected"], "writes_enabled": False}
+        return result
 
     @app.get("/v5/cvat/group-tasks")
-    def cvat_group_tasks() -> dict:
-        return cvat_call(service().cvat_group_tasks)
+    def cvat_group_tasks(request: Request) -> dict:
+        return cvat_call(
+            lambda: service().cvat_group_tasks(
+                restricted=restricted(request), owner=owner_of(request)
+            )
+        )
 
     @app.get("/v5/cvat/preview/{image_id}")
-    def cvat_preview(image_id: str) -> dict:
-        return cvat_call(service().cvat_preview, image_id)
+    def cvat_preview(request: Request, image_id: str) -> dict:
+        return cvat_call(service().cvat_preview, accessible_image(request, image_id))
 
     @app.post("/v5/cvat/tasks/{image_id}")
-    def cvat_create(image_id: str) -> dict:
+    def cvat_create(request: Request, image_id: str) -> dict:
+        administrator(request)
         return cvat_call(service().cvat_create, image_id)
 
     @app.get("/v5/cvat/tasks/{image_id}/status")
-    def cvat_sync(image_id: str) -> dict:
-        return cvat_call(service().cvat_sync, image_id)
+    def cvat_sync(request: Request, image_id: str) -> dict:
+        return cvat_call(service().cvat_sync, accessible_image(request, image_id))
 
     @app.post("/v5/cvat/tasks/{image_id}/export-final")
-    def cvat_export_final(image_id: str) -> dict:
+    def cvat_export_final(request: Request, image_id: str) -> dict:
+        administrator(request)
         return cvat_call(service().cvat_export_final, image_id)
 
     return app

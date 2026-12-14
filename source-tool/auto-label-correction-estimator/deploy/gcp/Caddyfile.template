@@ -27,6 +27,8 @@ __ALCE_SITE__ {
 			respond @administrator_only "Chức năng này chỉ dành cho quản trị viên." 403
 			uri strip_prefix /api
 			reverse_proxy 127.0.0.1:8000 {
+				# Replace any visitor-supplied role with the authenticated Caddy identity.
+				header_up X-ALCE-Role {http.auth.user.id}
 				transport http {
 					read_timeout 10m
 					write_timeout 10m

@@ -46,6 +46,16 @@ def _report() -> dict:
             "comparisons": {"cost_sensitive - always_quick_review decision_objective": comparison},
         },
         "duplicate_rule_ablation": {"marked_boxes": 0, "j_with_rule_minus_without": comparison},
+        "group_table": {
+            "groups": {
+                "overall": {
+                    "effort_levels": {
+                        "original": {"macro_f1": 0.494},
+                        "cal_b_tuned": {"macro_f1": 0.572},
+                    }
+                }
+            }
+        },
     }
 
 
@@ -62,6 +72,7 @@ def test_research_evidence_reads_artifacts(tmp_path: Path) -> None:
     assert evidence["missing"]["final_test"]["methods"]["b1_only"]["all_missed"] == 0.69
     assert evidence["ablation"]["rows"][-1]["marked_boxes"] == 0
     assert evidence["object_errors"]["confidence"] is None
+    assert evidence["effort"]["level_macro_f1"] == {"original": 0.494, "cal_b_tuned": 0.572}
 
 
 def test_missing_report_raises(tmp_path: Path) -> None:

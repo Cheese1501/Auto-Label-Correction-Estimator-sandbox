@@ -152,6 +152,9 @@ def effort_section(report: dict) -> dict:
     normalized = v4.get("normalized_error_on_v5_target", {})
     estimation = report.get("estimation", {})
     groups = report.get("effort_score", {}).get("groups", {})
+    levels = (
+        report.get("group_table", {}).get("groups", {}).get("overall", {}).get("effort_levels", {})
+    )
     return {
         "split": "final_test",
         "good_bad_auroc": natural.get("good_bad_auroc_predicted_score"),
@@ -164,6 +167,10 @@ def effort_section(report: dict) -> dict:
         "normalized_error_v4": normalized.get("v4"),
         "normalized_error_mae_v5_minus_v4": _comparison(normalized.get("mae v5 - v4")),
         "good_images_predicted_low": report.get("good_images_predicted_low"),
+        # macro F1 of the three Effort Score levels: original cut points and cal-B tuned ones
+        "level_macro_f1": {
+            name: levels.get(name, {}).get("macro_f1") for name in ("original", "cal_b_tuned")
+        },
     }
 
 

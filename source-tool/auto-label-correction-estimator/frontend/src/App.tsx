@@ -1,28 +1,55 @@
-import { lazy, Suspense } from 'react'
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { createBrowserRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StudioProvider } from './studio/context'
 import { StudioShell } from './studio/Shell'
-// Batch-first product UI (v5-qc), approved Claude Design handoff 1797138609-3730.
-const BatchHome = lazy(() => import('./studio/pages/BatchHome'))
-const BatchPlan = lazy(() => import('./studio/pages/BatchPlan'))
-const ImageUpload = lazy(() => import('./studio/pages/ImageUpload'))
-const Workspace = lazy(() => import('./studio/pages/Workspace'))
+
+// Three areas: Phân tích (batch and image analysis), Công việc (CVAT tasks), Nghiên cứu (evaluation).
+const AnalysisStart = lazy(() => import('./studio/pages/AnalysisStart'))
+const BatchOverview = lazy(() => import('./studio/pages/BatchOverview'))
+const ImageDetail = lazy(() => import('./studio/pages/image/ImageDetail'))
 const Work = lazy(() => import('./studio/pages/Work'))
-const Research = lazy(() => import('./studio/pages/Research'))
+const Research = lazy(() => import('./studio/pages/research/Research'))
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false } } })
-const page = (element: React.ReactNode) => <Suspense fallback={null}>{element}</Suspense>
+const page = (element: ReactNode) => <Suspense fallback={null}>{element}</Suspense>
+
+/** Old routes (before the three-area structure) keep working: bookmarks and CVAT links. */
+function LegacyBatch() {
+  const { id = '' } = useParams()
+  const { search } = useLocation()
+  return <Navigate replace to={`/analysis/${encodeURIComponent(id)}${search}`} />
+}
+function LegacyImage() {
+  const { id = '' } = useParams()
+  const { search } = useLocation()
+  const query = new URLSearchParams(search)
+  const batch = query.get('batch')
+  query.delete('batch')
+  const rest = query.toString() ? `?${query}` : ''
+  return <Navigate replace to={batch ? `/analysis/${encodeURIComponent(batch)}/image/${encodeURIComponent(id)}${rest}` : `/analysis/image/${encodeURIComponent(id)}${rest}`} />
+}
+function NotFound() {
+  return <main className="page"><div className="empty-state"><h1 className="section-title">Không tìm thấy trang</h1>
+    <Link to="/analysis" className="button button-secondary">Về Phân tích</Link></div></main>
+}
+
+const router = createBrowserRouter([{
+  element: <StudioShell />,
+  children: [
+    { index: true, element: <Navigate replace to="/analysis" /> },
+    { path: 'analysis', element: page(<AnalysisStart />) },
+    { path: 'analysis/image/:imageId', element: page(<ImageDetail />) },
+    { path: 'analysis/:batchId', element: page(<BatchOverview />) },
+    { path: 'analysis/:batchId/image/:imageId', element: page(<ImageDetail />) },
+    { path: 'work', element: page(<Work />) },
+    { path: 'research', element: page(<Research />) },
+    { path: 'batch/:id', element: <LegacyBatch /> },
+    { path: 'image', element: <Navigate replace to="/analysis" /> },
+    { path: 'image/:id', element: <LegacyImage /> },
+    { path: '*', element: <NotFound /> },
+  ],
+}])
 
 export default function App() {
-  return <QueryClientProvider client={client}><StudioProvider><BrowserRouter><Routes>
-    <Route element={<StudioShell />}>
-      <Route index element={page(<BatchHome />)} />
-      <Route path="batch/:id" element={page(<BatchPlan />)} />
-      <Route path="image" element={page(<ImageUpload />)} />
-      <Route path="image/:id" element={page(<Workspace />)} />
-      <Route path="work" element={page(<Work />)} />
-      <Route path="research" element={page(<Research />)} />
-      <Route path="*" element={<main style={{ padding: '40px 48px' }}><p className="t-c">Không tìm thấy trang. <Link to="/" style={{ color: 'var(--acc)' }}>Về lô ảnh</Link></p></main>} />
-    </Route>
-  </Routes></BrowserRouter></StudioProvider></QueryClientProvider>
+  return <QueryClientProvider client={client}><StudioProvider><RouterProvider router={router} /></StudioProvider></QueryClientProvider>
 }

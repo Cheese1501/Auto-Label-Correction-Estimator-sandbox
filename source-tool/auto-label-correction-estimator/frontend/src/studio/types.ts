@@ -57,6 +57,8 @@ export type BatchImage = {
   prelabels: number; expected_missing: number; expected_wrong_boxes: number
   decision: Decision; option: QcOption; option_text: string; regions_to_check: number[]
   predicted_workload: number; predicted_weighted_error_rate: number
+  // display fields (v5_batches.image_row); absent on servers older than this UI
+  unreviewed_weighted_error_rate?: number | null; effort_score?: number | null; effort_level?: 'low' | 'medium' | 'high' | null
 }
 export type BatchView = {
   batch: Batch; targets: string[]
@@ -80,7 +82,7 @@ export type CvatCreated = { tasks: { task_name: string; task_id: number; decisio
 export type CvatExported = { tasks: { task_name: string; decision: Decision; final_file: string; boxes: number; alce_metadata_removed: boolean; plan_matches_export_before_edits: boolean }[] }
 export type CvatJob = { job_id: number; stage: string; state: string; assignee: string | null; updated_date: string | null }
 export type CvatGroupTask = { task_id: number; task_name: string; url: string; batch_key: string; batch_id: string | null; batch_name: string | null; decision: Decision; target: number; protocol_version: string; status: string; frames: number; jobs: CvatJob[]; jobs_completed: number; assignee: string | null; created_date: string | null; updated_date: string | null }
-export type CvatGroupTasks = { sandbox_project: string; sandbox_id: number; writes_enabled: boolean; synced_at: string; items: CvatGroupTask[] }
+export type CvatGroupTasks = { sandbox_project?: string; sandbox_id?: number; writes_enabled: boolean; synced_at: string; items: CvatGroupTask[] }
 export type CvatStatus = { connected: boolean; writes_enabled: boolean; error?: string; server_version?: string; sandbox_project?: string; sandbox_id?: number; schema_ready?: boolean }
 
 export type Cases = {

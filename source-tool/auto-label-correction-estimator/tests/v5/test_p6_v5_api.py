@@ -169,6 +169,101 @@ def test_health(client) -> None:
     assert client.get("/v5/health").json()["status"] == "ok"
 
 
+def test_public_demo_scopes_batches_images_and_cvat(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from alce.annotation.v5_cvat_batch import batch_key
+
+    service = client.service
+    service.cvat_writes = True
+    service.cvat_factory = lambda: SimpleNamespace(
+        settings=SimpleNamespace(sandbox_project_name="sandbox", sandbox_project_id=1)
+    )
+    monkeypatch.setattr(service, "batch", lambda batch_id, _: {"id": batch_id})
+    monkeypatch.setattr(
+        service, "batch_cvat_preview", lambda *_: {"writes_enabled": True, "tasks": []}
+    )
+    monkeypatch.setattr(service, "cvat_preview", lambda image_id: {"id": image_id})
+    monkeypatch.setattr(service, "cvat_sync", lambda image_id: {"id": image_id})
+    monkeypatch.setattr(
+        service, "cvat_status", lambda: {"connected": True, "writes_enabled": True, "user": "admin"}
+    )
+    tasks = []
+
+    def group_rows(_, *, batch_keys=None):
+        return [task for task in tasks if batch_keys is None or task["batch_key"] in batch_keys]
+
+    monkeypatch.setattr("alce.annotation.v5_cvat_batch.list_group_tasks", group_rows)
+    app = create_v5_app(lambda: service, public_demo=True)
+    with (
+        TestClient(app, base_url="https://testserver") as alice,
+        TestClient(app, base_url="https://testserver") as bob,
+        TestClient(app, base_url="https://testserver", headers={"X-ALCE-Role": "admin"}) as admin,
+    ):
+        assert alice.get("/v5/cvat/group-tasks").json()["items"] == []
+        for index, visitor in enumerate((alice, bob, admin)):
+            uploaded = visitor.post(
+                "/v5/batches", files={"images": ("image.jpg", _jpeg(), "image/jpeg")}
+            )
+            assert uploaded.status_code == 200
+            if index < 2:
+                cookie = uploaded.headers["set-cookie"]
+                assert all(
+                    flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Path=/")
+                )
+            batch = service.batches.get(uploaded.json()["id"])
+            tasks.append({"batch_key": batch_key(batch.image_ids), "task_id": index})
+
+        batches = {
+            item["batch_id"]: item["image_ids"][0]
+            for item in admin.get("/v5/batches").json()["items"]
+        }
+        for visitor, owned_index in ((alice, 0), (bob, 1)):
+            response = visitor.get("/v5/cvat/group-tasks")
+            assert response.headers["cache-control"] == "private, no-store"
+            assert [task["task_id"] for task in response.json()["items"]] == [owned_index]
+            own_batch = response.json()["items"][0]["batch_id"]
+            for batch_id, image_id in batches.items():
+                expected = 200 if batch_id == own_batch else 404
+                for path in (
+                    f"/v5/batches/{batch_id}",
+                    f"/v5/batches/{batch_id}/cvat",
+                    f"/v5/images/{image_id}",
+                    f"/v5/images/{image_id}/file",
+                    f"/v5/cvat/preview/{image_id}",
+                    f"/v5/cvat/tasks/{image_id}/status",
+                ):
+                    assert visitor.get(path).status_code == expected, path
+            assert visitor.get(f"/v5/batches/{own_batch}/cvat").json()["writes_enabled"] is False
+            assert visitor.get("/v5/cvat/status").json() == {
+                "connected": True,
+                "writes_enabled": False,
+            }
+            for path in (
+                "/v5/batches",
+                "/v5/images",
+                "/v5/cases?evaluation=true",
+                "/v5/demo-cases",
+                "/v5/report",
+            ):
+                assert visitor.get(path).status_code == 403
+            for path in (
+                "/v5/batches/sample",
+                f"/v5/batches/{own_batch}/cvat",
+                f"/v5/batches/{own_batch}/cvat/export",
+                f"/v5/cvat/tasks/{batches[own_batch]}",
+                f"/v5/cvat/tasks/{batches[own_batch]}/export-final",
+            ):
+                assert visitor.post(path).status_code == 403
+        assert len(admin.get("/v5/cvat/group-tasks").json()["items"]) == 3
+        assert admin.get("/v5/cvat/status").json()["writes_enabled"] is True
+        standalone = bob.post(
+            "/v5/predict", files={"image": ("image.jpg", _jpeg(), "image/jpeg")}
+        ).json()["image_id"]
+        assert bob.get(f"/v5/images/{standalone}").status_code == 200
+        assert alice.get(f"/v5/images/{standalone}").status_code == 404
+
+
 def test_evaluation_is_appended_after_an_unchanged_inference_answer(client) -> None:
     inference = client.get("/v5/images/img-1").json()
     evaluation = client.get("/v5/images/img-1?evaluation=true").json()

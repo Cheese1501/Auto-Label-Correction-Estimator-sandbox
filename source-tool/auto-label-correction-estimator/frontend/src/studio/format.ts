@@ -20,8 +20,6 @@ export function roughDuration(value: number | null | undefined) {
   const minutes = value / 60
   return minutes < 120 ? `≈ ${integer.format(minutes)} phút` : `≈ ${number.format(minutes / 60)} giờ`
 }
-export const signedSeconds = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${secondsValue(Math.abs(value))} s`
-export const signedPercent = (value: number, digits = 0) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fixed(Math.abs(value) * 100, digits)}%`
 
 export const decisionName: Record<Decision, string> = {
   quick_review: 'Duyệt nhanh',
@@ -52,3 +50,39 @@ export const SIMULATED_TIP = 'Giây mô phỏng theo mô hình chi phí của đ
 export const DATASET_TIP = 'Mục tiêu được bảo đảm trung bình cho cả lô ảnh, không cho từng ảnh.'
 export const ERROR_RATE_TIP = 'Lỗi còn lại có trọng số theo mức nghiêm trọng, chia cho tổng vật kỳ vọng.'
 export const EFFORT_SCORE_TIP = 'Mức hỏng của nhãn AI: chi phí kỳ vọng để sửa mọi lỗi chia cho chi phí vẽ lại số vật kỳ vọng (mô hình P4). Không phải thời gian của phương án được chọn.'
+
+// ---------- Differences in words (no ± signs) ----------
+/** "Tiết kiệm 13 s", "Tốn thêm 25 s" or "Tương đương" for `reference − value` of a workload. */
+export function savingText(value: number | null | undefined, reference: number | null | undefined, digits = 0, unit = 's'): string {
+  if (!valid(value) || !valid(reference)) return '—'
+  const saving = reference - value
+  if (Math.abs(saving) < 0.5 * 10 ** -digits) return 'Tương đương'
+  return `${saving > 0 ? 'Tiết kiệm' : 'Tốn thêm'} ${fixed(Math.abs(saving), digits)} ${unit}`.trim()
+}
+/** Relative saving of `value` against `reference` in whole percent, or '' when not meaningful. */
+export function savingPercent(value: number | null | undefined, reference: number | null | undefined): string {
+  if (!valid(value) || !valid(reference) || reference <= 0) return ''
+  return `${fixed(Math.abs(reference - value) / reference * 100, 0)}%`
+}
+/** Kind of a workload difference, for colour: saving (good), extra (warn) or same. */
+export function savingKind(value: number | null | undefined, reference: number | null | undefined, digits = 0): 'saving' | 'extra' | 'same' {
+  if (!valid(value) || !valid(reference)) return 'same'
+  const saving = reference - value
+  return Math.abs(saving) < 0.5 * 10 ** -digits ? 'same' : saving > 0 ? 'saving' : 'extra'
+}
+/** A paired bootstrap interval of `value − reference` seconds in words: savings are positive. */
+export function savingIntervalText(interval: [number, number] | null | undefined, digits = 1): string {
+  if (!interval || !valid(interval[0]) || !valid(interval[1])) return ''
+  const [low, high] = interval
+  if (low < 0 && high > 0) return 'khoảng tin cậy 95% chứa 0: chưa chắc chắn có khác biệt'
+  const from = fixed(Math.min(Math.abs(low), Math.abs(high)), digits), to = fixed(Math.max(Math.abs(low), Math.abs(high)), digits)
+  return `khoảng tin cậy 95%: ${high <= 0 ? 'tiết kiệm' : 'tốn thêm'} ${from}–${to} s`
+}
+/** Change of an error rate in percentage points, in words. */
+export function rateChangeText(from: number | null | undefined, to: number | null | undefined, digits = 1): string {
+  if (!valid(from) || !valid(to)) return '—'
+  const points = (to - from) * 100
+  if (Math.abs(points) < 0.5 * 10 ** -digits) return 'không đổi'
+  return `${points < 0 ? 'giảm' : 'tăng'} ${fixed(Math.abs(points), digits)} điểm %`
+}
+export const isValidNumber = valid

@@ -30,26 +30,6 @@ Trên tập kiểm thử BDD100K gồm 10.000 ảnh, ALCE đạt cả ba mục t
 
 Mở [http://localhost:5173](http://localhost:5173) để tải ảnh lên và xem kết quả. CVAT là tùy chọn. Để kết nối CVAT, sao chép `.env.example` thành `.env` và làm theo [hướng dẫn cấu hình CVAT](docs/P6_REPRODUCE.md).
 
-## Ảnh sản phẩm
-
-Ảnh nền BDD100K được ẩn trong các ảnh chụp giao diện. Khung nhãn, vùng nghi bỏ sót và số liệu là kết quả từ ứng dụng.
-
-### Phân tích một ảnh
-
-![Nhãn AI, lỗi dự đoán và đề xuất xử lý cho một ảnh](docs/assets/image-analysis.png)
-
-### Kế hoạch xử lý theo lô
-
-![Mục tiêu chất lượng, công sức mô phỏng và phân nhóm quyết định của cả lô](docs/assets/batch-analysis.png)
-
-### Công việc gán nhãn
-
-![Danh sách công việc và tiến độ gán nhãn trên CVAT](docs/assets/annotation-tasks.png)
-
-### Kết quả nghiên cứu
-
-![Kết quả đánh giá tại ba mục tiêu lỗi 10%, 5% và 2%](docs/assets/research-overview.png)
-
 ## Giấy phép
 
 [GNU Affero General Public License v3.0](LICENSE)

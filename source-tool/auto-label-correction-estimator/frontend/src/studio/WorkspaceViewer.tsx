@@ -74,12 +74,41 @@ export const WorkspaceViewer = forwardRef<ViewerHandle, {
     return () => element.removeEventListener('wheel', onWheel)
   }, [zoomAt])
 
+  // Pointers on the viewport: one pointer pans (when zoomed), two pointers pinch-zoom around their centre.
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{ distance: number; scale: number } | null>(null)
+  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null)
+  const pointerKind = useRef('mouse')
+  const local = (event: { clientX: number; clientY: number }) => {
+    const rect = viewport.current!.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+  const pinchState = () => {
+    const [a, b] = [...pointers.current.values()]
+    return { distance: Math.hypot(a.x - b.x, a.y - b.y), centre: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
+  }
   const onPointerDown = (event: React.PointerEvent) => {
-    if (event.button !== 0) return
+    pointerKind.current = event.pointerType
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    pointers.current.set(event.pointerId, local(event))
+    if (pointers.current.size === 2) {
+      pinch.current = { distance: pinchState().distance, scale: view.scale }
+      drag.current = null
+      moved.current = true
+      viewport.current?.setPointerCapture(event.pointerId)
+      return
+    }
     drag.current = { startX: event.clientX, startY: event.clientY, x: view.x, y: view.y, moved: false }
     moved.current = false
   }
   const onPointerMove = (event: React.PointerEvent) => {
+    if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, local(event))
+    if (pinch.current && pointers.current.size === 2) {
+      const { distance, centre } = pinchState()
+      const start = pinch.current
+      zoomAt(centre.x, centre.y, () => start.scale * distance / Math.max(1, start.distance))
+      return
+    }
     const state = drag.current
     if (!state || view.scale <= 1) return
     const dx = event.clientX - state.startX, dy = event.clientY - state.startY
@@ -92,6 +121,16 @@ export const WorkspaceViewer = forwardRef<ViewerHandle, {
   }
   const endDrag = (event: React.PointerEvent) => {
     if (viewport.current?.hasPointerCapture(event.pointerId)) viewport.current.releasePointerCapture(event.pointerId)
+    pointers.current.delete(event.pointerId)
+    if (pointers.current.size < 2) pinch.current = null
+    // Double tap on touch screens: zoom in at the tap, or back to fit when zoomed.
+    if (event.type === 'pointerup' && event.pointerType !== 'mouse' && !moved.current) {
+      const point = local(event), now = event.timeStamp, previous = lastTap.current
+      if (previous && now - previous.time < 320 && Math.hypot(point.x - previous.x, point.y - previous.y) < 30) {
+        lastTap.current = null
+        if (view.scale > 1.8) reset(); else zoomAt(point.x, point.y, scale => scale * 2, true)
+      } else lastTap.current = { time: now, x: point.x, y: point.y }
+    }
     drag.current = null
     setDragging(false)
   }
@@ -108,10 +147,10 @@ export const WorkspaceViewer = forwardRef<ViewerHandle, {
   const unit = fit * view.scale || 1
   const transform = `translate(${offset.x + view.x}px, ${offset.y + view.y}px) scale(${unit})`
   return <div ref={viewport} className={'viewport' + (view.scale > 1 ? ' can-pan' : '') + (dragging ? ' is-dragging' : '')} tabIndex={0} role="application"
-    aria-label={`${label}. Lăn chuột hoặc phím + và − để phóng to, kéo để di chuyển, phím 0 để vừa khung.`}
+    aria-label={`${label}. Lăn chuột, chụm hai ngón hoặc phím + và − để phóng to; kéo để di chuyển; phím 0 để vừa khung.`}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onKeyDown={onKeyDown}
     onClick={event => { if (!moved.current && event.target === event.currentTarget) onBackground?.() }}
-    onDoubleClick={event => { const rect = viewport.current!.getBoundingClientRect(); if (view.scale > 1.8) reset(); else zoomAt(event.clientX - rect.left, event.clientY - rect.top, scale => scale * 2, true) }}>
+    onDoubleClick={event => { if (pointerKind.current !== 'mouse') return; const rect = viewport.current!.getBoundingClientRect(); if (view.scale > 1.8) reset(); else zoomAt(event.clientX - rect.left, event.clientY - rect.top, scale => scale * 2, true) }}>
     {fit > 0 && <div className={'stage' + (animated ? ' is-animated' : '')} style={{ width: W, height: H, transform }} onTransitionEnd={() => setAnimated(false)}
       onClick={event => { if (!moved.current && ['IMG', 'svg'].includes((event.target as Element).tagName)) onBackground?.() }}>
       <img src={imageUrl} alt="Ảnh với nhãn AI" width={W} height={H} draggable={false} onLoad={() => setLoaded(true)} style={{ opacity: loaded ? 1 : 0, transition: 'opacity .2s' }} />

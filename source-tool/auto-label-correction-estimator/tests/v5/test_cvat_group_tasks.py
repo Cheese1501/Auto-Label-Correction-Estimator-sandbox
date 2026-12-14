@@ -87,6 +87,12 @@ def test_lists_only_group_tasks_of_the_sandbox_with_real_job_progress(settings) 
     assert correction["frames"] == 3 and correction["url"] == "http://localhost:8080/tasks/95"
     assert correction["assignee"] == "annotator"
     assert correction["updated_date"] == "2026-12-02T00:00:00+00:00"
+    assert (
+        list_group_tasks(
+            sandbox_with(settings, settings.sandbox_project_id, tasks), batch_keys=set()
+        )
+        == []
+    )
 
 
 def test_a_project_with_another_id_is_never_listed(settings) -> None:

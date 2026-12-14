@@ -9,7 +9,8 @@ Group=alce
 WorkingDirectory=/opt/alce/app
 Environment=ALCE_ROOT=/opt/alce/app
 Environment=PYTHONUTF8=1
-# CVAT writes are allowed by the API but restricted to the administrator by Caddy.
+Environment=ALCE_PUBLIC_DEMO=true
+# Demo authorization uses the verified role forwarded by Caddy on loopback.
 ExecStart=/opt/alce/venv/bin/alce v5-serve --device cpu --host 127.0.0.1 --port 8000 --cvat-write
 Restart=on-failure
 RestartSec=5

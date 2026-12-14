@@ -90,6 +90,10 @@ def image_row(payload: dict, target: str) -> dict:
 
     item = target_item(payload, target)
     operations = payload["expected_operations"]
+    block = payload["quality_constrained"]
+    objects = float(block["predicted_weighted_objects"])
+    unreviewed = block.get("predicted_unreviewed_weighted_errors")
+    effort = payload.get("effort", {})
     return {
         "image_id": payload["image_id"],
         "source": payload.get("source", {}).get("kind"),
@@ -105,6 +109,12 @@ def image_row(payload: dict, target: str) -> dict:
         "regions_to_check": item["region_keys_to_check"],
         "predicted_workload": item["predicted_workload"],
         "predicted_weighted_error_rate": item["predicted_weighted_error_rate"],
+        # display only: the pre-label error rate before any review and the Effort Score
+        "unreviewed_weighted_error_rate": (
+            None if unreviewed is None else float(unreviewed) / objects if objects > 0 else 0.0
+        ),
+        "effort_score": effort.get("effort_score"),
+        "effort_level": effort.get("level"),
     }
 
 
